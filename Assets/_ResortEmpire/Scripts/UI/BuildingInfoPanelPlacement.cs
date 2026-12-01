@@ -16,6 +16,7 @@ namespace ResortEmpire.UI
         private Rect lastSafeArea;
         private Rect lastParentRect;
         private float lastCanvasScale;
+        private Vector2 lastPanelSize;
 
         private void Awake()
         {
@@ -36,11 +37,13 @@ namespace ResortEmpire.UI
             var safeArea = Screen.safeArea;
             var parentRect = parent.rect;
             var canvasScale = canvas.scaleFactor;
+            var panelSize = panel.rect.size;
             if (!force && safeArea == lastSafeArea && parentRect == lastParentRect &&
-                Mathf.Approximately(canvasScale, lastCanvasScale)) return;
+                panelSize == lastPanelSize && Mathf.Approximately(canvasScale, lastCanvasScale)) return;
             lastSafeArea = safeArea;
             lastParentRect = parentRect;
             lastCanvasScale = canvasScale;
+            lastPanelSize = panelSize;
 
             var safeMin = parentRect.min;
             var safeMax = parentRect.max;

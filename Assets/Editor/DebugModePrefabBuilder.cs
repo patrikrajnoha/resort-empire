@@ -64,11 +64,14 @@ internal static class DebugModePrefabBuilder
         controller.coinsButton = Button("Add 100 Coins", panel.transform, new Vector2(-240,-100), new Vector2(220,60));
         controller.energyButton = Button("Add 50 Energy", panel.transform, new Vector2(0,-100), new Vector2(220,60));
         controller.statusButton = Button("Wave Status", panel.transform, new Vector2(240,-100), new Vector2(220,60));
-        controller.closeButton = Button("Close", panel.transform, new Vector2(0,-210), new Vector2(200,60));
+        controller.tutorialButton = Button("TUTORIAL ON (F6)", panel.transform, new Vector2(-135,-210), new Vector2(290,60));
+        controller.tutorialButton.name = "TutorialToggleButton";
+        controller.closeButton = Button("Close", panel.transform, new Vector2(135,-210), new Vector2(200,60));
         var shortcutTint = new Color(0.78f, 0.86f, 0.88f);
         controller.coinsButton.image.color = shortcutTint;
         controller.energyButton.image.color = shortcutTint;
         controller.statusButton.image.color = shortcutTint;
+        controller.tutorialButton.image.color = shortcutTint;
         controller.closeButton.image.color = new Color(0.68f, 0.74f, 0.76f);
         panel.SetActive(false);
         overlay.SetActive(false);

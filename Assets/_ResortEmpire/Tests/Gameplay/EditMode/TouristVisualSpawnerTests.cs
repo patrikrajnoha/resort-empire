@@ -516,13 +516,12 @@ namespace ResortEmpire.Gameplay.Tests
             foreach (var image in images)
                 Assert.That(image.raycastTarget, Is.False);
 
-            var tick = typeof(TouristEntranceSmoke).GetMethod("Advance", BindingFlags.Instance | BindingFlags.NonPublic);
             var initialOpacity = images[1].color.a;
             var initialSize = images[1].rectTransform.sizeDelta;
-            tick.Invoke(smoke, new object[] { 0.2f });
+            smoke.Advance(0.2f);
             Assert.That(images[1].color.a, Is.LessThan(initialOpacity));
             Assert.That(images[1].rectTransform.sizeDelta.x, Is.GreaterThan(initialSize.x));
-            tick.Invoke(smoke, new object[] { 0.5f });
+            smoke.Advance(0.5f);
             Assert.That(smoke.GetComponentsInChildren<Image>(), Is.Empty);
 
             enter.Invoke(spawner, new[] { routines[3] });

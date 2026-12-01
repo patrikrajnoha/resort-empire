@@ -42,6 +42,40 @@ namespace ResortEmpire.UI
         [SerializeField] private WorldAnchoredUiMarker unlockAreaMarker;
         [SerializeField] private PlotMarkerTarget[] plots;
         public UnityEvent<string> CommandFailed = new UnityEvent<string>();
+        internal event Action<RectTransform, string> HudHelpRequested;
+        private readonly List<(Button Button, UnityAction ShowHelp)> hudHelpBindings =
+            new List<(Button, UnityAction)>();
+        private readonly List<(Button Button, UnityAction Open)> buildingMarkerBindings = new();
+        private BuildingSelectionController buildingSelection;
+        internal const float StartWaveEntranceDuration = .42f;
+        private TutorialController tutorial;
+        private bool hasWaveAction;
+        private CanvasGroup waveButtonAppearance;
+        private Vector3 waveButtonRestScale;
+        private float waveButtonEntranceAt = -1f;
+        private float waveButtonPulseAt = -1f;
+        private float waveButtonPress;
+        private bool startWaveHandRoom;
+        private float startWaveOriginalY;
+        private CanvasGroup introductionHud;
+        private float nextLiveStatusRefresh;
+        private bool StartWaveLocked => tutorial != null && tutorial.HoldsStartWave;
+
+        public RectTransform TabletTarget => statusText == null ? null : statusText.rectTransform.parent as RectTransform;
+        public RectTransform StartWaveTarget => startWaveButton == null ? null : (RectTransform)startWaveButton.transform;
+        internal Vector3 StartWaveRestScale => waveButtonPulseAt >= 0f || waveButtonEntranceAt >= 0f
+            ? waveButtonRestScale : StartWaveTarget != null ? StartWaveTarget.localScale : Vector3.one;
+        internal RectTransform AreaMarkerTarget => unlockAreaButton == null ? null : (RectTransform)unlockAreaButton.transform;
+        internal BuildingId? AvailableArea { get; private set; }
+
+        public RectTransform WorkerMarker(BuildingId building)
+        {
+            // The three starting markers are serialized in BuildingId order.
+            var index = (int)building;
+            var marker = index >= 0 && buildingMarkers != null && index < buildingMarkers.Length
+                ? buildingMarkers[index] : null;
+            return marker == null ? null : (RectTransform)marker.transform;
+        }
 
         private void OnEnable()
         {
@@ -49,16 +83,19 @@ namespace ResortEmpire.UI
             if (navigation == null) navigation = FindAnyObjectByType<ResortUiStateCoordinator>();
             if (vipEntry != null) vipEntry.SetActive(false);
             if (gameplay == null) return;
+            tutorial = gameplay.GetComponent<TutorialController>();
+            BindHudHelp();
             gameplay.StateChanged += HandleStateChanged;
             gameplay.ResourcesChanged += HandleResourcesChanged;
             gameplay.BuildingsChanged += HandleBuildingsChanged;
             gameplay.WaveResultReady += HandleWaveResultReady;
             if (startWaveButton != null) startWaveButton.onClick.AddListener(StartWave);
             if (unlockAreaButton != null) unlockAreaButton.onClick.AddListener(OpenAreaUnlock);
-            foreach (var marker in buildingMarkers)
-                if (marker != null) marker.onClick.AddListener(OpenWorkerAllocation);
-            if (poolWorkerMarker != null) poolWorkerMarker.onClick.AddListener(OpenPoolWorkerAllocation);
-            if (bungalowsWorkerMarker != null) bungalowsWorkerMarker.onClick.AddListener(OpenBungalowsWorkerAllocation);
+            BindBuildingMarker(WorkerMarker(BuildingId.Reception)?.GetComponent<Button>(), BuildingId.Reception);
+            BindBuildingMarker(WorkerMarker(BuildingId.Restaurant)?.GetComponent<Button>(), BuildingId.Restaurant);
+            BindBuildingMarker(WorkerMarker(BuildingId.BeachBar)?.GetComponent<Button>(), BuildingId.BeachBar);
+            BindBuildingMarker(poolWorkerMarker, BuildingId.Pool);
+            BindBuildingMarker(bungalowsWorkerMarker, BuildingId.Bungalows);
             Refresh();
         }
 
@@ -67,17 +104,23 @@ namespace ResortEmpire.UI
 
         private void OnDisable()
         {
+            SetIntroductionHudHidden(false);
+            SetTutorialStartWavePulse(false);
+            SetTutorialStartWaveHandRoom(false);
+            EndWaveButtonEntrance();
             if (gameplay == null) return;
+            foreach (var binding in hudHelpBindings)
+                if (binding.Button != null) binding.Button.onClick.RemoveListener(binding.ShowHelp);
+            hudHelpBindings.Clear();
             gameplay.StateChanged -= HandleStateChanged;
             gameplay.ResourcesChanged -= HandleResourcesChanged;
             gameplay.BuildingsChanged -= HandleBuildingsChanged;
             gameplay.WaveResultReady -= HandleWaveResultReady;
             if (startWaveButton != null) startWaveButton.onClick.RemoveListener(StartWave);
             if (unlockAreaButton != null) unlockAreaButton.onClick.RemoveListener(OpenAreaUnlock);
-            foreach (var marker in buildingMarkers)
-                if (marker != null) marker.onClick.RemoveListener(OpenWorkerAllocation);
-            if (poolWorkerMarker != null) poolWorkerMarker.onClick.RemoveListener(OpenPoolWorkerAllocation);
-            if (bungalowsWorkerMarker != null) bungalowsWorkerMarker.onClick.RemoveListener(OpenBungalowsWorkerAllocation);
+            foreach (var binding in buildingMarkerBindings)
+                if (binding.Button != null) binding.Button.onClick.RemoveListener(binding.Open);
+            buildingMarkerBindings.Clear();
         }
 
         private void HandleStateChanged(GamePhase previous, GamePhase next) => Refresh();
@@ -97,9 +140,9 @@ namespace ResortEmpire.UI
             var forecast = gameplay.NextWaveForecast;
             var awaitingResume = gameplay.IsAwaitingWaveResume;
             SetText(statusText, awaitingResume ? "WAVE SAVED" : StatusFor(phase, forecast));
-            if (startWaveButton != null)
-                startWaveButton.gameObject.SetActive(gameplay.IsConfigured &&
-                    (awaitingResume || phase == GamePhase.AWAITING_WAVE && forecast.HasWave));
+            hasWaveAction = gameplay.IsConfigured &&
+                (awaitingResume || phase == GamePhase.AWAITING_WAVE && forecast.HasWave);
+            RefreshStartWaveVisibility();
             RefreshWaveStartAvailability();
             if (awaitingResume) SetText(startWaveText, "RESUME WAVE");
             else if (forecast.HasWave) SetText(startWaveText, "START WAVE " + forecast.WaveId);
@@ -109,10 +152,58 @@ namespace ResortEmpire.UI
             if (bungalowsWorkerMarker != null)
                 bungalowsWorkerMarker.gameObject.SetActive(IsOwned(BuildingId.Bungalows));
 
-            var plot = phase == GamePhase.AWAITING_WAVE ? FindEligiblePlot() : null;
+            var offer = phase == GamePhase.AWAITING_WAVE ? FindEligiblePlot() : null;
+            AvailableArea = offer?.Building;
+            var plot = offer?.Plot;
             if (unlockAreaButton != null) unlockAreaButton.gameObject.SetActive(plot != null);
             if (plot != null && unlockAreaMarker != null && unlockAreaMarker.worldTarget != plot)
                 unlockAreaMarker.Configure(plot, unlockAreaMarker.worldCamera, unlockAreaMarker.targetCanvas, unlockAreaMarker.worldOffset);
+        }
+
+        private void BindHudHelp()
+        {
+            BindHudHelp(coinsText?.transform.parent as RectTransform, () => "Coins pay for building upgrades and new areas.");
+            BindHudHelp(energyText?.transform.parent as RectTransform, () => "Spend Energy to briefly speed up one building during a wave.");
+            BindHudHelp(resortValueText?.transform.parent as RectTransform, () => "Resort Value measures your progress. It grows when you claim wave rewards.");
+            BindHudHelp(TabletTarget, ExplainWaveStatus, () => navigation != null && navigation.ToggleWaveTablet(TabletTarget));
+            BindHudHelp(vipEntry?.transform as RectTransform, () => "VIP visits are planned for a later version.");
+        }
+
+        private void BindHudHelp(RectTransform target, Func<string> explanation, Func<bool> openWindow = null)
+        {
+            if (target == null || !target.TryGetComponent<Image>(out var background)) return;
+            if (!target.TryGetComponent<Button>(out var button))
+            {
+                button = target.gameObject.AddComponent<Button>();
+                button.targetGraphic = background;
+            }
+            background.raycastTarget = true;
+            UnityAction showHelp = () =>
+            {
+                if (openWindow?.Invoke() != true)
+                    HudHelpRequested?.Invoke(target, explanation());
+            };
+            button.onClick.AddListener(showHelp);
+            hudHelpBindings.Add((button, showHelp));
+        }
+
+        private string ExplainWaveStatus()
+        {
+            if (gameplay.IsAwaitingWaveResume) return "Your wave is saved. Tap Resume Wave to keep serving guests.";
+            switch (gameplay.CurrentPhase)
+            {
+                case GamePhase.AWAITING_WAVE:
+                    var forecast = gameplay.NextWaveForecast;
+                    return forecast.HasWave
+                        ? ResortUiText.Number(forecast.DemandTotal) + " service needs are expected in the next wave."
+                        : "You've finished all the guest waves.";
+                case GamePhase.WAVE_INCOMING:
+                    return "The boat is bringing guests. Open the tablet to follow their needs.";
+                case GamePhase.WAVE_ACTIVE:
+                    return "A wave is in progress. Open the tablet to see what guests still need.";
+                default:
+                    return "This label shows the current status of your guest wave.";
+            }
         }
 
         private string StatusFor(GamePhase phase, WaveForecast forecast)
@@ -122,21 +213,33 @@ namespace ResortEmpire.UI
             {
                 case GamePhase.AWAITING_WAVE:
                     // The wave number lives on the Start button; the pill only fits the forecast.
-                    return forecast.HasWave ? "NEXT: " + forecast.DemandTotal + " GUESTS" : "ALL " + gameplay.TotalWaves + " WAVES DONE";
-                case GamePhase.WAVE_INCOMING: return "GUESTS ARRIVING";
+                    return forecast.HasWave ? "NEXT: " + ResortUiText.Number(forecast.DemandTotal) + " NEEDS"
+                        : "ALL " + gameplay.TotalWaves + " WAVES DONE";
+                case GamePhase.WAVE_INCOMING:
+                case GamePhase.WAVE_ACTIVE:
+                case GamePhase.WAVE_PAUSED:
+                case GamePhase.WAVE_RESOLVING:
+                    return LiveStatus();
                 case GamePhase.WAVE_COMPLETE: return "WAVE COMPLETE";
                 case GamePhase.UPGRADE: return "TIME TO UPGRADE";
                 default: return "WAVE IN PROGRESS";
             }
         }
 
-        private Transform FindEligiblePlot()
+        private string LiveStatus()
+        {
+            var (served, total) = gameplay.ReadWaveServiceProgress();
+            return total <= 0 ? "LIVE"
+                : "LIVE: " + ResortUiText.Number(served) + "/" + ResortUiText.Number(total) + " SERVED";
+        }
+
+        private PlotMarkerTarget FindEligiblePlot()
         {
             foreach (var building in gameplay.Buildings)
             {
                 if (!building.IsEligible || building.IsOwned) continue;
                 foreach (var plot in plots)
-                    if (plot != null && plot.Building == building.BuildingId) return plot.Plot;
+                    if (plot != null && plot.Building == building.BuildingId) return plot;
             }
             return null;
         }
@@ -151,7 +254,7 @@ namespace ResortEmpire.UI
         private void StartWave()
         {
             // Also guard programmatic onClick invocations while the modal owns input.
-            if (navigation != null && navigation.IsAreaUnlockOpen) return;
+            if (StartWaveLocked || (navigation != null && (navigation.IsAreaUnlockOpen || navigation.IsWaveForecastOpen))) return;
             var command = gameplay.IsAwaitingWaveResume ? gameplay.TryResumeWave() : gameplay.TryStartWave();
             if (command.Succeeded) return;
             Debug.LogWarning(command.Message);
@@ -165,19 +268,128 @@ namespace ResortEmpire.UI
                 startWaveButton.interactable = navigation == null || !navigation.IsAreaUnlockOpen;
         }
 
-        private void OpenWorkerAllocation()
+        internal void RefreshStartWaveVisibility()
         {
-            if (navigation != null) navigation.OpenWorkerAllocation();
+            if (startWaveButton == null) return;
+            var show = hasWaveAction && !StartWaveLocked;
+            if (!show)
+            {
+                SetTutorialStartWavePulse(false);
+                EndWaveButtonEntrance();
+            }
+            if (startWaveButton.gameObject.activeSelf != show)
+                startWaveButton.gameObject.SetActive(show);
         }
 
-        private void OpenPoolWorkerAllocation()
+        internal void SetIntroductionHudHidden(bool hidden)
         {
-            if (navigation != null) navigation.OpenWorkerAllocation(BuildingId.Pool);
+            if (introductionHud == null)
+            {
+                if (!hidden) return;
+                introductionHud = gameObject.AddComponent<CanvasGroup>();
+            }
+            introductionHud.alpha = hidden ? 0f : 1f;
+            introductionHud.interactable = !hidden;
+            introductionHud.blocksRaycasts = !hidden;
         }
 
-        private void OpenBungalowsWorkerAllocation()
+        internal void RevealTutorialStartWave(bool reduceMotion)
         {
-            if (navigation != null) navigation.OpenWorkerAllocation(BuildingId.Bungalows);
+            RefreshStartWaveVisibility();
+            if (reduceMotion || startWaveButton == null || !startWaveButton.gameObject.activeInHierarchy) return;
+            if (waveButtonAppearance == null && !startWaveButton.TryGetComponent(out waveButtonAppearance))
+                waveButtonAppearance = startWaveButton.gameObject.AddComponent<CanvasGroup>();
+            waveButtonRestScale = StartWaveTarget.localScale;
+            waveButtonEntranceAt = Time.unscaledTime;
+            Update();
+        }
+
+        internal void SetTutorialStartWaveHandRoom(bool enabled)
+        {
+            var target = StartWaveTarget;
+            if (target == null || startWaveHandRoom == enabled) return;
+            startWaveHandRoom = enabled;
+            var position = target.anchoredPosition;
+            if (enabled)
+            {
+                startWaveOriginalY = position.y;
+                var artworkInset = target.rect.height * TutorialOverlayView.StartWaveArtworkBottom;
+                position.y = Mathf.Max(position.y, TutorialOverlayView.StartWaveHandHeight + 40f - artworkInset);
+            }
+            else position.y = startWaveOriginalY;
+            target.anchoredPosition = position;
+        }
+
+        internal void SetTutorialStartWavePulse(bool enabled)
+        {
+            if (enabled == (waveButtonPulseAt >= 0f)) return;
+            if (enabled)
+            {
+                if (StartWaveTarget == null || !StartWaveTarget.gameObject.activeInHierarchy) return;
+                if (waveButtonEntranceAt < 0f) waveButtonRestScale = StartWaveTarget.localScale;
+                waveButtonPulseAt = Time.unscaledTime;
+            }
+            else
+            {
+                waveButtonPulseAt = -1f;
+                if (waveButtonEntranceAt < 0f && StartWaveTarget != null)
+                    StartWaveTarget.localScale = waveButtonRestScale;
+            }
+        }
+
+        internal void SetTutorialStartWavePress(float amount) => waveButtonPress = amount;
+
+        private void Update()
+        {
+            if (gameplay != null && !gameplay.IsAwaitingWaveResume && Time.unscaledTime >= nextLiveStatusRefresh
+                && gameplay.CurrentPhase is GamePhase.WAVE_INCOMING or GamePhase.WAVE_ACTIVE or GamePhase.WAVE_RESOLVING)
+            {
+                nextLiveStatusRefresh = Time.unscaledTime + .25f;
+                SetText(statusText, LiveStatus());
+            }
+
+            if (waveButtonEntranceAt < 0f)
+            {
+                if (waveButtonPulseAt < 0f) return;
+                var elapsed = Time.unscaledTime - (waveButtonPulseAt + StartWaveEntranceDuration);
+                var cycle = Mathf.Max(0f, elapsed) * (2f * Mathf.PI / 1.35f);
+                var pulse = 1f + .055f * (1f - Mathf.Cos(cycle)) * .5f;
+                StartWaveTarget.localScale = waveButtonRestScale * Mathf.Lerp(pulse, .96f, waveButtonPress);
+                return;
+            }
+            var time = Mathf.Clamp01((Time.unscaledTime - waveButtonEntranceAt) / StartWaveEntranceDuration);
+            if (time >= 1f)
+            {
+                EndWaveButtonEntrance();
+                return;
+            }
+            waveButtonAppearance.alpha = Mathf.SmoothStep(0f, 1f, time * 1.7f);
+            var scale = time < .66f
+                ? Mathf.SmoothStep(.84f, 1.045f, time / .66f)
+                : Mathf.SmoothStep(1.045f, 1f, (time - .66f) / .34f);
+            StartWaveTarget.localScale = waveButtonRestScale * scale;
+        }
+
+        private void EndWaveButtonEntrance()
+        {
+            if (waveButtonEntranceAt < 0f) return;
+            waveButtonEntranceAt = -1f;
+            if (waveButtonAppearance != null) waveButtonAppearance.alpha = 1f;
+            if (StartWaveTarget != null) StartWaveTarget.localScale = waveButtonRestScale;
+        }
+
+        private void BindBuildingMarker(Button marker, BuildingId building)
+        {
+            if (marker == null) return;
+            UnityAction open = () => OpenBuildingMarker(building);
+            marker.onClick.AddListener(open);
+            buildingMarkerBindings.Add((marker, open));
+        }
+
+        private void OpenBuildingMarker(BuildingId building)
+        {
+            if (buildingSelection == null) buildingSelection = FindAnyObjectByType<BuildingSelectionController>();
+            buildingSelection?.TapBuilding(building);
         }
 
         private void OpenAreaUnlock()

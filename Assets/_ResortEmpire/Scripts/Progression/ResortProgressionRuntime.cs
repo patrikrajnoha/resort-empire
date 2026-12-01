@@ -19,6 +19,9 @@ namespace ResortEmpire.Gameplay.Progression
         private readonly WaveRewardService rewards = new WaveRewardService();
         private ProgressionSaveData checkpoint;
         private ProgressionSaveData pendingCompletion;
+        private TutorialMilestone? pendingTutorial;
+        private IslandTutorialTip pendingIslandTips;
+        private bool practicedDuringWave;
         private WaveDefinition activeDefinition;
         private bool executing;
 
@@ -28,6 +31,25 @@ namespace ResortEmpire.Gameplay.Progression
             this.persistence = persistence ?? throw new ArgumentNullException(nameof(persistence));
             checkpoint = persistence.Load() ?? CreateNewGame(this.config);
             ValidateSave(checkpoint, this.config);
+            // Closing the game with the optional offer open has the same effect as Later.
+            if (checkpoint.Result != null) checkpoint.Result.OfferedUpgradeLevel = 0;
+            if (!Enum.IsDefined(typeof(TutorialMilestone), checkpoint.Tutorial))
+                checkpoint.Tutorial = TutorialMilestone.Welcome;
+            if (checkpoint.ClaimedWaves > 0 && checkpoint.Tutorial != TutorialMilestone.Skipped)
+                checkpoint.Tutorial = TutorialMilestone.Completed;
+            else if (checkpoint.Tutorial < TutorialMilestone.ReadyToStart
+                && (checkpoint.ActiveWave != null || checkpoint.Result != null))
+                checkpoint.Tutorial = TutorialMilestone.ReadyToStart;
+            if (checkpoint.Tutorial == TutorialMilestone.ReadyToStart || checkpoint.Tutorial == TutorialMilestone.Queues)
+            {
+                // Earlier SCRUM-40 saves used the same milestone for a Worker move and a wave start.
+                foreach (var worker in checkpoint.Workers)
+                {
+                    var index = worker.WorkerId - 1;
+                    if (index >= 0 && index < this.config.InitialWorkers.Length && worker.BuildingId != this.config.InitialWorkers[index])
+                        checkpoint.TutorialWorkerPracticed = true;
+                }
+            }
             State = new GameState(checkpoint.Phase);
             Clock = new SimulationClock(checkpoint.ActiveWave?.ClockTime ?? 0d);
             Buildings = new BuildingManager(this.config, checkpoint);
@@ -55,7 +77,26 @@ namespace ResortEmpire.Gameplay.Progression
         public BuildingManager Buildings { get; }
         public ResourceSnapshot Resources => resources.Resources;
         public WaveResult CurrentWaveResult => rewards.CurrentResult;
+        public BuildingStateSnapshot? PendingUpgradeOffer
+        {
+            get
+            {
+                var result = checkpoint.Result;
+                if (State.CurrentState != GamePhase.UPGRADE || result == null || result.OfferedUpgradeLevel == 0)
+                    return null;
+                foreach (var building in Buildings.States)
+                    if (building.BuildingId == result.OfferedBuilding && building.Level + 1 == result.OfferedUpgradeLevel
+                        && building.UpgradeCost.HasValue && resources.CanAffordCoins(building.UpgradeCost.Value))
+                        return building;
+                return null;
+            }
+        }
         public int ClaimedWaves => checkpoint.ClaimedWaves;
+        public string ProfileId => checkpoint.ProfileId;
+        public TutorialMilestone Tutorial => pendingTutorial ?? checkpoint.Tutorial;
+        public bool TutorialWorkerPracticed => checkpoint.TutorialWorkerPracticed || practicedDuringWave;
+        public IslandTutorialTip SeenIslandTutorialTips => checkpoint.SeenIslandTutorialTips | pendingIslandTips;
+        public bool HasPendingTutorialSave => pendingTutorial.HasValue || pendingIslandTips != IslandTutorialTip.None;
         public int TotalWaves => config.BaseDemand.Length;
         public int EnergyBoostCost => config.EnergyBoostCost;
         public string LastCommandError { get; private set; }
@@ -66,7 +107,7 @@ namespace ResortEmpire.Gameplay.Progression
         public event Action<IReadOnlyList<BuildingStateSnapshot>> BuildingsChanged;
         public event Action<WaveResult> WaveResultReady;
 
-#if UNITY_EDITOR || DEVELOPMENT_BUILD
+#if UNITY_EDITOR || DEVELOPMENT_BUILD || UNITY_ANDROID
         public bool TryDebugAddResources(int coins, int energy) => Execute(() =>
         {
             if (coins < 0 || energy < 0 || (coins == 0 && energy == 0)) return Reject("Amount must be positive.");
@@ -106,7 +147,9 @@ namespace ResortEmpire.Gameplay.Progression
                 return Reject("Claim the previous reward and continue before starting a wave.");
             var definition = GetNextWave();
             if (definition == null) return Reject("All eight Prototype waves are complete.");
-            if (!Commit(CaptureCheckpoint())) return false;
+            var next = CaptureCheckpoint();
+            if (next.Tutorial < TutorialMilestone.ReadyToStart) next.Tutorial = TutorialMilestone.ReadyToStart;
+            if (!Commit(next)) return false;
             activeDefinition = definition;
             return Waves.StartWave(definition);
         });
@@ -117,10 +160,30 @@ namespace ResortEmpire.Gameplay.Progression
             var next = CaptureCheckpoint();
             string error;
             if (!rewards.TryPrepareClaim(next, rewardId, Resources, out error)) return Reject(error);
+            if (next.ClaimedWaves == 1 && next.Tutorial != TutorialMilestone.Skipped)
+                next.Tutorial = TutorialMilestone.Completed;
+            PrepareUpgradeOffer(next);
             if (!Commit(next)) return false;
             Publish(WaveResultReady, CurrentWaveResult);
             return true;
         });
+
+        private void PrepareUpgradeOffer(ProgressionSaveData next)
+        {
+            if (next.ClaimedWaves < 2) return;
+            var queue = CurrentWaveResult?.MainQueue;
+            if (!queue.HasValue || queue.Value.CapacityWait <= queue.Value.UnstaffedWait) return;
+
+            var building = next.Buildings[(int)queue.Value.BuildingId];
+            var targetLevel = building.Level + 1;
+            if (building.Level == 0 || targetLevel > config.Capacities.Length
+                || targetLevel <= building.LastOfferedUpgradeLevel
+                || next.Coins < config.UpgradeCosts[building.Level - 1]) return;
+
+            building.LastOfferedUpgradeLevel = targetLevel;
+            next.Result.OfferedBuilding = building.BuildingId;
+            next.Result.OfferedUpgradeLevel = targetLevel;
+        }
 
         public bool TryContinueAfterResults() => Execute(() =>
         {
@@ -143,6 +206,52 @@ namespace ResortEmpire.Gameplay.Progression
         public bool CanSaveActiveWave =>
             (State.CurrentState == GamePhase.WAVE_ACTIVE || State.CurrentState == GamePhase.WAVE_PAUSED)
             && Waves.HasUsedServiceBoosts;
+
+        public bool TryAdvanceTutorial(TutorialMilestone milestone) => Execute(() =>
+        {
+            var current = Tutorial;
+            if (milestone == current) return FlushTutorial();
+            var phase = State.CurrentState;
+            if (current >= TutorialMilestone.Completed || !(milestone == TutorialMilestone.Skipped
+                || milestone == TutorialMilestone.Forecast && current == TutorialMilestone.Welcome && phase == GamePhase.AWAITING_WAVE
+                || milestone == TutorialMilestone.Workers && current == TutorialMilestone.Forecast && phase == GamePhase.AWAITING_WAVE
+                || milestone == TutorialMilestone.Queues && current == TutorialMilestone.ReadyToStart && phase == GamePhase.WAVE_ACTIVE))
+                return Reject("That tutorial lesson is no longer available.");
+
+            pendingTutorial = milestone;
+            return FlushTutorial();
+        });
+
+        public bool TryMarkIslandTutorialTip(IslandTutorialTip tip) => Execute(() =>
+        {
+            if (tip == IslandTutorialTip.None || !Enum.IsDefined(typeof(IslandTutorialTip), tip))
+                return Reject("Unknown island tutorial tip.");
+            if (State.CurrentState != GamePhase.AWAITING_WAVE || Tutorial == TutorialMilestone.Skipped)
+                return Reject("This tip is only available between waves.");
+            if ((SeenIslandTutorialTips & tip) == 0) pendingIslandTips |= tip;
+            return FlushTutorial();
+        });
+
+        // Write metadata onto the last durable checkpoint. Active-wave save eligibility and
+        // a pending reward transaction remain owned by the existing gameplay commands.
+        private bool FlushTutorial()
+        {
+            if (!HasPendingTutorialSave) return true;
+            var next = checkpoint.Copy();
+            next.Tutorial = Tutorial;
+            next.TutorialWorkerPracticed = TutorialWorkerPracticed;
+            next.SeenIslandTutorialTips = SeenIslandTutorialTips;
+            if (!WriteCheckpoint(next)) return false;
+            checkpoint = next;
+            if (pendingCompletion != null)
+            {
+                pendingCompletion.Tutorial = next.Tutorial;
+                pendingCompletion.SeenIslandTutorialTips = next.SeenIslandTutorialTips;
+            }
+            pendingTutorial = null;
+            pendingIslandTips = IslandTutorialTip.None;
+            return true;
+        }
 
         public string EnergyBoostRestriction(BuildingId buildingId)
         {
@@ -189,6 +298,8 @@ namespace ResortEmpire.Gameplay.Progression
             next.ActiveWave = activeWave;
             if (!WriteCheckpoint(next)) return false;
             checkpoint = next;
+            pendingTutorial = null;
+            pendingIslandTips = IslandTutorialTip.None;
             return true;
         }
 
@@ -222,6 +333,22 @@ namespace ResortEmpire.Gameplay.Progression
             if (!ValidId(id) || (State.CurrentState != GamePhase.AWAITING_WAVE && State.CurrentState != GamePhase.UPGRADE))
                 return Reject("Upgrades are only available between waves after claiming rewards.");
             var next = CaptureCheckpoint();
+            return TryPrepareUpgrade(next, id) && Commit(next);
+        });
+
+        public bool TryAcceptUpgradeOffer() => Execute(() =>
+        {
+            var offer = PendingUpgradeOffer;
+            if (!offer.HasValue) return Reject("This upgrade offer is no longer available.");
+            var next = CaptureCheckpoint();
+            if (!TryPrepareUpgrade(next, offer.Value.BuildingId)) return false;
+            next.Result = null;
+            next.Phase = GamePhase.AWAITING_WAVE;
+            return Commit(next);
+        });
+
+        private bool TryPrepareUpgrade(ProgressionSaveData next, BuildingId id)
+        {
             var building = next.Buildings[(int)id];
             if (building.Level == 0) return Reject("Purchase this building first.");
             if (building.Level >= config.Capacities.Length) return Reject("This building is already at level 3.");
@@ -229,13 +356,17 @@ namespace ResortEmpire.Gameplay.Progression
             if (!resources.CanAffordCoins(cost)) return Reject("Not enough Coins.");
             next.Coins -= cost;
             building.Level++;
-            return Commit(next);
-        });
+            return true;
+        }
 
         public bool TryReassignWorker(BuildingId source, BuildingId destination) => Execute(() =>
         {
             if (State.CurrentState == GamePhase.WAVE_ACTIVE)
-                return Waves.TryReassignWorker(source, destination) || Reject("Worker reassignment is not allowed.");
+            {
+                if (!Waves.TryReassignWorker(source, destination)) return Reject("Worker reassignment is not allowed.");
+                if (Tutorial < TutorialMilestone.Completed) practicedDuringWave = true;
+                return true;
+            }
             if (State.CurrentState != GamePhase.AWAITING_WAVE || source == destination)
                 return Reject("Worker reassignment is not allowed.");
             var next = CaptureCheckpoint();
@@ -248,6 +379,8 @@ namespace ResortEmpire.Gameplay.Progression
             if (moved == null || !ValidId(destination) || next.Buildings[(int)destination].Level == 0)
                 return Reject("Choose a staffed source and an owned vacant destination.");
             moved.BuildingId = destination;
+            if (next.Tutorial < TutorialMilestone.Completed) next.TutorialWorkerPracticed = true;
+            if (next.Tutorial < TutorialMilestone.ReadyToStart) next.Tutorial = TutorialMilestone.ReadyToStart;
             return Commit(next);
         });
 
@@ -259,6 +392,12 @@ namespace ResortEmpire.Gameplay.Progression
                 var next = CaptureCheckpoint();
                 next.Phase = GamePhase.WAVE_COMPLETE;
                 next.Result = calculator.CalculateData(RewardId(next.ProfileId, snapshot.WaveId), snapshot.WaveId, snapshot.CompletionRecords);
+                foreach (var wait in next.Result.Waiting)
+                {
+                    var causes = Waves.GetQueueWait(wait.BuildingId);
+                    wait.CapacityWait = causes.CapacityWait;
+                    wait.UnstaffedWait = causes.UnstaffedWait;
+                }
                 foreach (var demand in activeDefinition.Demand)
                 {
                     var building = next.Buildings[(int)demand.BuildingId];
@@ -279,6 +418,9 @@ namespace ResortEmpire.Gameplay.Progression
         private ProgressionSaveData CaptureCheckpoint()
         {
             var next = (pendingCompletion ?? checkpoint).Copy();
+            next.Tutorial = Tutorial;
+            next.TutorialWorkerPracticed = TutorialWorkerPracticed;
+            next.SeenIslandTutorialTips = SeenIslandTutorialTips;
             next.ActiveWave = null;
             next.Coins = Resources.Coins;
             next.Energy = Resources.Energy;
@@ -301,6 +443,11 @@ namespace ResortEmpire.Gameplay.Progression
             var previousResources = Resources;
             var previousWorkers = Workers.Assignments;
             checkpoint = next;
+            if (persist)
+            {
+                pendingTutorial = null;
+                pendingIslandTips = IslandTutorialTip.None;
+            }
             pendingCompletion = null;
             if (persist) PersistenceDiagnostic = null;
             resources.Apply(new ResourceSnapshot(next.Coins, next.Energy, next.ResortValue));
@@ -320,7 +467,7 @@ namespace ResortEmpire.Gameplay.Progression
             return true;
         }
 
-#if UNITY_EDITOR || DEVELOPMENT_BUILD
+#if UNITY_EDITOR || DEVELOPMENT_BUILD || UNITY_ANDROID
         public bool TryDebugSetBuildingLevel(BuildingId? id, int level) => Execute(() =>
         {
             if (level < 1 || level > 3 || level > config.Capacities.Length)
@@ -373,7 +520,9 @@ namespace ResortEmpire.Gameplay.Progression
         public string DebugCheckpointStatus => PersistenceDiagnostic
             ?? (checkpoint.ActiveWave != null ? "Active wave saved"
                 : checkpoint.Result != null ? "Wave result saved" : "Between-wave checkpoint");
+#endif
 
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
         /// <summary>Durably prepares a fresh profile for an immediate scene reload.</summary>
         public bool TryPrepareNewGame() => Execute(() => WriteCheckpoint(CreateNewGame(config)));
 #endif
@@ -459,6 +608,8 @@ namespace ResortEmpire.Gameplay.Progression
             {
                 var b = data.Buildings[i];
                 Check(b != null && b.BuildingId == (BuildingId)i && b.Level >= 0 && b.Level <= 3 && b.LastBaseDemand >= 0, "Invalid saved building.");
+                Check(b.LastOfferedUpgradeLevel == 0 || (b.Level > 0 && b.LastOfferedUpgradeLevel >= 2
+                    && b.LastOfferedUpgradeLevel <= config.Capacities.Length), "Invalid saved upgrade offer history.");
                 Check(i >= 3 || b.Level > 0, "A starting building is missing.");
                 Check(b.Level > 0 || (!b.HasDebuted && b.LastBaseDemand == 0), "Unowned building has wave history.");
                 Check(i < 3 || b.Level == 0 || completed >= config.UnlockWaves[i], "A building was purchased before its unlock.");
@@ -477,6 +628,10 @@ namespace ResortEmpire.Gameplay.Progression
                 Check(r != null && r.Claimed == (data.Phase == GamePhase.UPGRADE), "Saved result and phase disagree.");
                 Check(r.WaveId == (r.Claimed ? data.ClaimedWaves : data.ClaimedWaves + 1) && r.WaveId > 0
                     && r.WaveId <= config.BaseDemand.Length && r.RewardId == RewardId(data.ProfileId, r.WaveId), "Invalid result ID.");
+                Check(r.OfferedUpgradeLevel == 0 || (r.Claimed && r.WaveId >= 2 && r.OfferedUpgradeLevel >= 2
+                    && ValidId(r.OfferedBuilding)
+                    && data.Buildings[(int)r.OfferedBuilding].LastOfferedUpgradeLevel == r.OfferedUpgradeLevel),
+                    "Invalid saved upgrade offer.");
                 Check(r.ServedUnits > 0 && r.Coins >= 0 && r.Energy >= 0 && r.ResortValue >= 0
                     && ProgressionConfig.Finite(r.Satisfaction) && r.Satisfaction >= 0 && r.Satisfaction <= 100
                     && r.Stars >= 1 && r.Stars <= 5 && (!r.Perfect || r.Satisfaction == 100), "Invalid saved result.");
@@ -488,7 +643,9 @@ namespace ResortEmpire.Gameplay.Progression
                     Check(wait != null && ValidId(wait.BuildingId) && buildings.Add(wait.BuildingId)
                         && data.Buildings[(int)wait.BuildingId].Level > 0 && wait.ServedUnits > 0
                         && ProgressionConfig.Finite(wait.TotalWait) && ProgressionConfig.Finite(wait.MaxWait)
-                        && wait.MaxWait >= 0 && wait.TotalWait >= wait.MaxWait, "Invalid waiting statistics.");
+                        && wait.MaxWait >= 0 && wait.TotalWait >= wait.MaxWait
+                        && ProgressionConfig.Finite(wait.CapacityWait) && wait.CapacityWait >= 0
+                        && ProgressionConfig.Finite(wait.UnstaffedWait) && wait.UnstaffedWait >= 0, "Invalid waiting statistics.");
                     served += wait.ServedUnits;
                 }
                 Check(served == r.ServedUnits, "Result totals disagree.");

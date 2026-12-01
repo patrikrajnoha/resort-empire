@@ -1,4 +1,4 @@
-#if UNITY_EDITOR || DEVELOPMENT_BUILD
+#if UNITY_EDITOR || DEVELOPMENT_BUILD || UNITY_ANDROID
 using TMPro;
 using UnityEngine;
 using UnityEngine.UI;
@@ -14,6 +14,9 @@ namespace ResortEmpire.Gameplay.Integration
         public TMP_InputField input;
         public TextMeshProUGUI output;
         public Button executeButton, coinsButton, energyButton, statusButton, closeButton;
+        public Button tutorialButton;
+        private ResortGameplayBootstrap gameplay;
+        private TextMeshProUGUI tutorialLabel;
         private DebugCommandManager commands;
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.BeforeSceneLoad)]
         private static void RegisterInstaller()
@@ -43,7 +46,8 @@ namespace ResortEmpire.Gameplay.Integration
         }
         private void Awake()
         {
-            commands = new DebugCommandManager(FindAnyObjectByType<ResortGameplayBootstrap>());
+            gameplay = FindAnyObjectByType<ResortGameplayBootstrap>();
+            commands = new DebugCommandManager(gameplay);
             output.enableAutoSizing = true;
             output.fontSizeMin = 12;
             output.fontSizeMax = output.fontSize;
@@ -52,12 +56,19 @@ namespace ResortEmpire.Gameplay.Integration
             energyButton.onClick.AddListener(() => Run("add_energy 50"));
             statusButton.onClick.AddListener(() => Run("wave_status"));
             closeButton.onClick.AddListener(() => SetOpen(false));
+            if (tutorialButton != null)
+            {
+                tutorialLabel = tutorialButton.GetComponentInChildren<TextMeshProUGUI>(true);
+                tutorialButton.interactable = gameplay != null;
+                tutorialButton.onClick.AddListener(ToggleTutorial);
+            }
             SetOpen(false);
         }
         private void Update()
         {
             if (DebugModalState.SaveSlotsOpen) return;
-            if (Input.GetKeyDown(KeyCode.F9)) SetOpen(!panel.activeSelf);
+            if (Input.GetKeyDown(KeyCode.F6)) ToggleTutorial();
+            else if (Input.GetKeyDown(KeyCode.F9)) SetOpen(!panel.activeSelf);
             else if (panel.activeSelf && Input.GetKeyDown(KeyCode.Escape)) SetOpen(false);
         }
         internal void Close() => SetOpen(false);
@@ -73,8 +84,26 @@ namespace ResortEmpire.Gameplay.Integration
             DebugModalState.SetOpen(open);
             modalOverlay.SetActive(open);
             panel.SetActive(open);
+            if (open) RefreshTutorialLabel();
             if (!open && input != null) input.DeactivateInputField();
         }
+
+        private void ToggleTutorial()
+        {
+            if (gameplay == null) return;
+            gameplay.DebugTutorialEnabled = !gameplay.DebugTutorialEnabled;
+            RefreshTutorialLabel();
+        }
+
+        private void RefreshTutorialLabel()
+        {
+            if (tutorialLabel != null && gameplay != null)
+            {
+                var state = gameplay.DebugTutorialEnabled ? "TUTORIAL ON" : "TUTORIAL OFF";
+                tutorialLabel.text = Application.isMobilePlatform ? state : state + " (F6)";
+            }
+        }
+
         private void OnDisable() { DebugModalState.SetOpen(false); }
         private void Run(string command) { output.text = commands.Execute(command); }
     }

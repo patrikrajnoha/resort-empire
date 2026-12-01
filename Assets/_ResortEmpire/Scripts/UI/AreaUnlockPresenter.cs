@@ -39,6 +39,8 @@ namespace ResortEmpire.UI
         private BuildingId? offered;
         private Color affordableCost = Color.white;
         private bool closePending;
+        internal BuildingId? OfferedBuilding => offered;
+        internal RectTransform UnlockTarget => unlockButton != null ? (RectTransform)unlockButton.transform : null;
 
         private void Awake()
         {

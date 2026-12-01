@@ -22,6 +22,8 @@ namespace ResortEmpire.UI
         [SerializeField] private GameObject staticBackdrop;
         public UnityEvent<string> CommandFailed = new UnityEvent<string>();
 
+        public RectTransform ClaimTarget => view?.ClaimButton == null ? null : (RectTransform)view.ClaimButton.transform;
+
         private void OnEnable()
         {
             if (gameplay == null) gameplay = FindAnyObjectByType<ResortGameplayBootstrap>();
@@ -60,7 +62,16 @@ namespace ResortEmpire.UI
             if (warning != null)
             {
                 warning.gameObject.SetActive(bottleneck.HasValue);
-                if (bottleneck.HasValue) warning.text = ResortUiText.BuildingName(bottleneck.Value.BuildingId) + " had the longest queue";
+                var queue = result.MainQueue;
+                if (queue.HasValue)
+                {
+                    var name = ResortUiText.BuildingName(queue.Value.BuildingId);
+                    warning.text = queue.Value.UnstaffedWait >= queue.Value.CapacityWait
+                        ? name + " had a queue without a Worker"
+                        : name + " ran out of seats";
+                }
+                else if (bottleneck.HasValue)
+                    warning.text = ResortUiText.BuildingName(bottleneck.Value.BuildingId) + " had the longest queue";
             }
             if (warningIcon != null) warningIcon.SetActive(bottleneck.HasValue);
             SetAmount(coinsReward, result.Rewards.Coins, "Coins");

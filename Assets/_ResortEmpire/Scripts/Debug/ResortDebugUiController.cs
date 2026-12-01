@@ -243,6 +243,8 @@ namespace ResortEmpire.DebugUi
             if (root == null)
                 return;
 
+            root.GetComponent<ResponsiveEdgePanel>()?.OpenImmediate();
+
             var resultView = root.GetComponentInChildren<ResultsView>(true);
             if (resultView != null)
             {

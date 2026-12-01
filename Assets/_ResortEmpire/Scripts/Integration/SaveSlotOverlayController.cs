@@ -118,7 +118,7 @@ namespace ResortEmpire.Gameplay.Integration
             if (overlay == null || !isActiveAndEnabled) return;
             if (!isOpen)
             {
-#if UNITY_EDITOR || DEVELOPMENT_BUILD
+#if UNITY_EDITOR || DEVELOPMENT_BUILD || UNITY_ANDROID
                 FindAnyObjectByType<DebugModePanel>()?.Close();
 #endif
                 var events = EventSystem.current;

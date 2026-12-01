@@ -5,6 +5,8 @@ using UnityEngine.Audio;
 using UnityEngine.UI;
 using ResortEmpire.Gameplay;
 using ResortEmpire.Gameplay.Integration;
+using ResortEmpire.Gameplay.Progression;
+using ResortEmpire.UI;
 
 namespace ResortEmpire.Gameplay.UI
 {
@@ -27,6 +29,8 @@ namespace ResortEmpire.Gameplay.UI
         [SerializeField] private Slider musicSlider;
         [SerializeField] private Slider sfxSlider;
         [SerializeField] private TMP_Dropdown languageDropdown;
+        [SerializeField] private Button howToPlayButton;
+        [SerializeField] private HowToPlayView howToPlay;
         [SerializeField] private Button developerModeButton;
 
         [Header("Audio - Optional")]
@@ -51,6 +55,8 @@ namespace ResortEmpire.Gameplay.UI
 
         private float previousTimeScale = 1f;
 
+        public bool IsPaused => isPaused;
+
         private void Awake()
         {
             if (gameplay == null)
@@ -67,6 +73,8 @@ namespace ResortEmpire.Gameplay.UI
 
             // Settings buttons
             backButton.onClick.AddListener(CloseSettings);
+            if (howToPlayButton != null && howToPlay != null)
+                howToPlayButton.onClick.AddListener(OpenHowToPlay);
 
             // Volume sliders
             musicSlider.onValueChanged.AddListener(SetMusicVolume);
@@ -75,10 +83,12 @@ namespace ResortEmpire.Gameplay.UI
             // Language selection
             languageDropdown.onValueChanged.AddListener(SetLanguage);
 
-#if UNITY_EDITOR || DEVELOPMENT_BUILD
-            developerModeButton.onClick.AddListener(OpenDeveloperMode);
+#if UNITY_EDITOR || DEVELOPMENT_BUILD || UNITY_ANDROID
+            if (developerModeButton != null)
+                developerModeButton.onClick.AddListener(OpenDeveloperMode);
 #else
-            developerModeButton.gameObject.SetActive(false);
+            if (developerModeButton != null)
+                developerModeButton.gameObject.SetActive(false);
 #endif
 
             LoadSettings();
@@ -162,6 +172,7 @@ namespace ResortEmpire.Gameplay.UI
 
             Time.timeScale = previousTimeScale;
 
+            howToPlay?.Close();
             settingsPanel.SetActive(false);
             pausePanel.SetActive(true);
             pauseOverlay.SetActive(false);
@@ -182,8 +193,36 @@ namespace ResortEmpire.Gameplay.UI
 
         public void CloseSettings()
         {
+            howToPlay?.Close();
             settingsPanel.SetActive(false);
             pausePanel.SetActive(true);
+        }
+
+        private void Update()
+        {
+            if (howToPlay != null && howToPlay.IsOpen && !DebugModalState.BlocksInput && Input.GetKeyDown(KeyCode.Escape))
+                CloseHowToPlay();
+        }
+
+        private void OpenHowToPlay()
+        {
+            if (!isPaused || !settingsPanel.activeInHierarchy) return;
+            settingsPanel.SetActive(false);
+            var canTurnOffHints = gameplay != null && gameplay.ProfileId != null
+                && gameplay.Tutorial < TutorialMilestone.Completed;
+            howToPlay.Open(CloseHowToPlay, canTurnOffHints ? TurnOffHints : null);
+        }
+
+        private bool TurnOffHints()
+        {
+            var result = gameplay.TryAdvanceTutorial(TutorialMilestone.Skipped);
+            return result.Succeeded || gameplay.Tutorial == TutorialMilestone.Skipped;
+        }
+
+        private void CloseHowToPlay()
+        {
+            howToPlay.Close();
+            if (isPaused) settingsPanel.SetActive(true);
         }
 
         private void LoadSettings()
@@ -258,8 +297,8 @@ namespace ResortEmpire.Gameplay.UI
 
         public void OpenDeveloperMode()
         {
-#if UNITY_EDITOR || DEVELOPMENT_BUILD
-            var debugPanel = FindFirstObjectByType<DebugModePanel>();
+#if UNITY_EDITOR || DEVELOPMENT_BUILD || UNITY_ANDROID
+            var debugPanel = FindAnyObjectByType<DebugModePanel>();
 
             if (debugPanel == null)
             {
@@ -377,6 +416,9 @@ namespace ResortEmpire.Gameplay.UI
             if (backButton != null)
                 backButton.onClick.RemoveListener(CloseSettings);
 
+            if (howToPlayButton != null)
+                howToPlayButton.onClick.RemoveListener(OpenHowToPlay);
+
             if (musicSlider != null)
                 musicSlider.onValueChanged.RemoveListener(SetMusicVolume);
 
@@ -386,7 +428,7 @@ namespace ResortEmpire.Gameplay.UI
             if (languageDropdown != null)
                 languageDropdown.onValueChanged.RemoveListener(SetLanguage);
 
-#if UNITY_EDITOR || DEVELOPMENT_BUILD
+#if UNITY_EDITOR || DEVELOPMENT_BUILD || UNITY_ANDROID
             if (developerModeButton != null)
                 developerModeButton.onClick.RemoveListener(OpenDeveloperMode);
 #endif

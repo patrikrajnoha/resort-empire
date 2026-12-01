@@ -52,6 +52,109 @@ namespace ResortEmpire.Gameplay.Tests
         }
     }
 
+    public sealed class WaveUpgradeOfferTests
+    {
+        private static void CompleteWithReceptionQueue(ResortProgressionRuntime game, TestProgressionPersistence disk)
+        {
+            EconomyTestFixtures.Complete(game);
+            foreach (var wait in disk.Data.Result.Waiting)
+            {
+                var reception = wait.BuildingId == BuildingId.Reception;
+                wait.TotalWait = wait.CapacityWait = reception ? 100 : 0;
+                wait.MaxWait = reception ? 10 : 0;
+                wait.UnstaffedWait = 0;
+            }
+        }
+
+        [TestCase(1, 200, false)]
+        [TestCase(2, 199, false)]
+        [TestCase(2, 200, true)]
+        public void OfferUsesThePostRewardBalanceAndStartsAfterWaveOne(int wave, int afterReward, bool expectedOffer)
+        {
+            var config = EconomyTestFixtures.Config();
+            var disk = new TestProgressionPersistence();
+            using (var seed = new ResortProgressionRuntime(config, disk))
+            {
+                EconomyTestFixtures.FinishWaves(seed, wave - 1);
+                CompleteWithReceptionQueue(seed, disk);
+            }
+            disk.Data.Coins = afterReward - 1;
+            disk.Data.Result.Coins = 1;
+            using var game = new ResortProgressionRuntime(config, disk);
+
+            var id = game.CurrentWaveResult.RewardId;
+            Assert.That(game.TryClaimWaveReward(id), Is.True);
+            Assert.That(game.PendingUpgradeOffer.HasValue, Is.EqualTo(expectedOffer));
+            Assert.That(game.Resources.Coins, Is.EqualTo(afterReward));
+            Assert.That(disk.Data.Buildings[(int)BuildingId.Reception].Level, Is.EqualTo(1));
+            Assert.That(game.TryClaimWaveReward(id), Is.False);
+            Assert.That(game.Resources.Coins, Is.EqualTo(afterReward));
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void LaterOrClosingTheGameConsumesTheOfferButLeavesManualUpgradeAvailable(bool closeGame)
+        {
+            var config = EconomyTestFixtures.Config(1000);
+            var disk = new TestProgressionPersistence();
+            using (var seed = new ResortProgressionRuntime(config, disk))
+            {
+                EconomyTestFixtures.FinishWaves(seed, 1);
+                CompleteWithReceptionQueue(seed, disk);
+            }
+            using (var game = new ResortProgressionRuntime(config, disk))
+            {
+                Assert.That(game.TryClaimWaveReward(game.CurrentWaveResult.RewardId), Is.True);
+                Assert.That(game.PendingUpgradeOffer.Value.BuildingId, Is.EqualTo(BuildingId.Reception));
+                if (!closeGame) Assert.That(game.TryContinueAfterResults(), Is.True);
+            }
+            using (var restored = new ResortProgressionRuntime(config, disk))
+            {
+                Assert.That(restored.PendingUpgradeOffer, Is.Null);
+                if (closeGame) Assert.That(restored.TryContinueAfterResults(), Is.True);
+                CompleteWithReceptionQueue(restored, disk);
+            }
+            using var laterWave = new ResortProgressionRuntime(config, disk);
+            Assert.That(laterWave.TryClaimWaveReward(laterWave.CurrentWaveResult.RewardId), Is.True);
+            Assert.That(laterWave.PendingUpgradeOffer, Is.Null);
+            Assert.That(laterWave.TryContinueAfterResults(), Is.True);
+            Assert.That(laterWave.TryUpgradeBuilding(BuildingId.Reception), Is.True);
+            Assert.That(disk.Data.Buildings[(int)BuildingId.Reception].Level, Is.EqualTo(2));
+        }
+
+        [Test]
+        public void AcceptIsAtomicAndTheNextLevelCanBeOfferedOnALaterWave()
+        {
+            var config = EconomyTestFixtures.Config(1500);
+            var disk = new TestProgressionPersistence();
+            using (var seed = new ResortProgressionRuntime(config, disk))
+            {
+                EconomyTestFixtures.FinishWaves(seed, 1);
+                CompleteWithReceptionQueue(seed, disk);
+            }
+            using (var game = new ResortProgressionRuntime(config, disk))
+            {
+                Assert.That(game.TryClaimWaveReward(game.CurrentWaveResult.RewardId), Is.True);
+                var coins = game.Resources.Coins;
+                disk.FailWrites = true;
+                Assert.That(game.TryAcceptUpgradeOffer(), Is.False);
+                Assert.That(game.PendingUpgradeOffer.Value.Level, Is.EqualTo(1));
+                Assert.That(game.Resources.Coins, Is.EqualTo(coins));
+                disk.FailWrites = false;
+                Assert.That(game.TryAcceptUpgradeOffer(), Is.True);
+                Assert.That(game.State.CurrentState, Is.EqualTo(GamePhase.AWAITING_WAVE));
+                Assert.That(game.TryAcceptUpgradeOffer(), Is.False);
+                Assert.That(game.Resources.Coins, Is.EqualTo(coins - 200));
+                Assert.That(disk.Data.Buildings[(int)BuildingId.Reception].Level, Is.EqualTo(2));
+                CompleteWithReceptionQueue(game, disk);
+            }
+            using var laterWave = new ResortProgressionRuntime(config, disk);
+            Assert.That(laterWave.TryClaimWaveReward(laterWave.CurrentWaveResult.RewardId), Is.True);
+            Assert.That(laterWave.PendingUpgradeOffer.Value.Level, Is.EqualTo(2));
+            Assert.That(laterWave.PendingUpgradeOffer.Value.UpgradeCost, Is.EqualTo(400));
+        }
+    }
+
     public sealed class ResourceManagerTests
     {
         [Test]

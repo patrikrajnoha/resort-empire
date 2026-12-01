@@ -67,17 +67,43 @@ namespace ResortEmpire.Gameplay.Integration
         }
     }
 
+    /// <summary>Expected base demand for the need served by one owned building.</summary>
+    public readonly struct WaveForecastDemand
+    {
+        internal WaveForecastDemand(NeedDemandDefinition demand)
+        {
+            NeedType = demand.NeedType;
+            BuildingId = demand.BuildingId;
+            DemandTotal = demand.DemandTotal;
+        }
+
+        public NeedType NeedType { get; }
+        public BuildingId BuildingId { get; }
+        public int DemandTotal { get; }
+    }
+
     /// <summary>Next-wave forecast for S1. WaveId is 0 when no scripted wave remains.</summary>
     public readonly struct WaveForecast
     {
-        public WaveForecast(int waveId, int demandTotal)
+        private readonly IReadOnlyList<WaveForecastDemand> demand;
+
+        internal WaveForecast(WaveDefinition wave)
         {
-            WaveId = waveId;
-            DemandTotal = demandTotal;
+            WaveId = wave.WaveId;
+            var services = new WaveForecastDemand[wave.Demand.Count];
+            var total = 0;
+            for (var i = 0; i < services.Length; i++)
+            {
+                services[i] = new WaveForecastDemand(wave.Demand[i]);
+                total += services[i].DemandTotal;
+            }
+            demand = Array.AsReadOnly(services);
+            DemandTotal = total;
         }
 
         public int WaveId { get; }
         public int DemandTotal { get; }
+        public IReadOnlyList<WaveForecastDemand> Demand => demand ?? Array.Empty<WaveForecastDemand>();
         public bool HasWave => WaveId > 0;
     }
 

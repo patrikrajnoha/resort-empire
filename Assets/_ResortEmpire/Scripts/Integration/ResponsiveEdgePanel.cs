@@ -8,7 +8,7 @@ namespace ResortEmpire.UI
     /// <summary>
     /// Responsive edge panel interaction for S2. The panel is sized from its parent and
     /// safe area. Holding the tablet frame lets the player place it anywhere within that area.
-    /// A small runtime-created handle remains reachable when the panel is closed.
+    /// The HUD opens the tablet; an open tablet can be moved or dismissed with gestures.
     /// </summary>
     [DisallowMultipleComponent]
     [ExecuteAlways]
@@ -18,7 +18,6 @@ namespace ResortEmpire.UI
 
         [Header("References")]
         [SerializeField] private RectTransform panel;
-        [SerializeField] private RectTransform handle;
 
         [Header("Responsive sizing")]
         [SerializeField, Range(0.2f, 0.55f)] private float widthRatio = 0.32f;
@@ -29,8 +28,6 @@ namespace ResortEmpire.UI
         [SerializeField] private float maximumHeight = 860f;
         [SerializeField] private float panelAspect = 0.75f;
         [SerializeField] private float verticalOffset = -108f;
-        [SerializeField] private float edgeHandleWidth = 96f;
-        [SerializeField] private float edgeHandleHeight = 120f;
         [SerializeField] private float horizontalPadding = 16f;
         [SerializeField] private float verticalPadding = 16f;
 
@@ -52,9 +49,8 @@ namespace ResortEmpire.UI
         private RectTransform display;
         private GameObject phoneFrame;
         private GestureTarget panelGesture;
-        private GestureTarget handleGesture;
         private ContentGestureRelay contentGesture;
-        private Button closeButton;
+        private RectTransform hudIndicator;
         private Vector2 dockedOpenPosition;
         private Vector2 openPosition;
         private DockEdge dockEdge;
@@ -69,7 +65,6 @@ namespace ResortEmpire.UI
         private bool pointerDown;
         private bool dragging;
         private bool cancelled;
-        private bool pointerStartedOnHandle;
         private bool pointerStartedOnInteractiveControl;
         private bool pressedLeftFrame;
         private bool pressedTopFrame;
@@ -91,17 +86,35 @@ namespace ResortEmpire.UI
         private float alertAngle;
 
         public bool IsOpen => isOpen;
+        public bool IsFullyOpen => isOpen && snapCoroutine == null;
+        public bool IsClosing => !isOpen && snapCoroutine != null;
+        public bool IsForecast { get; private set; }
+        public event Action ModeChanged;
+        public bool ReducedMotion => reducedMotion;
+        public RectTransform VisibleTablet => IsOpen ? panel : null;
         public event Action<bool> OpenStateChanged;
 
-        private bool IsMovingPanel => pointerDown && moveReadyAt.HasValue && Time.unscaledTime >= moveReadyAt.Value;
-        private Vector2 DockedPosition => dockEdge switch
+        internal void SetForecastMode(bool forecast)
         {
-            DockEdge.Left => new Vector2(openPositionBounds.xMin, openPosition.y),
-            DockEdge.Bottom => new Vector2(openPosition.x, openPositionBounds.yMin),
-            _ => dockedOpenPosition
-        };
+            if (IsForecast == forecast) return;
+            IsForecast = forecast;
+            ModeChanged?.Invoke();
+        }
 
-        private Vector2 ClosedPosition => DockedPosition + GetDockDirection(dockEdge) * SlideTravel(dockEdge);
+        internal void ReserveHudIndicator(RectTransform indicator)
+        {
+            if (hudIndicator == indicator) return;
+            hudIndicator = indicator;
+            RefreshLayout(true);
+        }
+
+        private bool IsMovingPanel => pointerDown && moveReadyAt.HasValue && Time.unscaledTime >= moveReadyAt.Value;
+        private Vector2 ClosedPosition(DockEdge edge) => edge switch
+        {
+            DockEdge.Left => new Vector2(-rootRect.rect.width - horizontalPadding, openPosition.y),
+            DockEdge.Bottom => new Vector2(openPosition.x, -(rootRect.rect.height + panel.rect.height) * 0.5f - verticalPadding),
+            _ => new Vector2(panelWidth + horizontalPadding, openPosition.y)
+        };
 
         private void Awake()
         {
@@ -143,25 +156,34 @@ namespace ResortEmpire.UI
             var alertTilt = 0f;
             if (alertElapsed >= 0f)
             {
-                alertElapsed += dt;
                 var t = Mathf.Clamp01(alertElapsed / alertDuration);
-                if (!reducedMotion) alertTilt = Mathf.Sin(t * Mathf.PI * 6f) * alertAngle * (1f - t);
-                if (t >= 1f) alertElapsed = -1f;
+                if (!reducedMotion) alertTilt = Mathf.Cos(t * Mathf.PI * 6f) * alertAngle * (1f - t);
+                alertElapsed = t >= 1f ? -1f : alertElapsed + Mathf.Min(dt, .05f);
             }
             panel.localRotation = restRotation * Quaternion.Euler(0f, 0f, motionTilt + alertTilt);
         }
 
-        public void PlayBottleneckWobble(float duration, float angle)
+        public void PlayAttentionCue(float duration, float angle, bool vibrate)
         {
-            if (reducedMotion || !isActiveAndEnabled) return;
-            alertElapsed = 0f;
-            alertDuration = Mathf.Max(0.1f, duration);
-            alertAngle = Mathf.Clamp(angle, 0f, 5f);
+            if (!isActiveAndEnabled) return;
+            if (!reducedMotion)
+            {
+                alertElapsed = 0f;
+                alertDuration = Mathf.Max(0.1f, duration);
+                alertAngle = Mathf.Clamp(angle, 0f, 5f);
+            }
+#if (UNITY_ANDROID || UNITY_IOS) && !UNITY_EDITOR
+            if (vibrate) Handheld.Vibrate();
+#endif
         }
 
         private void Update()
         {
-            if (ResortEmpire.Gameplay.Integration.DebugModalState.BlocksInput) { globalSwipeTracking = false; return; }
+            if (Time.timeScale == 0f || ResortEmpire.Gameplay.Integration.DebugModalState.BlocksInput)
+            {
+                globalSwipeTracking = false;
+                return;
+            }
             PollReliableCloseSwipe();
 
             if (!Application.isPlaying || !Input.GetKeyDown(KeyCode.Escape))
@@ -277,16 +299,17 @@ namespace ResortEmpire.UI
             isOpen = open;
             StopSnap();
             dockEdge = edge;
-            LayoutHandle();
             pointerDown = false;
             moveReadyAt = null;
             globalSwipeTracking = false;
 
-            var target = open ? openPosition : ClosedPosition;
+            if (panel == null) return;
+            if (open) panel.gameObject.SetActive(true);
+            var target = open ? openPosition : ClosedPosition(edge);
             if (immediate || reducedMotion || !isActiveAndEnabled)
             {
                 ApplyPosition(target);
-                UpdateHandleVisibility();
+                panel.gameObject.SetActive(open);
                 OpenStateChanged?.Invoke(isOpen);
                 return;
             }
@@ -313,7 +336,7 @@ namespace ResortEmpire.UI
             ApplyPosition(target);
             isOpen = open;
             snapCoroutine = null;
-            UpdateHandleVisibility();
+            panel.gameObject.SetActive(open);
             OpenStateChanged?.Invoke(isOpen);
         }
 
@@ -356,47 +379,10 @@ namespace ResortEmpire.UI
             {
                 panelGesture = panel.GetComponent<GestureTarget>();
                 if (panelGesture == null) panelGesture = panel.gameObject.AddComponent<GestureTarget>();
-                panelGesture.Configure(this, false);
-                EnsureCloseButton();
+                panelGesture.Configure(this);
             }
 
-            if (handle == null)
-            {
-                var existing = transform.Find("EdgeHandle");
-                handle = existing as RectTransform;
-            }
-
-            if (handle == null)
-            {
-                var handleObject = new GameObject("EdgeHandle", typeof(RectTransform), typeof(CanvasRenderer), typeof(Image));
-                handleObject.layer = gameObject.layer;
-                handle = handleObject.transform as RectTransform;
-                handle.SetParent(transform, false);
-
-                var image = handleObject.GetComponent<Image>();
-                // Keep the edge hit area for swipe/tap interaction, but do not draw
-                // the old dark pill over the tablet UI.
-                image.color = new Color(0.06f, 0.09f, 0.12f, 0f);
-                image.raycastTarget = true;
-
-                var gripObject = new GameObject("Grip", typeof(RectTransform), typeof(CanvasRenderer), typeof(Image));
-                gripObject.layer = gameObject.layer;
-                var grip = gripObject.transform as RectTransform;
-                grip.SetParent(handle, false);
-                grip.anchorMin = new Vector2(0.5f, 0.5f);
-                grip.anchorMax = new Vector2(0.5f, 0.5f);
-                grip.pivot = new Vector2(0.5f, 0.5f);
-                grip.sizeDelta = new Vector2(5f, 54f);
-                var gripImage = gripObject.GetComponent<Image>();
-                gripImage.color = new Color(1f, 1f, 1f, 0f);
-                gripImage.raycastTarget = false;
-            }
-
-            handleGesture = handle.GetComponent<GestureTarget>();
-            if (handleGesture == null) handleGesture = handle.gameObject.AddComponent<GestureTarget>();
-            handleGesture.Configure(this, true);
-
-            var scrollRect = panel.GetComponentInChildren<ScrollRect>(true);
+            var scrollRect = panel != null ? panel.GetComponentInChildren<ScrollRect>(true) : null;
             if (scrollRect != null && scrollRect.content != null)
             {
                 contentGesture = scrollRect.content.GetComponent<ContentGestureRelay>();
@@ -404,12 +390,6 @@ namespace ResortEmpire.UI
                     contentGesture = scrollRect.content.gameObject.AddComponent<ContentGestureRelay>();
                 contentGesture.Configure(this, scrollRect);
             }
-        }
-
-        private void UpdateHandleVisibility()
-        {
-            if (handle != null)
-                handle.gameObject.SetActive(!isOpen);
         }
 
         private void RefreshLayout(bool force)
@@ -453,6 +433,16 @@ namespace ResortEmpire.UI
             var preferredWidth = Mathf.Clamp(rootSize.x * preferredWidthRatio, minimumWidth, maximumWidth);
             var preferredHeight = Mathf.Min(availableHeight,
                 Mathf.Clamp(availableHeight * heightRatio, minimumHeight, maximumHeight));
+            var safeCenterY = (safeMin.y + safeMax.y) * 0.5f;
+            if (hudIndicator != null && hudIndicator.gameObject.activeInHierarchy)
+            {
+                // Keep the HUD toggle reachable even when the player drags the open tablet upward.
+                var buttonBottom = hudIndicator.TransformPoint(new Vector2(hudIndicator.rect.center.x, hudIndicator.rect.yMin));
+                var indicatorY = rootRect.InverseTransformPoint(buttonBottom).y;
+                var tabletTop = Mathf.Clamp(indicatorY, safeMin.y + padding.y * 2f + 1f, safeMax.y);
+                preferredHeight = Mathf.Min(preferredHeight, tabletTop - safeMin.y - padding.y * 2f);
+                safeMax.y = tabletTop;
+            }
             var aspect = Mathf.Max(0.01f, panelAspect);
             panelWidth = Mathf.Min(Mathf.Min(preferredWidth, availableWidth), preferredHeight * aspect);
             var panelHeight = panelWidth / aspect;
@@ -467,84 +457,19 @@ namespace ResortEmpire.UI
             var max = safeMax - padding - anchor - new Vector2(0f, panelHeight * 0.5f);
             max = Vector2.Max(max, min);
             openPositionBounds = Rect.MinMaxRect(min.x, min.y, max.x, max.y);
-            var centerY = (safeMin.y + safeMax.y) * 0.5f - anchor.y;
+            var centerY = safeCenterY - anchor.y;
             dockedOpenPosition = ClampOpenPosition(new Vector2(max.x, centerY + verticalOffset));
             openPosition = ClampOpenPosition(placedPosition ?? dockedOpenPosition);
 
             layoutReady = true;
-            ApplyPosition(isOpen ? openPosition : ClosedPosition);
-            LayoutHandle();
-            LayoutCloseButton();
-            UpdateHandleVisibility();
+            ApplyPosition(isOpen ? openPosition : ClosedPosition(dockEdge));
         }
 
-        private void LayoutHandle()
-        {
-            if (!handle || !panel) return;
-
-            handle.anchorMin = handle.anchorMax = handle.pivot = new Vector2(1f, 0.5f);
-            switch (dockEdge)
-            {
-                case DockEdge.Left:
-                    handle.sizeDelta = new Vector2(Mathf.Min(edgeHandleWidth, panelWidth), panel.rect.height);
-                    handle.anchoredPosition = ClosedPosition;
-                    break;
-                case DockEdge.Bottom:
-                    handle.sizeDelta = new Vector2(panelWidth, Mathf.Min(edgeHandleWidth, panel.rect.height));
-                    handle.anchoredPosition = ClosedPosition + Vector2.up * (SlideTravel(dockEdge) * 0.5f);
-                    break;
-                default:
-                    handle.sizeDelta = new Vector2(Mathf.Min(edgeHandleWidth, panelWidth), panel.rect.height);
-                    handle.anchoredPosition = dockedOpenPosition;
-                    break;
-            }
-        }
-
-        private static Vector2 GetDockDirection(DockEdge edge) => edge switch
-        {
-            DockEdge.Left => Vector2.left,
-            DockEdge.Bottom => Vector2.down,
-            _ => Vector2.right
-        };
-
-        private float SlideTravel(DockEdge edge) => Mathf.Max(0f,
-            (edge == DockEdge.Bottom ? panel.rect.height : panelWidth) - edgeHandleWidth);
-
-        private void EnsureCloseButton()
-        {
-            if (panel == null) return;
-
-            var existing = panel.Find("CloseButton");
-            if (existing != null)
-                existing.gameObject.SetActive(false);
-
-            // The tablet uses its frame and swipe gestures for docking.
-            closeButton = null;
-        }
-
-        private void LayoutCloseButton()
-        {
-            if (closeButton == null) return;
-            var rect = closeButton.transform as RectTransform;
-            if (rect == null) return;
-
-            rect.anchorMin = new Vector2(1f, 1f);
-            rect.anchorMax = new Vector2(1f, 1f);
-            rect.pivot = new Vector2(1f, 1f);
-            rect.sizeDelta = new Vector2(56f, 56f);
-            rect.anchoredPosition = new Vector2(-16f, panelWidth <= 500f ? -16f : -94f);
-        }
-
-        private void CloseFromButton()
-        {
-            SetOpen(false, false);
-        }
-
-        private void BeginPointer(PointerEventData eventData, bool fromHandle)
+        private void BeginPointer(PointerEventData eventData)
         {
             if (!isActiveAndEnabled || eventData.button != PointerEventData.InputButton.Left)
                 return;
-            if (!fromHandle && !isOpen)
+            if (!isOpen)
                 return;
             if (pointerDown && eventData.pointerId != activePointerId)
                 return;
@@ -553,10 +478,8 @@ namespace ResortEmpire.UI
             pointerDown = true;
             dragging = false;
             cancelled = false;
-            pointerStartedOnHandle = fromHandle;
-            pointerStartedOnInteractiveControl = !fromHandle
-                && IsInteractiveControl(eventData.pointerPressRaycast.gameObject);
-            moveReadyAt = !fromHandle && !pointerStartedOnInteractiveControl
+            pointerStartedOnInteractiveControl = IsInteractiveControl(eventData.pointerPressRaycast.gameObject);
+            moveReadyAt = !pointerStartedOnInteractiveControl
                 ? Time.unscaledTime + moveHoldDuration
                 : (float?)null;
             RecordFramePress(eventData);
@@ -579,9 +502,9 @@ namespace ResortEmpire.UI
             pressedTopFrame = point.y >= Mathf.Lerp(panel.rect.yMin, panel.rect.yMax, display.anchorMax.y);
         }
 
-        private void DragPointer(PointerEventData eventData, bool fromHandle)
+        private void DragPointer(PointerEventData eventData)
         {
-            if (!pointerDown || cancelled || eventData.pointerId != activePointerId || fromHandle != pointerStartedOnHandle)
+            if (!pointerDown || cancelled || eventData.pointerId != activePointerId)
                 return;
 
             if (IsMovingPanel)
@@ -594,8 +517,7 @@ namespace ResortEmpire.UI
             if (totalDelta.sqrMagnitude > gestureThreshold * gestureThreshold * 0.25f)
                 moveReadyAt = null;
 
-            var edge = fromHandle ? dockEdge : DockEdge.Right;
-            var direction = GetDockDirection(edge);
+            var direction = Vector2.right;
             if (!dragging)
             {
                 var along = Vector2.Dot(totalDelta, direction);
@@ -608,7 +530,7 @@ namespace ResortEmpire.UI
                 if (Mathf.Abs(along) < gestureThreshold)
                     return;
 
-                if (fromHandle ? along >= 0f : along <= 0f)
+                if (along <= 0f)
                 {
                     cancelled = true;
                     return;
@@ -623,9 +545,9 @@ namespace ResortEmpire.UI
             }
 
             var delta = Vector2.Dot(eventData.position - lastPointerPosition, direction);
-            var slideStart = fromHandle ? DockedPosition : openPosition;
-            var offset = Vector2.Dot(panel.anchoredPosition - slideStart, direction);
-            ApplyPosition(slideStart + direction * Mathf.Clamp(offset + delta / GetCanvasScale(), 0f, SlideTravel(edge)));
+            var offset = panel.anchoredPosition.x - openPosition.x;
+            var travel = Mathf.Max(0f, ClosedPosition(DockEdge.Right).x - openPosition.x);
+            ApplyPosition(openPosition + direction * Mathf.Clamp(offset + delta / GetCanvasScale(), 0f, travel));
 
             var now = Time.unscaledTime;
             var deltaTime = now - lastPointerTime;
@@ -635,9 +557,9 @@ namespace ResortEmpire.UI
             lastPointerTime = now;
         }
 
-        private void EndPointer(PointerEventData eventData, bool fromHandle)
+        private void EndPointer(PointerEventData eventData)
         {
-            if (!pointerDown || eventData.pointerId != activePointerId || fromHandle != pointerStartedOnHandle)
+            if (!pointerDown || eventData.pointerId != activePointerId)
                 return;
 
             var wasMoving = IsMovingPanel;
@@ -660,24 +582,13 @@ namespace ResortEmpire.UI
 
             if (!dragging)
             {
-                if (fromHandle) Toggle();
-                else if (tappedLeft) SetOpen(false, false, DockEdge.Left);
+                if (tappedLeft) SetOpen(false, false, DockEdge.Left);
                 return;
             }
 
-            var edge = fromHandle ? dockEdge : DockEdge.Right;
-            var slideStart = fromHandle ? DockedPosition : openPosition;
-            var offset = Vector2.Dot(panel.anchoredPosition - slideStart, GetDockDirection(edge));
-            var progress = Mathf.InverseLerp(0f, SlideTravel(edge), offset);
-            var quickClose = !fromHandle && pointerVelocity >= flickVelocity;
-            var quickOpen = fromHandle && pointerVelocity <= -flickVelocity;
-            var shouldClose = progress >= snapDistance || quickClose;
-            var shouldOpen = progress <= 1f - snapDistance || quickOpen;
-
-            if (fromHandle)
-                SetOpen(shouldOpen, false, dockEdge);
-            else
-                SetOpen(!shouldClose, false);
+            var offset = panel.anchoredPosition.x - openPosition.x;
+            var shouldClose = offset >= panelWidth * snapDistance || pointerVelocity >= flickVelocity;
+            SetOpen(!shouldClose, false);
         }
 
         private void PrepareRelayedPointer(PointerEventData eventData)
@@ -692,7 +603,6 @@ namespace ResortEmpire.UI
             moveReadyAt = null;
             dragging = false;
             cancelled = false;
-            pointerStartedOnHandle = false;
             pointerStartedOnInteractiveControl = true;
             activePointerId = eventData.pointerId;
             pointerStartPosition = eventData.pressPosition;
@@ -716,7 +626,7 @@ namespace ResortEmpire.UI
             }
 
             pointerDown = true;
-            DragPointer(eventData, false);
+            DragPointer(eventData);
             return false;
         }
 
@@ -760,17 +670,11 @@ namespace ResortEmpire.UI
         private sealed class GestureTarget : MonoBehaviour, IPointerDownHandler, IDragHandler, IPointerUpHandler, ICancelHandler
         {
             private ResponsiveEdgePanel owner;
-            private bool fromHandle;
+            public void Configure(ResponsiveEdgePanel panelOwner) => owner = panelOwner;
 
-            public void Configure(ResponsiveEdgePanel panelOwner, bool handleTarget)
-            {
-                owner = panelOwner;
-                fromHandle = handleTarget;
-            }
-
-            public void OnPointerDown(PointerEventData eventData) => owner?.BeginPointer(eventData, fromHandle);
-            public void OnDrag(PointerEventData eventData) => owner?.DragPointer(eventData, fromHandle);
-            public void OnPointerUp(PointerEventData eventData) => owner?.EndPointer(eventData, fromHandle);
+            public void OnPointerDown(PointerEventData eventData) => owner?.BeginPointer(eventData);
+            public void OnDrag(PointerEventData eventData) => owner?.DragPointer(eventData);
+            public void OnPointerUp(PointerEventData eventData) => owner?.EndPointer(eventData);
             public void OnCancel(BaseEventData eventData)
             {
                 if (owner == null) return;
@@ -813,7 +717,7 @@ namespace ResortEmpire.UI
             public void OnDrag(PointerEventData eventData)
             {
                 if (scrolling) scrollRect?.OnDrag(eventData);
-                else owner?.DragPointer(eventData, false);
+                else owner?.DragPointer(eventData);
             }
 
             public void OnEndDrag(PointerEventData eventData)
@@ -825,7 +729,7 @@ namespace ResortEmpire.UI
                     return;
                 }
 
-                owner?.EndPointer(eventData, false);
+                owner?.EndPointer(eventData);
             }
 
             public void OnCancel(BaseEventData eventData)

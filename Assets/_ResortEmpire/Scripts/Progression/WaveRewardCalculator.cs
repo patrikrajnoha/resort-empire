@@ -11,11 +11,15 @@ namespace ResortEmpire.Gameplay.Progression
             ServedUnits = data.ServedUnits;
             TotalWait = data.TotalWait;
             MaxWait = data.MaxWait;
+            CapacityWait = data.CapacityWait;
+            UnstaffedWait = data.UnstaffedWait;
         }
         public BuildingId BuildingId { get; }
         public int ServedUnits { get; }
         public double TotalWait { get; }
         public double MaxWait { get; }
+        public double CapacityWait { get; }
+        public double UnstaffedWait { get; }
         public double AverageWait => ServedUnits == 0 ? 0 : TotalWait / ServedUnits;
     }
 
@@ -44,6 +48,24 @@ namespace ResortEmpire.Gameplay.Progression
         public bool Claimed { get; }
         public ResourceSnapshot Rewards { get; }
         public IReadOnlyList<BuildingWaitSnapshot> Waiting { get; }
+
+        public BuildingWaitSnapshot? MainQueue
+        {
+            get
+            {
+                BuildingWaitSnapshot? choice = null;
+                const double minimumGuestSeconds = 1d;
+                var longest = minimumGuestSeconds;
+                foreach (var wait in Waiting)
+                {
+                    var pressure = Math.Max(wait.CapacityWait, wait.UnstaffedWait);
+                    if (pressure <= longest) continue;
+                    choice = wait;
+                    longest = pressure;
+                }
+                return choice;
+            }
+        }
     }
 
     public sealed class WaveRewardCalculator

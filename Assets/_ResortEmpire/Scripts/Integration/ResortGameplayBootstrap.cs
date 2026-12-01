@@ -40,8 +40,8 @@ namespace ResortEmpire.Gameplay.Integration
         private bool runtimeInitialized;
         private ResortProgressionRuntime progression;
         private IProgressionPersistence progressionPersistence;
-#if UNITY_EDITOR || DEVELOPMENT_BUILD
-        private bool restarting;
+#if UNITY_EDITOR || DEVELOPMENT_BUILD || UNITY_ANDROID
+        private bool restarting = false;
         private int debugSimulationSpeed = 1;
 #endif
         private bool applicationSuspended;
@@ -53,7 +53,13 @@ namespace ResortEmpire.Gameplay.Integration
         public GamePhase CurrentPhase => gameState == null ? GamePhase.AWAITING_WAVE : gameState.CurrentState;
         public double SimulationTime => simulationClock == null ? 0d : simulationClock.CurrentTime;
         public double ArrivalWindowElapsed => waveManager == null ? 0d : waveManager.ArrivalWindowElapsed;
+        public double ActiveWaveElapsed => waveManager?.ArrivalElapsed ?? 0d;
         public WaveSnapshot CurrentWaveSnapshot => waveManager == null ? null : waveManager.CaptureSnapshot();
+        public (int Served, int Total) ReadWaveServiceProgress()
+        {
+            var wave = CurrentWaveSnapshot;
+            return wave == null ? (0, 0) : (wave.CompletedUnits, wave.DemandTotal);
+        }
         public IReadOnlyList<WorkerAssignmentSnapshot> CurrentWorkerAssignments =>
             workerManager == null ? EmptyWorkerAssignments : workerManager.Assignments;
         public ResourceSnapshot Resources => progression == null ? default : progression.Resources;
@@ -62,6 +68,11 @@ namespace ResortEmpire.Gameplay.Integration
         public WaveResult CurrentWaveResult => progression?.CurrentWaveResult;
         public string PersistenceDiagnostic => progression?.PersistenceDiagnostic;
         public int CompletedWaves => progression?.ClaimedWaves ?? 0;
+        public string ProfileId => progression?.ProfileId;
+        public TutorialMilestone Tutorial => progression?.Tutorial ?? TutorialMilestone.Welcome;
+        public bool TutorialWorkerPracticed => progression?.TutorialWorkerPracticed == true;
+        public IslandTutorialTip SeenIslandTutorialTips => progression?.SeenIslandTutorialTips ?? IslandTutorialTip.None;
+        public bool HasPendingTutorialSave => progression?.HasPendingTutorialSave == true;
         public int TotalWaves => progression?.TotalWaves ?? 0;
         public ProgressionConfig ProgressionConfiguration => progressionConfig?.Copy();
         public int EnergyBoostCost => progression?.EnergyBoostCost ?? 0;
@@ -116,10 +127,7 @@ namespace ResortEmpire.Gameplay.Integration
             get
             {
                 var next = progression?.GetNextWave();
-                if (next == null) return default;
-                var demand = 0;
-                foreach (var need in next.Demand) demand += need.DemandTotal;
-                return new WaveForecast(next.WaveId, demand);
+                return next == null ? default : new WaveForecast(next);
             }
         }
 
@@ -184,7 +192,7 @@ namespace ResortEmpire.Gameplay.Integration
             if (deltaSeconds <= 0f)
                 return;
 
-#if UNITY_EDITOR || DEVELOPMENT_BUILD
+#if UNITY_EDITOR || DEVELOPMENT_BUILD || UNITY_ANDROID
             AdvanceSimulation((double)deltaSeconds * debugSimulationSpeed);
 #else
             AdvanceSimulation(deltaSeconds);
@@ -249,6 +257,8 @@ namespace ResortEmpire.Gameplay.Integration
                 if (CurrentPhase == GamePhase.AWAITING_WAVE || CurrentPhase == GamePhase.WAVE_COMPLETE
                     || CurrentPhase == GamePhase.UPGRADE || progression?.CanSaveActiveWave == true)
                     progression?.TrySaveProgress();
+                else if (HasPendingTutorialSave)
+                    progression.TryAdvanceTutorial(Tutorial);
             }
             else if (pausedByApplication)
             {
@@ -264,6 +274,8 @@ namespace ResortEmpire.Gameplay.Integration
 #endif
             if (progression?.CanSaveActiveWave == true)
                 progression.TrySaveProgress();
+            else if (HasPendingTutorialSave)
+                progression.TryAdvanceTutorial(Tutorial);
         }
 
         private void OnDestroy()
@@ -460,11 +472,19 @@ namespace ResortEmpire.Gameplay.Integration
         public ResortGameplayCommandResult TryClaimWaveReward(string rewardId) =>
             ProgressionCommand(() => progression.TryClaimWaveReward(rewardId));
         public ResortGameplayCommandResult TryContinueAfterResults() => ProgressionCommand(() => progression.TryContinueAfterResults());
+        public BuildingStateSnapshot? PendingUpgradeOffer => progression?.PendingUpgradeOffer;
+        public ResortGameplayCommandResult TryAcceptUpgradeOffer() => ProgressionCommand(() => progression.TryAcceptUpgradeOffer());
         public ResortGameplayCommandResult TryPurchaseBuilding(BuildingId buildingId) => ProgressionCommand(() => progression.TryPurchaseBuilding(buildingId));
         public ResortGameplayCommandResult TryUpgradeBuilding(BuildingId buildingId) => ProgressionCommand(() => progression.TryUpgradeBuilding(buildingId));
         public ResortGameplayCommandResult TrySaveProgress() => ProgressionCommand(() => progression.TrySaveProgress());
+        public ResortGameplayCommandResult TryAdvanceTutorial(TutorialMilestone milestone) =>
+            ProgressionCommand(() => progression.TryAdvanceTutorial(milestone));
+        public ResortGameplayCommandResult TryMarkIslandTutorialTip(IslandTutorialTip tip) =>
+            ProgressionCommand(() => progression.TryMarkIslandTutorialTip(tip));
 
-#if UNITY_EDITOR || DEVELOPMENT_BUILD
+#if UNITY_EDITOR || DEVELOPMENT_BUILD || UNITY_ANDROID
+        public bool DebugTutorialEnabled { get; internal set; } = true;
+
         public ResortGameplayCommandResult TryDebugAddResources(int coins, int energy) =>
             ProgressionCommand(() => progression.TryDebugAddResources(coins, energy));
 
