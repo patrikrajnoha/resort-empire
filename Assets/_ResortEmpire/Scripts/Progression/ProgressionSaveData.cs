@@ -20,6 +20,9 @@ namespace ResortEmpire.Gameplay.Progression
         public List<string> ClaimedRewardIds = new List<string>();
         public WaveResultData Result;
         public ActiveWaveCheckpoint ActiveWave;
+        public TutorialMilestone Tutorial;
+        public bool TutorialWorkerPracticed;
+        public IslandTutorialTip SeenIslandTutorialTips;
 
         public ProgressionSaveData Copy()
         {
@@ -38,6 +41,7 @@ namespace ResortEmpire.Gameplay.Progression
     {
         public BuildingId BuildingId;
         public int Level; // 0 = not owned
+        public int LastOfferedUpgradeLevel;
         public bool HasDebuted;
         public int LastBaseDemand;
         public BuildingSaveData Copy() => (BuildingSaveData)MemberwiseClone();
@@ -64,6 +68,8 @@ namespace ResortEmpire.Gameplay.Progression
         public int Coins;
         public int Energy;
         public int ResortValue;
+        public BuildingId OfferedBuilding;
+        public int OfferedUpgradeLevel; // 0 = no automatic offer
         public BuildingWaitData[] Waiting;
         public WaveResultData Copy()
         {
@@ -80,6 +86,8 @@ namespace ResortEmpire.Gameplay.Progression
         public int ServedUnits;
         public double TotalWait;
         public double MaxWait;
+        public double CapacityWait;
+        public double UnstaffedWait;
         public BuildingWaitData Copy() => (BuildingWaitData)MemberwiseClone();
     }
 

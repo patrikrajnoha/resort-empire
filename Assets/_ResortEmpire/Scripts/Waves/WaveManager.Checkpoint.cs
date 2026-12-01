@@ -77,7 +77,8 @@ namespace ResortEmpire.Gameplay.Waves
             {
                 WaveId = CurrentWaveId, ClockTime = clock.CurrentTime, WaveStartTime = waveStartTime,
                 ArrivalElapsed = waveElapsed, NextUnitId = nextNeedUnitId, BaseArrivals = baseArrivals.ToArray(),
-                ScheduledArrivals = events.ToArray(), Units = units.ToArray(), Boosts = boosts.ToArray()
+                ScheduledArrivals = events.ToArray(), Units = units.ToArray(), Boosts = boosts.ToArray(),
+                QueueWaits = buildings.ConvertAll(building => GetQueueWait(building.BuildingId)).ToArray()
             };
         }
 
@@ -110,6 +111,15 @@ namespace ResortEmpire.Gameplay.Waves
 
             RestoreScheduledArrivals(save.ScheduledArrivals);
             RestoreUnits(save.Units);
+            var restoredWaits = new HashSet<BuildingId>();
+            foreach (var wait in save.QueueWaits ?? Array.Empty<BuildingQueueWait>())
+            {
+                Check(restoredWaits.Add(wait.Building) && buildingsById.ContainsKey(wait.Building)
+                    && double.IsFinite(wait.CapacityWait) && wait.CapacityWait >= 0d
+                    && double.IsFinite(wait.UnstaffedWait) && wait.UnstaffedWait >= 0d);
+                buildingsById[wait.Building].CapacityWait = wait.CapacityWait;
+                buildingsById[wait.Building].UnstaffedWait = wait.UnstaffedWait;
+            }
             foreach (var boost in save.Boosts)
             {
                 Check(IsValidBoost(boost) && !HasUsedServiceBoost(boost.Building));

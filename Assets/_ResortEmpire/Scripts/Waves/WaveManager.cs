@@ -521,6 +521,16 @@ namespace ResortEmpire.Gameplay.Waves
         {
             foreach (var building in buildings)
             {
+                // Waiting guests can only remain after admission when all seats are occupied.
+                // Match the live tablet: an unstaffed queue calls for a Worker first.
+                var wait = seconds * building.Queue.Count;
+                if (wait > 0d)
+                {
+                    if (workerProvider.GetAssignedWorkerCount(building.BuildingId) > 0)
+                        building.CapacityWait += wait;
+                    else
+                        building.UnstaffedWait += wait;
+                }
                 var result = building.ServiceSlots.Advance(seconds, clock.CurrentTime);
                 foreach (var completedUnit in result.CompletedUnits)
                 {
@@ -532,6 +542,10 @@ namespace ResortEmpire.Gameplay.Waves
                 }
             }
         }
+
+        public BuildingQueueWait GetQueueWait(BuildingId id) => buildingsById.TryGetValue(id, out var building)
+            ? new BuildingQueueWait { Building = id, CapacityWait = building.CapacityWait, UnstaffedWait = building.UnstaffedWait }
+            : default;
 
         private bool TryCompleteWave()
         {
@@ -744,6 +758,8 @@ namespace ResortEmpire.Gameplay.Waves
             public BuildingQueueRuntime Queue { get; }
             public ServiceSlotRuntime ServiceSlots { get; }
             public ServiceBoostCheckpoint Boost { get; set; }
+            public double CapacityWait { get; set; }
+            public double UnstaffedWait { get; set; }
         }
 
         private sealed class NeedFlowRuntime

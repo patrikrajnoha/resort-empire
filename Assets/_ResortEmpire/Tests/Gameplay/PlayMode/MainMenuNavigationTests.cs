@@ -9,6 +9,8 @@ using ResortEmpire.Gameplay.Progression;
 using TMPro;
 using UnityEngine;
 using UnityEngine.EventSystems;
+using UnityEngine.InputSystem;
+using UnityEngine.InputSystem.LowLevel;
 using UnityEngine.SceneManagement;
 using UnityEngine.TestTools;
 using UnityEngine.UI;
@@ -80,6 +82,7 @@ namespace ResortEmpire.Gameplay.Tests
             Assert.That(game.Resources.Coins, Is.EqualTo(0));
             Assert.That(File.Exists(SaveSlotStorage.GetSlotPath(root, 1)), Is.True, "The new game is saved straight away.");
 
+            yield return FinishSummerIntroduction();
             Tap(MenuButton());
             yield return WaitForMainMenu();
 
@@ -100,6 +103,7 @@ namespace ResortEmpire.Gameplay.Tests
             Assert.That(game.TryDebugAddResources(300, 0).Succeeded, Is.True);
             Assert.That(game.TryUpgradeBuilding(BuildingId.Reception).Succeeded, Is.True, "Upgrades save their checkpoint.");
 
+            yield return FinishSummerIntroduction();
             Tap(MenuButton());
             yield return WaitForMainMenu();
             Tap(Menu().ContinueButton);
@@ -110,6 +114,9 @@ namespace ResortEmpire.Gameplay.Tests
             Assert.That(Profile(1), Is.EqualTo(profile));
             Assert.That(game.Resources.Coins, Is.EqualTo(100));
             Assert.That(game.Buildings[(int)BuildingId.Reception].Level, Is.EqualTo(2));
+            Assert.That(GameObject.Find("Summer Worker Advice"), Is.Null);
+            yield return WaitUntil(() => GameObject.Find("Tutorial Forecast Hand") != null, "the resumed Forecast lesson");
+            Assert.That(GameObject.Find("StartWaveButton"), Is.Null);
             Assert.That(UnityEngine.Object.FindObjectsByType<ResortGameplayBootstrap>(FindObjectsInactive.Include).Length, Is.EqualTo(1));
         }
 
@@ -133,6 +140,7 @@ namespace ResortEmpire.Gameplay.Tests
             Assert.That(UnityEngine.Object.FindObjectsByType<ResortGameplayBootstrap>(FindObjectsInactive.Include).Length, Is.EqualTo(1));
             Assert.That(Gameplay().IsConfigured, Is.True);
 
+            yield return FinishSummerIntroduction();
             var menuButton = MenuButton();
             Tap(menuButton);
             TapIgnoringResult(menuButton);
@@ -245,13 +253,16 @@ namespace ResortEmpire.Gameplay.Tests
             Assert.That(game.IsConfigured, Is.True);
             var initialResources = game.Resources;
 
-            Tap(SceneComponent<Button>("StartWaveButton"));
+            yield return TapStartWave();
             game.AdvanceSimulation(2d);
             yield return null;
 
             Assert.That(game.CurrentPhase, Is.EqualTo(GamePhase.WAVE_ACTIVE));
             var needs = SceneComponent<RectTransform>("WaveNeedsPanel");
             Assert.That(needs.gameObject.activeInHierarchy, Is.True);
+            var tablet = needs.GetComponent<ResortEmpire.UI.ResponsiveEdgePanel>();
+            Tap(TabletButton());
+            yield return WaitUntil(() => tablet.IsFullyOpen, "the LIVE indicator to open the tablet");
             Assert.That(needs.GetComponentsInChildren<TextMeshProUGUI>().Select(label => label.text),
                 Does.Contain("SERVED 0/36"));
             var rooms = needs.GetComponentsInChildren<Button>().Single(button => button.name == "RoomsCard");
@@ -281,8 +292,9 @@ namespace ResortEmpire.Gameplay.Tests
             Click(claimPosition);
             yield return null;
 
-            Assert.That(game.CurrentPhase, Is.EqualTo(GamePhase.UPGRADE));
-            Assert.That(SceneComponent<RectTransform>("UpgradeSuggestionPanel").gameObject.activeInHierarchy, Is.True);
+            yield return WaitUntil(() => game.CurrentPhase == GamePhase.AWAITING_WAVE,
+                "the island to return after an unstaffed queue");
+            Assert.That(GameObject.Find("UpgradeSuggestionPanel"), Is.Null);
             Assert.That(claim.gameObject.activeInHierarchy, Is.False);
             Assert.That(game.CompletedWaves, Is.EqualTo(1));
             var expected = new ResourceSnapshot(initialResources.Coins + result.Rewards.Coins,
@@ -295,6 +307,1381 @@ namespace ResortEmpire.Gameplay.Tests
             var save = SaveSlotStorage.CreateActivePersistence(root).Load();
             Assert.That(save.ClaimedRewardIds, Is.EqualTo(new[] { result.RewardId }));
             Assert.That(new ResourceSnapshot(save.Coins, save.Energy, save.ResortValue), Is.EqualTo(expected));
+        }
+
+        [UnityTest]
+        public IEnumerator SummerIntroducesTheIslandAndPointsToTheRealStartWaveButton()
+        {
+            Tap(Menu().NewGameButton);
+            yield return WaitForGameplay();
+            var tutorial = Gameplay().GetComponents<MonoBehaviour>()
+                .Single(component => component.GetType().Name == "TutorialController");
+            var home = tutorial.GetType().GetField("home", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+            tutorial.enabled = false;
+            home.SetValue(tutorial, null);
+            tutorial.enabled = true;
+            yield return null;
+            Assert.That(home.GetValue(tutorial), Is.Not.Null, "Play Mode can bind the island HUD when the scene reference is missing.");
+
+            var card = SceneComponent<RectTransform>("Captain Summer Introduction");
+            var text = card.Find("Rio Instruction").GetComponent<TextMeshProUGUI>();
+            var portrait = card.Find("Summer").GetComponent<Image>();
+            var opacity = card.GetComponent<CanvasGroup>();
+            var welcomeY = card.anchoredPosition.y;
+            Assert.That(opacity.alpha, Is.LessThan(1f));
+            var arrowNames = new[] { "Summer Arrow Reception", "Summer Arrow Restaurant", "Summer Arrow BeachBar" };
+            Assert.That(arrowNames.All(name => GameObject.Find(name) == null), Is.True);
+            var hud = SceneComponent<RectTransform>("HomeIslandView").GetComponent<CanvasGroup>();
+            Assert.That(hud.alpha, Is.Zero);
+            Assert.That(hud.blocksRaycasts, Is.False);
+            Assert.That(GameObject.Find("Summer Island Dim"), Is.Not.Null);
+            var first = portrait.sprite;
+            Assert.That(first, Is.Not.Null);
+            Assert.That(text.text, Does.Contain("I'm Summer, your ship captain."));
+            Assert.That(GameObject.Find("StartWaveButton"), Is.Null);
+            text.ForceMeshUpdate();
+            Assert.That(text.isTextOverflowing, Is.False);
+            var camera = Camera.main;
+            var overviewPosition = camera.transform.position;
+            var overviewZoom = camera.orthographicSize;
+
+            yield return WaitUntil(() => opacity.alpha == 1f && card.anchoredPosition.y > welcomeY + 40f,
+                "Summer's welcome card to rise from the bottom and fade in");
+            yield return TapSummerNext();
+            Assert.That(text.text, Does.Contain("resort empire"));
+            Assert.That(SceneComponent<Button>("Summer Next Button").IsInteractable(), Is.False);
+            var second = portrait.sprite;
+            Assert.That(second, Is.Not.Null.And.Not.SameAs(first));
+            Assert.That(hud.alpha, Is.Zero);
+            Assert.That(GameObject.Find("StartWaveButton"), Is.Null);
+            text.ForceMeshUpdate();
+            Assert.That(text.isTextOverflowing, Is.False);
+            var sprites = new HashSet<Sprite>();
+            foreach (var arrowName in arrowNames)
+            {
+                yield return WaitUntil(() => GameObject.Find(arrowName) != null, arrowName, timeout: 4f);
+                var arrow = SceneComponent<Image>(arrowName);
+                Assert.That(arrow.sprite, Is.Not.Null);
+                Assert.That(arrow.raycastTarget, Is.False);
+                Assert.That(sprites.Add(arrow.sprite), Is.True);
+                Assert.That(arrowNames.Count(name => GameObject.Find(name) != null), Is.EqualTo(1));
+                yield return WaitUntil(() => camera.orthographicSize < overviewZoom * .88f,
+                    "the camera to zoom towards the buildings", timeout: 2f);
+            }
+            yield return WaitUntil(() => SceneComponent<Button>("Summer Next Button").IsInteractable(),
+                "the camera tour to finish", timeout: 4f);
+            Assert.That(Vector3.Distance(camera.transform.position, overviewPosition), Is.LessThan(.04f));
+            Assert.That(camera.orthographicSize, Is.EqualTo(overviewZoom).Within(.02f));
+
+            yield return TapSummerNext();
+            Assert.That(text.text, Is.EqualTo("This tablet helps you prepare for upcoming waves and manage your resort."));
+            Assert.That(arrowNames.All(name => GameObject.Find(name) == null), Is.True);
+            Assert.That(portrait.sprite, Is.Not.Null.And.Not.SameAs(second).And.Not.SameAs(first));
+            Assert.That(hud.alpha, Is.EqualTo(1f));
+            Assert.That(hud.blocksRaycasts, Is.True);
+            Assert.That(GameObject.Find("StartWaveButton"), Is.Null);
+            var forecastHand = SceneComponent<Image>("Tutorial Forecast Hand");
+            Assert.That(forecastHand.raycastTarget, Is.False);
+            Assert.That(ScreenRect(forecastHand.rectTransform, null).center.y,
+                Is.LessThan(ScreenRect(SceneComponent<RectTransform>("ReadyForGuestsButton"), null).center.y));
+            Assert.That(GameObject.Find("Summer Upgrade Advice"), Is.Null);
+            yield return TapSummerNext();
+            yield return WaitUntil(() => GameObject.Find("Summer Worker Advice") != null, "Summer's practice prompt");
+            Assert.That(text.text, Does.Contain("try moving a Worker"));
+            Assert.That(GameObject.Find("StartWaveButton"), Is.Null);
+            Assert.That(SceneComponent<Button>("Summer Next Button").GetComponentInChildren<TextMeshProUGUI>().text, Is.EqualTo("Skip"));
+            yield return TapSummerNext();
+            yield return WaitUntil(() => text.text.Contains("Tap Start Wave"), "the start-wave prompt after skipping practice");
+            yield return WaitUntil(() => GameObject.Find("StartWaveButton") != null, "Start Wave to appear after Summer's prompt");
+            var start = SceneComponent<Button>("StartWaveButton");
+            Assert.That(start.GetComponent<CanvasGroup>().alpha, Is.LessThan(1f));
+            Assert.That(Gameplay().TutorialWorkerPracticed, Is.False);
+            Assert.That(GameObject.Find("Summer Next Button"), Is.Null);
+            yield return WaitUntil(() => GameObject.Find("Start Wave Hand") != null, "the hand pointing to Start Wave");
+            var hand = SceneComponent<Image>("Start Wave Hand");
+            Assert.That(GameObject.Find("Summer Island Dim"), Is.Null);
+            Assert.That(hand.sprite.name, Is.EqualTo("SwipeHand"));
+            Assert.That(hand.raycastTarget, Is.False);
+            Assert.That(hand.rectTransform.rect.height, Is.GreaterThanOrEqualTo(110f));
+            var startRect = (RectTransform)start.transform;
+            Assert.That(ScreenRect(hand.rectTransform, null).center.y, Is.LessThan(ScreenRect(startRect, null).yMin));
+            Assert.That(ScreenRect(hand.rectTransform, null).Overlaps(ScreenRect(card, null)), Is.False);
+            Assert.That(TopHandler(Centre(start)), Is.EqualTo(start.gameObject));
+            Assert.That(card.gameObject.activeInHierarchy, Is.True);
+            Assert.That(card.GetComponentsInChildren<Graphic>().All(graphic => !graphic.raycastTarget), Is.True);
+            Assert.That(Gameplay().Tutorial, Is.EqualTo(TutorialMilestone.Forecast));
+            var startScale = startRect.localScale.x;
+            var captionCentre = ScreenRect(card, null).center;
+            var buttonRect = ScreenRect(startRect, null);
+            var fingertipAtRest = RectTransformUtility.WorldToScreenPoint(null, hand.rectTransform.position);
+            yield return WaitUntil(() => RectTransformUtility.WorldToScreenPoint(null, hand.rectTransform.position).y
+                    >= buttonRect.yMin + buttonRect.height * .20f && startRect.localScale.x < startScale * .985f,
+                "the swipe hand to press and depress the button", timeout: 2f);
+            Assert.That(RectTransformUtility.WorldToScreenPoint(null, hand.rectTransform.position).y,
+                Is.GreaterThan(fingertipAtRest.y + 5f));
+            Assert.That(Gameplay().CurrentPhase, Is.EqualTo(GamePhase.AWAITING_WAVE));
+            yield return WaitUntil(() => startRect.localScale.x > startScale * 1.02f,
+                "Start Wave to release and pulse", timeout: 2f);
+            Assert.That(Vector2.Distance(ScreenRect(card, null).center, captionCentre), Is.LessThan(.25f));
+
+            Tap(start);
+            Assert.That(Gameplay().CurrentPhase, Is.EqualTo(GamePhase.WAVE_INCOMING));
+            Assert.That(hand.gameObject.activeInHierarchy, Is.False);
+        }
+
+        [UnityTest]
+        public IEnumerator IslandHudExplainsResourcesAndOpensTheLiveTabletFromTheIndicator()
+        {
+            Tap(Menu().NewGameButton);
+            yield return WaitForGameplay();
+            yield return FinishSummerIntroduction();
+            var game = Gameplay();
+            var resources = game.Resources;
+            foreach (var (resourceLabel, expected) in new[]
+            {
+                ("CoinsText", "Coins pay for building upgrades and new areas."),
+                ("EnergyText", "Spend Energy to briefly speed up one building during a wave."),
+                ("ResortValueText", "Resort Value measures your progress. It grows when you claim wave rewards.")
+            })
+            {
+                Tap(SceneComponent<TextMeshProUGUI>(resourceLabel).GetComponentInParent<Button>());
+                AssertHudHelp(expected);
+            }
+
+            var vip = UnityEngine.Object.FindObjectsByType<Button>(FindObjectsInactive.Include)
+                .Single(button => button.name == "VipNotificationButton");
+            Assert.That(vip.gameObject.activeInHierarchy, Is.False);
+            vip.gameObject.SetActive(true);
+            vip.onClick.Invoke();
+            AssertHudHelp("VIP visits are planned for a later version.");
+            vip.onClick.Invoke();
+            Assert.That(GameObject.Find("Rio HUD Advice"), Is.Null);
+            vip.gameObject.SetActive(false);
+            Assert.That(game.Resources, Is.EqualTo(resources));
+            Assert.That(game.Tutorial, Is.EqualTo(TutorialMilestone.Forecast));
+
+            yield return TapStartWave();
+            game.AdvanceSimulation(3d);
+            yield return null;
+            var label = SceneComponent<TextMeshProUGUI>("ReadyForGuestsText");
+            Assert.That(label.text, Is.EqualTo("LIVE: 0/36 SERVED"));
+            label.ForceMeshUpdate();
+            Assert.That(label.isTextOverflowing, Is.False);
+            var tablet = SceneComponent<ResortEmpire.UI.ResponsiveEdgePanel>("WaveNeedsPanel");
+            Assert.That(tablet.transform.Find("Panel").gameObject.activeSelf, Is.False);
+            using (var input = new SimulatedTouchscreen())
+            {
+                yield return SwipeFromRightEdge(input.Device);
+                Assert.That(tablet.IsOpen, Is.False);
+                yield return Touch(input.Device, TabletButton());
+            }
+            yield return WaitUntil(() => tablet.IsFullyOpen, "the LIVE indicator to open the tablet");
+            Assert.That(GameObject.Find("Rio HUD Advice"), Is.Null);
+            Assert.That(tablet.IsForecast, Is.False);
+            Assert.That(game.CurrentPhase, Is.EqualTo(GamePhase.WAVE_ACTIVE));
+            game.AdvanceSimulation(27d);
+            Assert.That(game.CurrentWaveSnapshot.CompletedUnits, Is.GreaterThan(0));
+            yield return WaitUntil(() => label.text == $"LIVE: {game.CurrentWaveSnapshot.CompletedUnits}/36 SERVED",
+                "the live counter to update");
+            Tap(TabletButton());
+            yield return WaitUntil(() => !tablet.transform.Find("Panel").gameObject.activeSelf, "the tablet to finish closing");
+            Tap(TabletButton());
+            yield return WaitUntil(() => tablet.IsFullyOpen, "the same LIVE indicator to reopen the tablet");
+        }
+
+        [UnityTest]
+        public IEnumerator WaveForecastOpensAndClosesWithTouchAndContinuesSummerTutorial()
+        {
+            Tap(Menu().NewGameButton);
+            yield return WaitForGameplay();
+            yield return FinishSummerIntroduction();
+            var game = Gameplay();
+            var resources = game.Resources;
+            var savePath = SaveSlotStorage.GetSlotPath(root, 1);
+            var savedBefore = File.ReadAllText(savePath);
+            var start = UnityEngine.Object.FindObjectsByType<Button>(FindObjectsInactive.Include)
+                .Single(button => button.name == "StartWaveButton");
+            Assert.That(start.gameObject.activeInHierarchy, Is.False);
+            Assert.That(SummerInstruction().text,
+                Is.EqualTo("This tablet helps you prepare for upcoming waves and manage your resort."));
+            var forecastLabel = SceneComponent<TextMeshProUGUI>("ReadyForGuestsText");
+            Assert.That(forecastLabel.text, Is.EqualTo("NEXT: 36 NEEDS"));
+            forecastLabel.ForceMeshUpdate();
+            Assert.That(forecastLabel.isTextOverflowing, Is.False);
+            Tap(SceneComponent<TextMeshProUGUI>("CoinsText").GetComponentInParent<Button>());
+            Assert.That(GameObject.Find("Rio HUD Advice"), Is.Not.Null);
+            Assert.That(GameObject.Find("Captain Summer Introduction"), Is.Null);
+
+            using (var input = new SimulatedTouchscreen())
+            {
+                var touchscreen = input.Device;
+                yield return null;
+                yield return Touch(touchscreen, forecastLabel.GetComponentInParent<Button>());
+                var tablet = SceneComponent<ResortEmpire.UI.ResponsiveEdgePanel>("WaveNeedsPanel");
+                yield return WaitUntil(() => tablet.IsFullyOpen, "the Forecast tablet to open");
+                var openedAt = Time.unscaledTime;
+                var panel = AssertForecast(1, 36, (NeedType.Rooms, 12), (NeedType.Food, 12), (NeedType.Drinks, 12));
+                var navigation = UnityEngine.Object.FindAnyObjectByType<ResortUiStateCoordinator>();
+                var repeatedOpenEvents = 0;
+                navigation.WaveForecastOpened += () => repeatedOpenEvents++;
+                Assert.That(navigation.OpenWaveForecast(), Is.True);
+                Assert.That(repeatedOpenEvents, Is.Zero);
+                Assert.That(tablet.VisibleTablet, Is.SameAs(panel));
+                Assert.That(GameObject.Find("Captain Summer Introduction"), Is.Null);
+                Assert.That(GameObject.Find("Rio HUD Advice"), Is.Null);
+                Assert.That(GameObject.Find("HomeIslandView"), Is.Not.Null);
+                Assert.That(GameObject.Find("Rio Tablet Introduction"), Is.Null);
+                Assert.That(GameObject.Find("Tutorial Close Tablet Hand"), Is.Null);
+                Assert.That(start.gameObject.activeInHierarchy, Is.False);
+                start.onClick.Invoke();
+                Assert.That(game.CurrentPhase, Is.EqualTo(GamePhase.AWAITING_WAVE));
+                yield return WaitUntil(() => GameObject.Find("Tutorial Close Tablet Hand") != null, "the delayed Forecast closing cue");
+                Assert.That(Time.unscaledTime - openedAt, Is.GreaterThanOrEqualTo(2f));
+                Assert.That(SummerLessonText("Rio Close Tablet Advice"), Is.EqualTo("Tap NEXT again to hide the tablet."));
+                var closeHand = SceneComponent<Image>("Tutorial Close Tablet Hand");
+                var indicator = TabletButton();
+                Assert.That(closeHand.raycastTarget, Is.False);
+                Assert.That(ScreenRect(closeHand.rectTransform, null).center.y,
+                    Is.LessThan(ScreenRect((RectTransform)indicator.transform, null).center.y));
+                Assert.That(TopHandler(Centre(indicator)), Is.EqualTo(indicator.gameObject));
+                yield return Touch(touchscreen, TabletButton());
+                yield return WaitUntil(() => !tablet.gameObject.activeSelf, "the Forecast tablet to finish closing");
+                Assert.That(GameObject.Find("Tutorial Close Tablet Hand"), Is.Null);
+                Assert.That(GameObject.Find("Rio Close Tablet Advice"), Is.Null);
+            }
+
+            Assert.That(GameObject.Find("WaveNeedsPanel"), Is.Null);
+            yield return WaitUntil(() => GameObject.Find("Tutorial Worker Building Hand") != null, "the Worker practice target");
+            Assert.That(SummerLessonText("Summer Worker Advice"), Is.EqualTo(
+                "Let's prepare for the next wave. Tap this building and try moving a Worker."));
+            var navigationAfterForecast = UnityEngine.Object.FindAnyObjectByType<ResortUiStateCoordinator>();
+            var chosen = GuidedBuilding("guidedWorkerSource");
+            Assert.That(chosen.HasValue, Is.True);
+            Assert.That(navigationAfterForecast.CaptureWorkerAllocationContext().CanMoveFrom(chosen.Value), Is.True);
+            Assert.That(SceneComponent<Image>("Tutorial Worker Building Hand").raycastTarget, Is.False);
+            Assert.That(game.Resources, Is.EqualTo(resources));
+            Assert.That(game.CurrentPhase, Is.EqualTo(GamePhase.AWAITING_WAVE));
+            Assert.That(File.ReadAllText(savePath), Is.EqualTo(savedBefore));
+            Assert.That(game.TutorialWorkerPracticed, Is.False);
+            Assert.That(start.gameObject.activeInHierarchy, Is.False);
+            yield return TapSummerNext();
+            yield return WaitUntil(() => start.gameObject.activeInHierarchy && TopHandler(Centre(start)) == start.gameObject,
+                "Start Wave to become available");
+            Tap(start);
+            Assert.That(game.CurrentPhase, Is.EqualTo(GamePhase.WAVE_INCOMING));
+        }
+
+        [UnityTest]
+        public IEnumerator MovingAWorkerFromForecastRefreshesTheSameTabletAndCompletesSummerPractice()
+        {
+            Tap(Menu().NewGameButton);
+            yield return WaitForGameplay();
+            yield return FinishSummerIntroduction();
+            var game = Gameplay();
+            var forecast = SceneComponent<TextMeshProUGUI>("ReadyForGuestsText").GetComponentInParent<Button>();
+            Tap(forecast);
+            var tablet = SceneComponent<ResortEmpire.UI.ResponsiveEdgePanel>("WaveNeedsPanel");
+            yield return WaitUntil(() => tablet.IsFullyOpen, "the Forecast tablet");
+            var panel = tablet.VisibleTablet;
+            var card = SceneComponent<Button>("RoomsCard");
+            Assert.That(TabletShows(tablet, "0 Workers assigned"), Is.True);
+            Assert.That(TopHandler(Centre(card)), Is.EqualTo(card.gameObject));
+            Tap(card);
+
+            var navigation = UnityEngine.Object.FindAnyObjectByType<ResortUiStateCoordinator>();
+            Assert.That(navigation.WorkerAllocationFocus, Is.EqualTo(BuildingId.Reception));
+            Assert.That(navigation.CaptureWorkerAllocationContext().Destination, Is.EqualTo(BuildingId.BeachBar));
+            Assert.That(tablet.VisibleTablet, Is.SameAs(panel));
+            yield return WaitUntil(() => GameObject.Find("Tutorial Move Worker Hand") != null, "Summer's Move Worker cue");
+            var sheet = SceneComponent<RectTransform>("AssignStaffRestaurant");
+            Tap(MoveButton(sheet, BuildingId.Reception));
+            yield return null;
+            Assert.That(game.TutorialWorkerPracticed, Is.True);
+            Assert.That(card.GetComponentsInChildren<TextMeshProUGUI>().Any(label => label.text == "0 Workers assigned"), Is.True);
+            Assert.That(SceneComponent<Button>("DrinksCard").GetComponentsInChildren<TextMeshProUGUI>()
+                .Any(label => label.text == "1 Worker assigned"), Is.True);
+            Tap(sheet.GetComponentsInChildren<Button>().Single(button => button.name == "CloseButton"));
+            yield return WaitUntil(() => !navigation.IsWorkerAllocationOpen, "return to Forecast");
+            Assert.That(tablet.VisibleTablet, Is.SameAs(panel));
+            Tap(TabletButton());
+            yield return WaitUntil(() => SummerLessonText("Summer Worker Advice").StartsWith("Moving Workers"),
+                "Summer to recognize the Forecast transfer");
+            Assert.That(GameObject.Find("Tutorial Worker Building Hand"), Is.Null);
+        }
+
+        [UnityTest]
+        public IEnumerator GuidedWorkerCanRetryAndMoveAnotherWorkerThenRestoresCamera()
+        {
+            Tap(Menu().NewGameButton);
+            yield return WaitForGameplay();
+            yield return FinishSummerIntroduction();
+            var game = Gameplay();
+            var camera = Camera.main;
+            var overviewPosition = camera.transform.position;
+            var overviewZoom = camera.orthographicSize;
+            yield return OpenAndCloseForecast();
+            yield return WaitUntil(() => GameObject.Find("Tutorial Worker Building Hand") != null, "a guided Worker building");
+            var source = GuidedBuilding("guidedWorkerSource").Value;
+            var navigation = UnityEngine.Object.FindAnyObjectByType<ResortUiStateCoordinator>();
+            var context = navigation.CaptureWorkerAllocationContext();
+            var alternate = context.OwnedBuildings.Single(building => building != source && context.CanMoveFrom(building));
+            Assert.That(context.CanMoveFrom(source), Is.True);
+            Assert.That(camera.orthographicSize, Is.LessThan(overviewZoom * .95f));
+            var position = BuildingPoint(source);
+            var hand = SceneComponent<Image>("Tutorial Worker Building Hand");
+            Assert.That(hand.raycastTarget, Is.False);
+            Assert.That(Mathf.Abs(ScreenRect(hand.rectTransform, null).center.x - position.x), Is.LessThan(32f));
+
+            using (var input = new SimulatedTouchscreen())
+            {
+                yield return null;
+                yield return Touch(input.Device, position);
+                yield return WaitUntil(() => GameObject.Find("Tutorial Move Worker Hand") != null, "the hand on the selected Worker");
+                Assert.That(navigation.WorkerAllocationFocus, Is.EqualTo(source));
+                var sheet = SceneComponent<RectTransform>("AssignStaffRestaurant");
+                var move = MoveButton(sheet, source);
+                var moveHand = SceneComponent<Image>("Tutorial Move Worker Hand");
+                Assert.That(moveHand.raycastTarget, Is.False);
+                Assert.That(ScreenRect(moveHand.rectTransform, null).center.x, Is.EqualTo(Centre(move).x).Within(1f));
+                var close = sheet.GetComponentsInChildren<Button>().Single(button => button.name == "CloseButton");
+                yield return WaitUntil(() => TopHandler(Centre(close)) == close.gameObject, "the Worker sheet close action");
+                Tap(close);
+                yield return WaitUntil(() => GameObject.Find("Tutorial Worker Building Hand") != null, "the same building after closing");
+                Assert.That(GuidedBuilding("guidedWorkerSource"), Is.EqualTo(source));
+                Assert.That(game.TutorialWorkerPracticed, Is.False);
+
+                yield return Touch(input.Device, BuildingPoint(source));
+                yield return WaitUntil(() => navigation.IsWorkerAllocationOpen, "the reopened Worker sheet");
+                var otherMove = MoveButton(sheet, alternate);
+                yield return WaitUntil(() => TopHandler(Centre(otherMove)) == otherMove.gameObject, "the alternate Worker button");
+                Tap(otherMove);
+                yield return WaitUntil(() => SummerLessonText("Summer Worker Advice").StartsWith("Moving Workers"),
+                    "Summer's explanation after a valid alternate move");
+                Assert.That(SummerLessonText("Summer Worker Advice"), Is.EqualTo(
+                    "Moving Workers changes how quickly your buildings serve guests."));
+                Assert.That(GameObject.Find("Tutorial Move Worker Hand"), Is.Null);
+                Assert.That(game.TutorialWorkerPracticed, Is.True);
+                Assert.That(game.CurrentWorkerAssignments.Any(item => item.BuildingId == alternate), Is.False);
+                Assert.That(SaveSlotStorage.CreateActivePersistence(root).Load().TutorialWorkerPracticed, Is.True);
+                Tap(close);
+            }
+
+            yield return WaitUntil(() => GameObject.Find("Start Wave Hand") != null, "the start cue after returning to the island");
+            Assert.That(camera.orthographicSize, Is.EqualTo(overviewZoom).Within(.02f));
+            Assert.That(Vector3.Distance(camera.transform.position, overviewPosition), Is.LessThan(.04f));
+            var control = camera.GetComponents<MonoBehaviour>().Single(item => item.GetType().Name == "ResortTouchCameraController");
+            Assert.That(PrivateField<bool>(control, "tutorialTourActive"), Is.False);
+        }
+
+        [UnityTest]
+        public IEnumerator GuidedWorkerSkipsWhenMovingWouldLeaveMoreDemandUnstaffed()
+        {
+            var config = Economy();
+            config.InitialCoins = 500;
+            Assert.That(MainMenuSaves.TryCreateNewGame(root, 1, config, out var error), Is.True, error);
+            var slot = new JsonFileProgressionPersistence(SaveSlotStorage.GetSlotPath(root, 1));
+            using (var seeded = new ResortProgressionRuntime(config, slot))
+            {
+                var staffed = config.InitialWorkers;
+                var vacancy = seeded.Buildings.States.Single(building => building.IsOwned && !staffed.Contains(building.BuildingId));
+                Assert.That(seeded.TryUpgradeBuilding(vacancy.BuildingId), Is.True);
+            }
+            yield return LoadMainMenu();
+            Tap(Menu().ContinueButton);
+            yield return WaitForGameplay();
+            yield return FinishSummerIntroduction();
+            yield return OpenAndCloseForecast();
+            yield return WaitUntil(() => GameObject.Find("Start Wave Hand") != null, "skip to Start Wave when no suitable source exists");
+            Assert.That(GameObject.Find("Tutorial Worker Building Hand"), Is.Null);
+            Assert.That(GameObject.Find("Summer Worker Advice"), Is.Null);
+            Assert.That(Gameplay().TutorialWorkerPracticed, Is.False);
+        }
+
+        private static IEnumerator OpenAndCloseForecast()
+        {
+            var indicator = TabletButton();
+            Tap(indicator);
+            var tablet = SceneComponent<ResortEmpire.UI.ResponsiveEdgePanel>("WaveNeedsPanel");
+            yield return WaitUntil(() => tablet.IsFullyOpen, "the Forecast tablet to open");
+            Tap(indicator);
+            yield return WaitUntil(() => !tablet.gameObject.activeSelf, "the Forecast tablet to finish closing");
+        }
+
+        private static BuildingId? GuidedBuilding(string field)
+        {
+            var tutorial = Gameplay().GetComponents<MonoBehaviour>().Single(item => item.GetType().Name == "TutorialController");
+            return PrivateField<BuildingId?>(tutorial, field);
+        }
+
+        private static T PrivateField<T>(MonoBehaviour owner, string field) =>
+            (T)owner.GetType().GetField(field, System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)
+                .GetValue(owner);
+
+        private static string SummerLessonText(string name) =>
+            GameObject.Find(name)?.transform.Find("Rio Instruction").GetComponent<TextMeshProUGUI>().text ?? "";
+
+        private static Button MoveButton(RectTransform sheet, BuildingId source)
+        {
+            var buildingName = source == BuildingId.BeachBar ? "Beach Bar" : source.ToString();
+            return sheet.GetComponentsInChildren<Button>()
+                .Where(button => button.name == "SelectButton" && button.IsInteractable())
+                .Single(button => button.transform.parent.GetComponentsInChildren<TextMeshProUGUI>()
+                    .Any(label => label.text == buildingName));
+        }
+
+        [UnityTest]
+        public IEnumerator WaveForecastRefreshesWhenAnEligibleBuildingIsPurchasedAndClosesOnWaveStart()
+        {
+            var config = Economy();
+            Assert.That(MainMenuSaves.TryCreateNewGame(root, 1, config, out var error), Is.True, error);
+            var slot = new JsonFileProgressionPersistence(SaveSlotStorage.GetSlotPath(root, 1));
+            using (var seeded = new ResortProgressionRuntime(config, slot))
+                FinishUntilPoolIsOffered(seeded, config);
+
+            yield return LoadMainMenu();
+            Tap(Menu().ContinueButton);
+            yield return WaitForGameplay();
+            yield return WaitUntil(() => GameObject.Find("AreaUnlockPanel") != null, "the Pool offer");
+            Tap(SceneComponent<RectTransform>("AreaUnlockPanel").GetComponentsInChildren<Button>()
+                .Single(button => button.name == "LaterButton"));
+            var forecastButton = SceneComponent<TextMeshProUGUI>("ReadyForGuestsText").GetComponentInParent<Button>();
+            Tap(forecastButton);
+            var panel = AssertForecast(4, 54, (NeedType.Rooms, 18), (NeedType.Food, 18), (NeedType.Drinks, 18));
+
+            var game = Gameplay();
+            Assert.That(game.TryPurchaseBuilding(BuildingId.Pool).Succeeded, Is.True);
+            Assert.That(AssertForecast(4, 63,
+                (NeedType.Rooms, 18), (NeedType.Food, 18), (NeedType.Drinks, 18), (NeedType.Relax, 9)), Is.SameAs(panel));
+            StringAssert.Contains("63 NEEDS", forecastButton.GetComponentInChildren<TextMeshProUGUI>().text);
+            Assert.That(game.TryStartWave().Succeeded, Is.True);
+            var tablet = panel.GetComponentInParent<ResortEmpire.UI.ResponsiveEdgePanel>();
+            yield return WaitUntil(() => !tablet.IsForecast, "the tablet to switch to Live after closing");
+            Assert.That(tablet.IsOpen, Is.False);
+            Assert.That(tablet.gameObject.activeSelf, Is.True);
+            Assert.That(tablet.transform.Find("Panel"), Is.SameAs(panel));
+            Assert.That(UnityEngine.Object.FindAnyObjectByType<ResortUiStateCoordinator>().OpenWaveForecast(), Is.False);
+            Tap(forecastButton);
+            yield return WaitUntil(() => tablet.IsFullyOpen, "the LIVE indicator to reopen the same tablet");
+            Assert.That(TabletShows(tablet, "WAVE 4 PROGRESS"), Is.True);
+            Assert.That(TabletShows(tablet, "ACTIVE WAVE"), Is.True);
+        }
+
+        [UnityTest]
+        public IEnumerator ForecastShowsFiveOwnedServicesAndFitsTheCompactTablet()
+        {
+            var config = Economy();
+            Assert.That(MainMenuSaves.TryCreateNewGame(root, 1, config, out var error), Is.True, error);
+            var slot = new JsonFileProgressionPersistence(SaveSlotStorage.GetSlotPath(root, 1));
+            using (var seeded = new ResortProgressionRuntime(config, slot))
+            {
+                FinishUntilPoolIsOffered(seeded, config);
+                Assert.That(seeded.TryPurchaseBuilding(BuildingId.Pool), Is.True);
+                for (var wave = config.UnlockWaves[(int)BuildingId.Pool];
+                     wave < config.UnlockWaves[(int)BuildingId.Bungalows]; wave++)
+                {
+                    Assert.That(seeded.TryStartWave(), Is.True);
+                    seeded.Waves.Advance(10000d);
+                    Assert.That(seeded.TryClaimWaveReward(seeded.CurrentWaveResult.RewardId), Is.True);
+                    Assert.That(seeded.TryContinueAfterResults(), Is.True);
+                }
+                Assert.That(seeded.TryPurchaseBuilding(BuildingId.Bungalows), Is.True);
+            }
+
+            yield return LoadMainMenu();
+            Tap(Menu().ContinueButton);
+            yield return WaitForGameplay();
+            Tap(SceneComponent<TextMeshProUGUI>("ReadyForGuestsText").GetComponentInParent<Button>());
+            var tablet = SceneComponent<ResortEmpire.UI.ResponsiveEdgePanel>("WaveNeedsPanel");
+            yield return WaitUntil(() => tablet.IsFullyOpen, "the five-service Forecast");
+            var forecast = Gameplay().NextWaveForecast;
+            Assert.That(forecast.Demand, Has.Count.EqualTo(5));
+            var panel = AssertForecast(forecast.WaveId, forecast.DemandTotal,
+                forecast.Demand.Select(demand => (demand.NeedType, demand.DemandTotal)).ToArray());
+            Assert.That(TabletShows(tablet, "Ocean View"), Is.True);
+
+            var width = panel.rect.width;
+            try
+            {
+                foreach (var compactWidth in new[] { 345f, 380f, 480f, 600f })
+                {
+                    panel.SetSizeWithCurrentAnchors(RectTransform.Axis.Horizontal, compactWidth);
+                    LayoutRebuilder.ForceRebuildLayoutImmediate(panel);
+                    AssertForecastTextFits(panel);
+                    var indicator = TabletButton();
+                    Assert.That(TopHandler(Centre(indicator)), Is.SameAs(indicator.gameObject),
+                        $"The HUD indicator remains tappable at tablet width {compactWidth}.");
+                }
+            }
+            finally { panel.SetSizeWithCurrentAnchors(RectTransform.Axis.Horizontal, width); }
+        }
+
+        private static TextMeshProUGUI SummerInstruction() =>
+            SceneComponent<RectTransform>("Captain Summer Introduction").Find("Rio Instruction").GetComponent<TextMeshProUGUI>();
+
+        private static RectTransform AssertForecast(int wave, int total, params (NeedType Need, int Demand)[] expectations)
+        {
+            var tablet = SceneComponent<ResortEmpire.UI.ResponsiveEdgePanel>("WaveNeedsPanel");
+            Assert.That(tablet.IsForecast, Is.True);
+            var panel = tablet.VisibleTablet;
+            Canvas.ForceUpdateCanvases();
+            Assert.That(TabletShows(tablet, $"WAVE {wave} FORECAST"), Is.True);
+            Assert.That(TabletShows(tablet, $"EXPECTED NEEDS  {total}"), Is.True);
+            Assert.That(TabletShows(tablet, "Review your Workers before starting the wave."), Is.True);
+            Assert.That(TabletShows(tablet, "ACTIVE WAVE"), Is.False);
+            Assert.That(tablet.transform.Find("Panel/Display/Header/ProgressTrack").gameObject.activeSelf, Is.False);
+            var rows = panel.GetComponentsInChildren<Button>().Where(row => row.name.EndsWith("Card")).ToArray();
+            Assert.That(rows.Length, Is.EqualTo(expectations.Length));
+            var maxDemand = expectations.Max(item => item.Demand);
+            foreach (var (need, amount) in expectations)
+            {
+                var row = rows.Single(item => item.name == need + "Card");
+                Assert.That(LayoutUtility.GetPreferredHeight((RectTransform)row.transform), Is.LessThan(180f));
+                Assert.That(row.GetComponentsInChildren<Image>().Single(image => image.name == "CategoryIcon").sprite, Is.Not.Null);
+                var labels = row.GetComponentsInChildren<TextMeshProUGUI>();
+                Assert.That(labels.Single(label => label.name == "Count").text, Is.EqualTo(amount.ToString()));
+                var fill = row.GetComponentsInChildren<Image>().Single(image => image.name == "ProgressFill");
+                Assert.That(fill.rectTransform.anchorMax.x, Is.EqualTo((float)amount / maxDemand).Within(.001f));
+                Assert.That(labels.Any(label => label.text.ToLowerInvariant().Contains("waiting")), Is.False);
+            }
+            AssertForecastTextFits(panel);
+            return panel;
+        }
+
+        private static void AssertForecastTextFits(RectTransform panel)
+        {
+            Canvas.ForceUpdateCanvases();
+            foreach (var text in panel.GetComponentsInChildren<TextMeshProUGUI>())
+            {
+                text.ForceMeshUpdate();
+                Assert.That(text.isTextOverflowing, Is.False,
+                    $"{text.name} ('{text.text}') overflows {text.rectTransform.rect.size}.");
+            }
+        }
+
+        private sealed class SimulatedTouchscreen : IDisposable
+        {
+            private readonly InputSettings previousSettings = InputSystem.settings;
+            private readonly InputSettings testSettings;
+            public Touchscreen Device { get; }
+
+            public SimulatedTouchscreen()
+            {
+                testSettings = UnityEngine.Object.Instantiate(previousSettings);
+                testSettings.backgroundBehavior = InputSettings.BackgroundBehavior.IgnoreFocus;
+                testSettings.editorInputBehaviorInPlayMode = InputSettings.EditorInputBehaviorInPlayMode.AllDeviceInputAlwaysGoesToGameView;
+                InputSystem.settings = testSettings;
+                Device = InputSystem.AddDevice<Touchscreen>();
+            }
+
+            public void Dispose()
+            {
+                InputSystem.RemoveDevice(Device);
+                InputSystem.settings = previousSettings;
+                UnityEngine.Object.Destroy(testSettings);
+            }
+        }
+
+        private static IEnumerator Touch(Touchscreen device, Button button)
+        {
+            var position = Centre(button);
+            Assert.That(TopHandler(position), Is.EqualTo(button.gameObject), button.name);
+            return Touch(device, position);
+        }
+
+        private static IEnumerator Touch(Touchscreen device, Vector2 position)
+        {
+            InputSystem.QueueStateEvent(device, new TouchState
+            {
+                touchId = 1, phase = UnityEngine.InputSystem.TouchPhase.Began, position = position
+            });
+            yield return null;
+            Assert.That(device.primaryTouch.press.isPressed, Is.True, "The virtual touch press reached the Input System.");
+            InputSystem.QueueStateEvent(device, new TouchState
+            {
+                touchId = 1, phase = UnityEngine.InputSystem.TouchPhase.Ended, position = position
+            });
+            yield return null;
+            yield return null;
+        }
+
+        [UnityTest]
+        public IEnumerator WorldBuildingSingleAndDoubleTapOpenTheirOwnWindows()
+        {
+            Tap(Menu().NewGameButton);
+            yield return WaitForGameplay();
+            yield return FinishSummerIntroduction();
+            var building = BuildingId.Reception;
+            var navigation = UnityEngine.Object.FindAnyObjectByType<ResortUiStateCoordinator>();
+            using (var input = new SimulatedTouchscreen())
+            {
+                yield return null;
+                var buildingPoint = BuildingPoint(building);
+                yield return Touch(input.Device, buildingPoint);
+                yield return WaitUntil(() => navigation.IsWorkerAllocationOpen, "the Worker sheet from a world tap");
+                Assert.That(navigation.WorkerAllocationFocus, Is.EqualTo(building));
+                Assert.That(GameObject.Find("UpgradeButton"), Is.Null);
+                var close = SceneComponent<RectTransform>("AssignStaffRestaurant").GetComponentsInChildren<Button>()
+                    .Single(button => button.name == "CloseButton");
+                yield return WaitUntil(() => TopHandler(Centre(close)) == close.gameObject, "the Worker sheet close button");
+                Tap(close);
+                yield return null;
+                buildingPoint = BuildingPoint(building);
+                var zoomBefore = Camera.main.orthographicSize;
+                yield return Touch(input.Device, buildingPoint);
+                Assert.That(navigation.IsWorkerAllocationOpen, Is.False);
+                yield return Touch(input.Device, buildingPoint);
+                yield return WaitUntil(() => GameObject.Find("UpgradeButton") != null, "the upgrade window from a world double-tap");
+                Assert.That(navigation.IsWorkerAllocationOpen, Is.False);
+                Assert.That(Camera.main.orthographicSize, Is.EqualTo(zoomBefore).Within(.01f));
+            }
+        }
+
+        private static Vector2 BuildingPoint(BuildingId building)
+        {
+            var behaviour = UnityEngine.Object.FindObjectsByType<MonoBehaviour>(FindObjectsSortMode.None)
+                .Single(item => item.GetType().Name == "BuildingSelectionController");
+            var arguments = new object[] { building, null, Vector2.zero };
+            var method = behaviour.GetType().GetMethod("TryGetTutorialTarget",
+                System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+            Assert.That(method.Invoke(behaviour, arguments), Is.True, "Find a visible point on the building itself.");
+            var image = (RectTransform)arguments[1];
+            return RectTransformUtility.WorldToScreenPoint(Camera.main, image.TransformPoint((Vector2)arguments[2]));
+        }
+
+        private static IEnumerator DoubleTapBuildingMarker(string markerName)
+        {
+            var marker = SceneComponent<Button>(markerName);
+            Tap(marker);
+            yield return null;
+            Assert.That(GameObject.Find("AssignStaffRestaurant"), Is.Null);
+            Tap(marker);
+            yield return null;
+        }
+
+        private static void AssertHudHelp(string expected)
+        {
+            var advice = SceneComponent<RectTransform>("Rio HUD Advice");
+            var label = advice.GetComponentInChildren<TextMeshProUGUI>();
+            Assert.That(label.text, Is.EqualTo(expected));
+            label.ForceMeshUpdate();
+            Assert.That(label.isTextOverflowing, Is.False);
+            Assert.That(advice.GetComponentsInChildren<Graphic>().All(graphic => !graphic.raycastTarget), Is.True);
+        }
+
+        [UnityTest]
+        public IEnumerator FirstWaveTutorialUsesRealWorkersServicesAndRewardsThenRetires()
+        {
+            Tap(Menu().NewGameButton);
+            yield return WaitForGameplay();
+            var game = Gameplay();
+            Assert.That(GameObject.Find("Tutorial Card"), Is.Null);
+            Assert.That(GameObject.Find("Wave Needs Hint"), Is.Null);
+            Assert.That(GameObject.Find("Tutorial Live Tablet Hand"), Is.Null);
+            Assert.That(game.Tutorial, Is.EqualTo(TutorialMilestone.Welcome));
+
+            var staffed = game.CurrentWorkerAssignments.Select(worker => worker.BuildingId).ToArray();
+            var vacant = new[] { BuildingId.Reception, BuildingId.Restaurant, BuildingId.BeachBar }
+                .Single(building => !staffed.Contains(building));
+            var markerNames = new[] { "HotelButton", "RestaurantButton", "BarButton" };
+            yield return FinishSummerIntroduction();
+            yield return OpenAndCloseForecast();
+            yield return WaitUntil(() => GameObject.Find("Tutorial Worker Building Hand") != null, "the selected Worker building");
+            var source = GuidedBuilding("guidedWorkerSource").Value;
+            Tap(SceneComponent<Button>(markerNames[(int)source]));
+            yield return WaitUntil(() => GameObject.Find("Tutorial Move Worker Hand") != null, "the single-tap Worker sheet and cue");
+            Assert.That(GameObject.Find("UpgradeButton"), Is.Null);
+            var sheet = SceneComponent<RectTransform>("AssignStaffRestaurant");
+            var navigation = UnityEngine.Object.FindAnyObjectByType<ResortUiStateCoordinator>();
+            Assert.That(navigation.WorkerAllocationFocus, Is.EqualTo(source));
+            Assert.That(navigation.CaptureWorkerAllocationContext().Destination, Is.EqualTo(vacant));
+            var move = MoveButton(sheet, source);
+            yield return WaitUntil(() => TopHandler(Centre(move)) == move.gameObject, "the Worker sheet to receive taps");
+            Tap(move);
+            yield return null;
+            Assert.That(game.CurrentWorkerAssignments.Any(worker => worker.BuildingId == vacant), Is.True);
+            Assert.That(sheet.GetComponentsInChildren<TextMeshProUGUI>().Any(label => label.text.Contains("speeds up")));
+            Assert.That(game.Tutorial, Is.EqualTo(TutorialMilestone.ReadyToStart));
+            Tap(sheet.GetComponentsInChildren<Button>().Single(button => button.name == "CloseButton"));
+            yield return WaitUntil(() => GameObject.Find("Start Wave Hand") != null, "the Start Wave hand after practice");
+
+            Assert.That(game.Resources.Energy, Is.Zero);
+            yield return TapStartWave();
+            yield return null;
+            var boat = UnityEngine.Object.FindAnyObjectByType<BoatArrivalSignal>();
+            Assert.That(boat.HasArrived, Is.False);
+            Assert.That(GameObject.Find("Tutorial Live Tablet Hand"), Is.Not.Null, "Point to LIVE as soon as Wave 1 starts.");
+            Assert.That(SummerLessonText("Rio Tablet Introduction"),
+                Is.EqualTo("Tap LIVE to see how well your resort is serving guests."));
+            game.AdvanceSimulation(9d);
+            yield return null;
+            Assert.That(game.CurrentPhase, Is.EqualTo(GamePhase.WAVE_ACTIVE));
+
+            yield return FinishSummerIntroduction();
+            Tap(SceneComponent<Button>("PauseButton"));
+            yield return null;
+            Assert.That(GameObject.Find("Tutorial Live Tablet Hand"), Is.Null);
+            Tap(SceneComponent<Button>("ResumeButton"));
+            yield return WaitUntil(() => GameObject.Find("Tutorial Live Tablet Hand") != null, "the LIVE hand to return after pausing");
+            var hand = SceneComponent<Image>("Tutorial Live Tablet Hand");
+            Assert.That(hand.sprite, Is.Not.Null);
+            Assert.That(hand.raycastTarget, Is.False);
+            Assert.That(ScreenRect(hand.rectTransform, null).center.y,
+                Is.LessThan(ScreenRect((RectTransform)TabletButton().transform, null).center.y));
+            var panel = SceneComponent<ResortEmpire.UI.ResponsiveEdgePanel>("WaveNeedsPanel");
+            Tap(TabletButton());
+            yield return WaitUntil(() => panel.IsFullyOpen && panel.GetComponentsInChildren<TextMeshProUGUI>()
+                .Any(label => label.text == "Served counts completed needs."), "the explanation below the guest needs");
+            Assert.That(GameObject.Find("Tutorial Live Tablet Hand"), Is.Null);
+            panel.CloseImmediate();
+            yield return null;
+            Assert.That(GameObject.Find("Tutorial Live Tablet Hand"), Is.Null, "The demo runs once.");
+
+            yield return WaitForQueue(game, () => GameObject.Find("Wave Needs Hint") != null);
+            var cue = SceneComponent<RectTransform>("Wave Needs Hint");
+            var rio = cue.Find("Rio").GetComponent<Image>();
+            Assert.That(rio.sprite, Is.Not.Null);
+            Assert.That(cue.GetComponentsInChildren<Graphic>().All(graphic => !graphic.raycastTarget), Is.True);
+            Assert.That(panel.IsOpen, Is.False);
+            Assert.That(game.Tutorial, Is.EqualTo(TutorialMilestone.Queues));
+            yield return null;
+            Tap(TabletButton());
+            yield return WaitUntil(() => panel.IsFullyOpen, "the tablet to open");
+            Assert.That(GameObject.Find("Wave Needs Hint"), Is.Null);
+            panel.CloseImmediate();
+            yield return null;
+            Assert.That(GameObject.Find("Wave Needs Hint"), Is.Null, "The tablet hint appears once.");
+            Assert.That(Time.timeScale, Is.EqualTo(1f));
+
+            var energyBefore = game.Resources.Energy;
+            game.AdvanceSimulation(10000d);
+            yield return null;
+            var result = game.CurrentWaveResult;
+            Assert.That(result.WaveId, Is.EqualTo(1));
+            Assert.That(game.Resources.Energy, Is.EqualTo(energyBefore));
+            Assert.That(GameObject.Find("Summer Upgrade Advice"), Is.Null);
+            var claim = SceneComponent<Button>("ClaimRewardsButton");
+            var position = Centre(claim);
+            Tap(claim);
+            Click(position);
+            yield return null;
+            Assert.That(game.CompletedWaves, Is.EqualTo(1));
+            Assert.That(game.Tutorial, Is.EqualTo(TutorialMilestone.Completed));
+            Assert.That(SaveSlotStorage.CreateActivePersistence(root).Load().ClaimedRewardIds, Is.EqualTo(new[] { result.RewardId }));
+            Assert.That(GameObject.Find("Tutorial Card"), Is.Null);
+            yield return WaitUntil(() => game.CurrentPhase == GamePhase.AWAITING_WAVE,
+                "the island to return after an unstaffed queue");
+            Assert.That(game.NextWaveForecast.WaveId, Is.EqualTo(2));
+            yield return WaitUntil(() => GameObject.Find("Summer Upgrade Advice") != null, "Summer's one-time building lesson");
+            Assert.That(SummerLessonText("Summer Upgrade Advice"), Is.EqualTo(
+                "Great job completing your first wave! Double-tap a building to see how you can upgrade it."));
+            Assert.That(game.SeenIslandTutorialTips.HasFlag(IslandTutorialTip.UpgradeLocation), Is.False);
+            Assert.That(GameObject.Find("WaveComplete"), Is.Null);
+            Assert.That(GameObject.Find("UpgradeSuggestionPanel"), Is.Null);
+            var taughtBuilding = GuidedBuilding("guidedUpgradeBuilding").Value;
+            var marker = taughtBuilding == BuildingId.Reception ? "HotelButton"
+                : taughtBuilding == BuildingId.Restaurant ? "RestaurantButton" : "BarButton";
+            var balance = game.Resources.Coins;
+            var building = game.Buildings.Single(x => x.BuildingId == taughtBuilding);
+            yield return DoubleTapBuildingMarker(marker);
+            Assert.That(SceneComponent<Button>("UpgradeButton").IsInteractable(), Is.EqualTo(balance >= building.UpgradeCost.Value));
+            Assert.That(game.SeenIslandTutorialTips.HasFlag(IslandTutorialTip.UpgradeLocation), Is.True);
+            Assert.That(SaveSlotStorage.CreateActivePersistence(root).Load().SeenIslandTutorialTips
+                .HasFlag(IslandTutorialTip.UpgradeLocation), Is.True);
+            Assert.That(GameObject.Find("Summer Upgrade Advice"), Is.Null);
+            var tutorial = game.GetComponents<MonoBehaviour>().Single(component => component.GetType().Name == "TutorialController");
+            var details = PrivateField<MonoBehaviour>(tutorial, "buildingInfo");
+            Tap(details.GetComponentsInChildren<Button>().Single(button => button.name == "CancelButton"));
+            Assert.That(game.Resources.Coins, Is.EqualTo(balance));
+            yield return GuideRoundTrip();
+            Tap(SceneComponent<TextMeshProUGUI>("ReadyForGuestsText").GetComponentInParent<Button>());
+            var forecast = AssertForecast(2, 45, (NeedType.Rooms, 15), (NeedType.Food, 15), (NeedType.Drinks, 15));
+            Assert.That(forecast, Is.SameAs(panel.transform.Find("Panel")));
+            Tap(TabletButton());
+            yield return WaitUntil(() => !forecast.gameObject.activeInHierarchy, "the Forecast tablet to finish closing");
+            yield return TapStartWave();
+            Assert.That(game.CurrentPhase, Is.EqualTo(GamePhase.WAVE_INCOMING));
+            Assert.That(GameObject.Find("Wave Needs Hint"), Is.Null);
+        }
+
+        [UnityTest]
+        public IEnumerator OpeningUpgradeDetailsWithTooFewCoinsCompletesSummerLessonAcrossReload()
+        {
+            var config = Economy();
+            Assert.That(MainMenuSaves.TryCreateNewGame(root, 1, config, out var error), Is.True, error);
+            var slot = new JsonFileProgressionPersistence(SaveSlotStorage.GetSlotPath(root, 1));
+            using (var seed = new ResortProgressionRuntime(config, slot))
+            {
+                Assert.That(seed.TryStartWave(), Is.True);
+                seed.Waves.Advance(10000d);
+            }
+            var save = slot.Load();
+            save.Result.Coins = 70;
+            slot.Save(save);
+
+            yield return LoadMainMenu();
+            Tap(Menu().ContinueButton);
+            yield return WaitForGameplay();
+            Tap(SceneComponent<Button>("ClaimRewardsButton"));
+            yield return WaitUntil(() => GameObject.Find("Summer Upgrade Advice") != null, "Summer's upgrade lesson");
+            var target = GuidedBuilding("guidedUpgradeBuilding").Value;
+            var marker = new[] { "HotelButton", "RestaurantButton", "BarButton" }[(int)target];
+            Assert.That(Gameplay().Resources.Coins, Is.EqualTo(70));
+            yield return DoubleTapBuildingMarker(marker);
+            Assert.That(SceneComponent<Button>("UpgradeButton").IsInteractable(), Is.False);
+            Assert.That(GameObject.Find("Summer Upgrade Advice"), Is.Null);
+            Assert.That(slot.Load().SeenIslandTutorialTips.HasFlag(IslandTutorialTip.UpgradeLocation), Is.True);
+            var tutorial = Gameplay().GetComponents<MonoBehaviour>().Single(component => component.GetType().Name == "TutorialController");
+            var details = PrivateField<MonoBehaviour>(tutorial, "buildingInfo");
+            Tap(details.GetComponentsInChildren<Button>().Single(button => button.name == "CancelButton"));
+            yield return WaitUntil(() => MenuButton().IsInteractable(), "Menu after closing Building Info");
+            Tap(MenuButton());
+            yield return WaitForMainMenu();
+            Tap(Menu().ContinueButton);
+            yield return WaitForGameplay();
+            Assert.That(GameObject.Find("Summer Upgrade Advice"), Is.Null);
+            Assert.That(Gameplay().Resources.Coins, Is.EqualTo(70));
+            yield return TapStartWave();
+            Assert.That(Gameplay().CurrentPhase, Is.EqualTo(GamePhase.WAVE_INCOMING));
+        }
+
+        [UnityTest]
+        public IEnumerator WaveTwoOfferCanBeDeclinedAndStaysClosedOnReload() => ResolveWaveTwoOffer(accept: false);
+
+        [UnityTest]
+        public IEnumerator WaveTwoOfferCanBePurchasedExactlyOnce() => ResolveWaveTwoOffer(accept: true);
+
+        private IEnumerator ResolveWaveTwoOffer(bool accept)
+        {
+            var config = Economy();
+            config.InitialCoins = 1000;
+            Assert.That(MainMenuSaves.TryCreateNewGame(root, 1, config, out var error), Is.True, error);
+            var slot = new JsonFileProgressionPersistence(SaveSlotStorage.GetSlotPath(root, 1));
+            using (var seed = new ResortProgressionRuntime(config, slot))
+            {
+                Assert.That(seed.TryStartWave(), Is.True);
+                seed.Waves.Advance(10000d);
+                Assert.That(seed.TryClaimWaveReward(seed.CurrentWaveResult.RewardId), Is.True);
+                Assert.That(seed.TryContinueAfterResults(), Is.True);
+                Assert.That(seed.TryStartWave(), Is.True);
+                seed.Waves.Advance(10000d);
+            }
+            var save = slot.Load();
+            foreach (var wait in save.Result.Waiting)
+            {
+                var reception = wait.BuildingId == BuildingId.Reception;
+                wait.TotalWait = wait.CapacityWait = reception ? 100 : 0;
+                wait.MaxWait = reception ? 10 : 0;
+                wait.UnstaffedWait = 0;
+            }
+            slot.Save(save);
+
+            yield return LoadMainMenu();
+            Tap(Menu().ContinueButton);
+            yield return WaitForGameplay();
+            var game = Gameplay();
+            Assert.That(GameObject.Find("UpgradeSuggestionPanel"), Is.Null);
+            var afterReward = game.Resources.Coins + game.CurrentWaveResult.Rewards.Coins;
+            Tap(SceneComponent<Button>("ClaimRewardsButton"));
+            var offer = SceneComponent<RectTransform>("UpgradeSuggestionPanel");
+            Assert.That(GameObject.Find("WaveComplete"), Is.Null);
+            Assert.That(GameObject.Find("Summer Upgrade Advice"), Is.Null);
+            Assert.That(game.Resources.Coins, Is.EqualTo(afterReward));
+            var button = offer.GetComponentsInChildren<Button>().Single(item => item.name == (accept ? "UpgradeNowButton" : "LaterButton"));
+            yield return WaitUntil(() => TopHandler(Centre(button)) == button.gameObject, "the Wave 2 offer button to receive taps");
+            var position = Centre(button);
+            Tap(button);
+            Click(position);
+            Assert.That(game.CurrentPhase, Is.EqualTo(GamePhase.AWAITING_WAVE));
+            Assert.That(offer.gameObject.activeInHierarchy, Is.False);
+            Assert.That(game.Resources.Coins, Is.EqualTo(afterReward - (accept ? config.UpgradeCosts[0] : 0)));
+            Assert.That(game.Buildings.Single(x => x.BuildingId == BuildingId.Reception).Level, Is.EqualTo(accept ? 2 : 1));
+            yield return WaitUntil(() => MenuButton().IsInteractable(), "Menu after dismissing the Wave 2 offer");
+            Tap(MenuButton());
+            yield return WaitForMainMenu();
+            Tap(Menu().ContinueButton);
+            yield return WaitForGameplay();
+            Assert.That(Gameplay().CompletedWaves, Is.EqualTo(2));
+            Assert.That(GameObject.Find("UpgradeSuggestionPanel"), Is.Null);
+            Assert.That(GameObject.Find("Summer Upgrade Advice"), Is.Null);
+        }
+
+        [UnityTest]
+        public IEnumerator AStaffedQueueTeachesTheSameBuildingAndUpgradeRevealsItsNewSprite()
+        {
+            var config = Economy();
+            config.InitialCoins = 500;
+            config.InitialWorkers = new[] { BuildingId.Reception, BuildingId.BeachBar };
+            config.ServiceDurations = new[] { 1d, 1d, 40d, 12d, 12d };
+            Assert.That(MainMenuSaves.TryCreateNewGame(root, 1, config, out var error), Is.True, error);
+            var slot = new JsonFileProgressionPersistence(SaveSlotStorage.GetSlotPath(root, 1));
+            using (var seeded = new ResortProgressionRuntime(config, slot))
+            {
+                Assert.That(seeded.TryStartWave(), Is.True);
+                seeded.Waves.Advance(10000d);
+                Assert.That(seeded.CurrentWaveResult.MainQueue.Value.BuildingId, Is.EqualTo(BuildingId.BeachBar));
+                Assert.That(seeded.CurrentWaveResult.MainQueue.Value.CapacityWait, Is.GreaterThan(0d));
+                Assert.That(seeded.CurrentWaveResult.MainQueue.Value.UnstaffedWait, Is.Zero);
+            }
+
+            yield return LoadMainMenu();
+            Tap(Menu().ContinueButton);
+            yield return WaitForGameplay();
+            var game = Gameplay();
+            Assert.That(SceneComponent<RectTransform>("WaveComplete").GetComponentsInChildren<TextMeshProUGUI>()
+                .Any(label => label.text == "Beach Bar ran out of seats"), Is.True);
+            Assert.That(GameObject.Find("Rio Upgrade Advice"), Is.Null);
+            Assert.That(GameObject.Find("Summer Upgrade Advice"), Is.Null);
+            var collect = SceneComponent<Button>("ClaimRewardsButton");
+            Assert.That(collect.GetComponentInChildren<TextMeshProUGUI>().text, Is.EqualTo("COLLECT REWARDS"));
+            Tap(collect);
+            Assert.That(GameObject.Find("UpgradeSuggestionPanel"), Is.Null);
+            yield return WaitUntil(() => game.CurrentPhase == GamePhase.AWAITING_WAVE, "the island after collecting Wave 1");
+            Assert.That(game.NextWaveForecast.WaveId, Is.EqualTo(2));
+            yield return WaitUntil(() => GameObject.Find("Tutorial Building Hand") != null, "the upgrade double-tap demonstration");
+            Assert.That(SceneComponent<Image>("Tutorial Building Hand").raycastTarget, Is.False);
+            Assert.That(GuidedBuilding("guidedUpgradeBuilding"), Is.EqualTo(BuildingId.BeachBar));
+            var tutorial = game.GetComponents<MonoBehaviour>()
+                .Single(component => component.GetType().Name == "TutorialController");
+            var panelPresenter = PrivateField<MonoBehaviour>(tutorial, "buildingInfo");
+            var overlay = PrivateField<MonoBehaviour>(tutorial, "overlay");
+            var islandImage = PrivateField<RectTransform>(overlay, "handle").GetComponent<Image>();
+            Assert.That(PrivateField<bool>(overlay, "showingDoubleTap"), Is.True);
+
+            yield return DoubleTapBuildingMarker("BarButton");
+            Assert.That(panelPresenter.isActiveAndEnabled, Is.True);
+            Assert.That(GameObject.Find("AssignStaffRestaurant"), Is.Null);
+            Assert.That(GameObject.Find("Tutorial Building Hand"), Is.Null);
+            Assert.That(GameObject.Find("Rio Upgrade Advice"), Is.Null);
+            var upgrade = panelPresenter.GetComponentsInChildren<Button>().Single(button => button.name == "UpgradeButton");
+            Assert.That(GameObject.Find("Tutorial Upgrade Hand"), Is.Null);
+            Assert.That(GameObject.Find("Summer Upgrade Advice"), Is.Null);
+            Assert.That(slot.Load().SeenIslandTutorialTips.HasFlag(IslandTutorialTip.UpgradeLocation), Is.True);
+            var current = SceneComponent<Image>("Current Level Sprite").sprite;
+            var next = SceneComponent<Image>("Next Level Sprite").sprite;
+            Assert.That(islandImage.sprite, Is.SameAs(current));
+            Assert.That(next, Is.Not.Null.And.Not.SameAs(current));
+
+            var before = game.Buildings.Single(item => item.BuildingId == BuildingId.BeachBar);
+            var coins = game.Resources.Coins;
+            Tap(upgrade);
+            Assert.That(GameObject.Find("Tutorial Upgrade Hand"), Is.Null);
+            Assert.That(game.Buildings.Single(item => item.BuildingId == BuildingId.BeachBar).Capacity,
+                Is.EqualTo(before.NextCapacity.Value));
+            Assert.That(game.Resources.Coins, Is.EqualTo(coins - before.UpgradeCost.Value));
+            Assert.That(GameObject.Find("Upgrade Progress"), Is.Not.Null);
+            Assert.That(GameObject.Find("Smoke Puff"), Is.Not.Null);
+            yield return WaitUntil(() => islandImage.sprite == next && GameObject.Find("Upgrade Progress") == null,
+                "the upgraded sprite and completed animation");
+            Tap(panelPresenter.GetComponentsInChildren<Button>().Single(button => button.name == "CancelButton"));
+            yield return null;
+            Assert.That(slot.Load().SeenIslandTutorialTips.HasFlag(IslandTutorialTip.UpgradeLocation), Is.True);
+            Tap(MenuButton());
+            yield return WaitForMainMenu();
+            Tap(Menu().ContinueButton);
+            yield return WaitForGameplay();
+            Assert.That(Gameplay().CompletedWaves, Is.EqualTo(1));
+            Assert.That(GameObject.Find("Summer Upgrade Advice"), Is.Null);
+        }
+
+        [UnityTest]
+        public IEnumerator RioShowsTheNewPoolPlotOnceAndLaterLeavesThePlotAvailable()
+        {
+            var config = Economy();
+            Assert.That(MainMenuSaves.TryCreateNewGame(root, 1, config, out var error), Is.True, error);
+            var slot = new JsonFileProgressionPersistence(SaveSlotStorage.GetSlotPath(root, 1));
+            using (var seeded = new ResortProgressionRuntime(config, slot))
+            {
+                FinishUntilPoolIsOffered(seeded, config);
+                Assert.That(seeded.TryMarkIslandTutorialTip(IslandTutorialTip.UpgradeLocation), Is.True);
+            }
+
+            yield return LoadMainMenu();
+            Tap(Menu().ContinueButton);
+            yield return WaitForGameplay();
+            yield return WaitUntil(() => GameObject.Find("Rio Plot Advice") != null, "the Pool plot tip");
+            var game = Gameplay();
+            var tip = SceneComponent<RectTransform>("Rio Plot Advice");
+            Assert.That(tip.GetComponentInChildren<TextMeshProUGUI>().text, Does.Contain("Pool"));
+            Assert.That(slot.Load().SeenIslandTutorialTips.HasFlag(IslandTutorialTip.PoolPlot), Is.True);
+
+            var panel = SceneComponent<RectTransform>("AreaUnlockPanel");
+            Tap(panel.GetComponentsInChildren<Button>().Single(button => button.name == "LaterButton"));
+            yield return null;
+            Assert.That(GameObject.Find("Rio Plot Advice"), Is.Null);
+            var navigation = UnityEngine.Object.FindAnyObjectByType<ResortUiStateCoordinator>();
+            Assert.That(navigation.OpenAreaUnlock(), Is.True);
+            yield return null;
+            Assert.That(GameObject.Find("Rio Plot Advice"), Is.Null, "Reopening the same plot does not repeat the tip.");
+        }
+
+        private static void FinishUntilPoolIsOffered(ResortProgressionRuntime game, ProgressionConfig config)
+        {
+            for (var wave = 0; wave < config.UnlockWaves[(int)BuildingId.Pool]; wave++)
+            {
+                Assert.That(game.TryStartWave(), Is.True);
+                game.Waves.Advance(10000d);
+                Assert.That(game.TryClaimWaveReward(game.CurrentWaveResult.RewardId), Is.True);
+                Assert.That(game.TryContinueAfterResults(), Is.True);
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator TurningOffHintsInTheGuidePersistsAcrossContinue()
+        {
+            Tap(Menu().NewGameButton);
+            yield return WaitForGameplay();
+            yield return TurnOffHints();
+            Assert.That(Gameplay().Tutorial, Is.EqualTo(TutorialMilestone.Skipped));
+            yield return GuideRoundTrip();
+            yield return FinishSummerIntroduction();
+            Tap(MenuButton());
+            yield return WaitForMainMenu();
+            Tap(Menu().ContinueButton);
+            yield return WaitForGameplay();
+            Assert.That(Gameplay().Tutorial, Is.EqualTo(TutorialMilestone.Skipped));
+            Assert.That(GameObject.Find("Wave Needs Hint"), Is.Null);
+            yield return GuideRoundTrip();
+        }
+
+        [UnityTest]
+        public IEnumerator TurningOffHintsDuringAWaveKeepsTheLiveState()
+        {
+            Tap(Menu().NewGameButton);
+            yield return WaitForGameplay();
+            var game = Gameplay();
+            yield return TapStartWave();
+            game.AdvanceSimulation(9d);
+            yield return WaitUntil(() => GameObject.Find("Tutorial Live Tablet Hand") != null, "the LIVE hand after starting Wave 1");
+            var snapshot = game.CurrentWaveSnapshot;
+            var workers = game.CurrentWorkerAssignments.ToArray();
+            var resources = game.Resources;
+            yield return TurnOffHints();
+            Assert.That(game.CurrentPhase, Is.EqualTo(GamePhase.WAVE_ACTIVE));
+            Assert.That(game.CurrentWaveSnapshot.CompletedUnits, Is.EqualTo(snapshot.CompletedUnits));
+            Assert.That(game.CurrentWorkerAssignments, Is.EqualTo(workers));
+            Assert.That(game.Resources, Is.EqualTo(resources));
+            Assert.That(game.Tutorial, Is.EqualTo(TutorialMilestone.Skipped));
+            Assert.That(GameObject.Find("Wave Needs Hint"), Is.Null);
+            Assert.That(GameObject.Find("Tutorial Live Tablet Hand"), Is.Null);
+        }
+
+        [UnityTest]
+        public IEnumerator WaveOneRioExplainsTheWorkerActionForTheFirstWaitingGuest()
+        {
+            Tap(Menu().NewGameButton);
+            yield return WaitForGameplay();
+            yield return TapStartWave();
+            var game = Gameplay();
+            game.AdvanceSimulation(9d);
+            yield return null;
+            var panel = SceneComponent<ResortEmpire.UI.ResponsiveEdgePanel>("WaveNeedsPanel");
+            Tap(TabletButton());
+            yield return WaitUntil(() => panel.IsFullyOpen, "the tablet to open");
+            Assert.That(game.TutorialWorkerPracticed, Is.False);
+            Assert.That(WorkerHint(panel), Is.Null);
+            yield return WaitUntil(() => TabletShows(panel, "Served counts completed needs."), "the Served lesson before a queue");
+
+            var drinksBackground = SceneComponent<Image>("DrinksCard");
+            var normalColor = drinksBackground.color;
+
+            yield return WaitForQueue(game, () => WorkerHint(panel) != null);
+            Assert.That(GameObject.Find("Wave Needs Hint"), Is.Null, "The open tablet already shows the problem.");
+            var hint = WorkerHint(panel);
+            Assert.That(hint.text, Is.EqualTo("1 waiting · Tap to move a Worker"));
+            hint.ForceMeshUpdate();
+            Assert.That(hint.isTextOverflowing, Is.False,
+                $"The queue instruction fits its {hint.rectTransform.rect.size} label at {Screen.width}x{Screen.height}.");
+            AssertQueueLayoutAtTabletWidths(panel.VisibleTablet, hint);
+            var service = hint.GetComponentInParent<Button>();
+            Assert.That(service.image, Is.SameAs(drinksBackground));
+            Assert.That(drinksBackground.color, Is.Not.EqualTo(normalColor), "The full waiting card is amber.");
+            Assert.That(service.GetComponentsInChildren<TextMeshProUGUI>().Any(label => label.text == "WAITING"),
+                Is.True, "A guest can receive help before the service becomes a bottleneck.");
+            yield return WaitUntil(() => GameObject.Find("Rio Queue Advice") != null, "Rio's advice beside the open tablet");
+            var advice = SceneComponent<RectTransform>("Rio Queue Advice");
+            var instruction = advice.Find("Rio Instruction").GetComponent<TextMeshProUGUI>();
+            Assert.That(instruction.text, Is.EqualTo("Tap Drinks to move a Worker."));
+            Assert.That(advice.Find("Rio").GetComponent<Image>().sprite, Is.Not.Null);
+            Assert.That(advice.GetComponentsInChildren<Graphic>().All(graphic => !graphic.raycastTarget), Is.True);
+            instruction.ForceMeshUpdate();
+            Assert.That(instruction.isTextOverflowing, Is.False);
+            yield return new WaitForSecondsRealtime(.25f);
+            Assert.That(advice.gameObject.activeInHierarchy, Is.True);
+            Tap(service);
+            Assert.That(advice.gameObject.activeInHierarchy, Is.False);
+            yield return null;
+            var sheet = SceneComponent<RectTransform>("AssignStaffRestaurant");
+            var selection = sheet.GetComponentsInChildren<Button>().First(button => button.name == "SelectButton" && button.IsInteractable());
+            yield return WaitUntil(() => TopHandler(Centre(selection)) == selection.gameObject,
+                "the Worker sheet to receive touches");
+            Tap(selection);
+            yield return null;
+            Assert.That(game.TutorialWorkerPracticed, Is.True);
+            Assert.That(sheet.GetComponentsInChildren<TextMeshProUGUI>().Any(label => label.text.Contains("speeds up")));
+            Assert.That(hint.text, Does.Not.Contain("Tap to move a Worker"));
+            Assert.That(game.CurrentPhase, Is.EqualTo(GamePhase.WAVE_ACTIVE));
+
+            game.AdvanceSimulation(10000d);
+            yield return null;
+            Assert.That(drinksBackground.color, Is.EqualTo(normalColor), "A finished wave cannot leave a tint on the next card.");
+        }
+
+        [UnityTest]
+        public IEnumerator OpeningTabletWithExistingQueueShowsServedThenWaitingThenWorkerAdvice()
+        {
+            Tap(Menu().NewGameButton);
+            yield return WaitForGameplay();
+            yield return TapStartWave();
+            var game = Gameplay();
+            game.AdvanceSimulation(9d);
+            yield return null;
+            yield return WaitForQueue(game, () => game.CurrentWaveSnapshot.Needs
+                .Any(need => need.NeedType == NeedType.Drinks && need.WaitingQueueLength > 0));
+
+            var panel = SceneComponent<ResortEmpire.UI.ResponsiveEdgePanel>("WaveNeedsPanel");
+            Assert.That(panel.IsOpen, Is.False);
+            Tap(TabletButton());
+            yield return WaitUntil(() => panel.IsFullyOpen && TabletShows(panel, "Served counts completed needs."),
+                "the Served lesson despite the existing queue");
+            Assert.That(WorkerHint(panel), Is.Not.Null, "The queue warning stays visible in its card.");
+            Assert.That(GameObject.Find("Rio Queue Advice"), Is.Null);
+
+            panel.CloseImmediate();
+            yield return new WaitForSecondsRealtime(3.2f);
+            Tap(TabletButton());
+            yield return WaitUntil(() => panel.IsFullyOpen && TabletShows(panel, "Served counts completed needs."),
+                "the Served lesson to resume after the tablet closes");
+            yield return WaitUntil(() =>
+            {
+                Assert.That(GameObject.Find("Tutorial Close Tablet Hand"), Is.Null);
+                Assert.That(GameObject.Find("Rio Close Tablet Advice"), Is.Null);
+                return TabletShows(panel, "Waiting shows the line. Long lines signal overload.");
+            }, "the Waiting lesson without a second tablet closing tip");
+            Assert.That(GameObject.Find("Rio Queue Advice"), Is.Null);
+            yield return WaitUntil(() => TabletShows(panel, "Workers speed up service.")
+                && GameObject.Find("Rio Queue Advice") != null, "the contextual Worker advice after both lessons");
+            Assert.That(GameObject.Find("Tutorial Close Tablet Hand"), Is.Null);
+            Tap(TabletButton());
+            Assert.That(panel.IsOpen, Is.False);
+        }
+
+        private static void AssertQueueLayoutAtTabletWidths(RectTransform tablet, TextMeshProUGUI hint)
+        {
+            var originalWidth = tablet.rect.width;
+            try
+            {
+                foreach (var width in new[] { 380f, 480f, 600f })
+                {
+                    tablet.SetSizeWithCurrentAnchors(RectTransform.Axis.Horizontal, width);
+                    LayoutRebuilder.ForceRebuildLayoutImmediate(tablet);
+                    Canvas.ForceUpdateCanvases();
+                    hint.ForceMeshUpdate();
+                    Assert.That(hint.isTextOverflowing, Is.False,
+                        $"Queue instruction at tablet width {width}, text area {hint.rectTransform.rect.size}.");
+                    var hintBounds = ScreenRect(hint.rectTransform, null);
+                    var card = hint.GetComponentInParent<Button>();
+                    var status = card.GetComponentsInChildren<TextMeshProUGUI>().Single(label => label.name == "Status");
+                    var boost = card.GetComponentsInChildren<Button>().Single(button => button.name == "SpeedUpButton");
+                    Assert.That(hintBounds.Overlaps(ScreenRect(status.rectTransform, null)), Is.False);
+                    Assert.That(hintBounds.Overlaps(ScreenRect((RectTransform)boost.transform, null)), Is.False);
+                }
+            }
+            finally
+            {
+                tablet.SetSizeWithCurrentAnchors(RectTransform.Axis.Horizontal, originalWidth);
+                LayoutRebuilder.ForceRebuildLayoutImmediate(tablet);
+                Canvas.ForceUpdateCanvases();
+            }
+        }
+
+        private static bool TabletShows(ResortEmpire.UI.ResponsiveEdgePanel panel, string copy) =>
+            panel.GetComponentsInChildren<TextMeshProUGUI>().Any(label => label.text == copy);
+
+        private static TextMeshProUGUI WorkerHint(ResortEmpire.UI.ResponsiveEdgePanel panel) =>
+            panel.GetComponentsInChildren<TextMeshProUGUI>().FirstOrDefault(label => label.text.Contains("Tap to move a Worker"));
+
+        private static IEnumerator WaitForQueue(ResortGameplayBootstrap game, Func<bool> cueVisible)
+        {
+            for (var i = 0; i < 66 && !cueVisible(); i++)
+            {
+                Assert.That(game.CurrentPhase, Is.EqualTo(GamePhase.WAVE_ACTIVE));
+                game.AdvanceSimulation(1.1);
+                yield return new WaitForSecondsRealtime(.12f);
+            }
+            Assert.That(cueVisible(), Is.True, "Expected a hint when guests wait at a service that needs attention.");
+            Assert.That(game.CurrentWaveSnapshot.Needs.Any(need => need.WaitingQueueLength > 0), Is.True);
+        }
+
+        private static IEnumerator TurnOffHints()
+        {
+            yield return FinishSummerIntroduction();
+            Tap(SceneComponent<Button>("PauseButton"));
+            yield return null;
+            Assert.That(GameObject.Find("Wave Needs Hint"), Is.Null);
+            Tap(SceneComponent<Button>("SettingsButton"));
+            yield return null;
+            Tap(SceneComponent<Button>("HowToPlayButton"));
+            yield return null;
+            Tap(SceneComponent<Button>("TurnOffHintsButton"));
+            Assert.That(GameObject.Find("TurnOffHintsButton"), Is.Null);
+            Tap(SceneComponent<Button>("CloseGuideButton"));
+            yield return null;
+            Tap(SceneComponent<Button>("BackButton"));
+            yield return null;
+            Tap(SceneComponent<Button>("ResumeButton"));
+            yield return null;
+        }
+
+        [UnityTest]
+        public IEnumerator WaveTwoLegacySaveOpensWithoutOnboardingAndCanReadTheGuide()
+        {
+            var config = Economy();
+            var slot = new JsonFileProgressionPersistence(SaveSlotStorage.GetSlotPath(root, 1));
+            using (var old = new ResortProgressionRuntime(config, slot))
+            {
+                Assert.That(old.TryStartWave(), Is.True);
+                old.Waves.Advance(10000d);
+                Assert.That(old.TryClaimWaveReward(old.CurrentWaveResult.RewardId), Is.True);
+                Assert.That(old.TryContinueAfterResults(), Is.True);
+            }
+            var legacyJson = System.Text.RegularExpressions.Regex.Replace(File.ReadAllText(slot.FilePath),
+                @",\s*""Tutorial""\s*:\s*\d+", "");
+            File.WriteAllText(slot.FilePath, legacyJson);
+            yield return LoadMainMenu();
+            Tap(Menu().ContinueButton);
+            yield return WaitForGameplay();
+            Assert.That(Gameplay().NextWaveForecast.WaveId, Is.EqualTo(2));
+            Assert.That(GameObject.Find("Wave Needs Hint"), Is.Null);
+            yield return GuideRoundTrip();
+        }
+
+        [UnityTest]
+        public IEnumerator LearningUiFitsAConstrainedLandscapeSafeAreaWithReadableRaycastableActions()
+        {
+            Tap(Menu().NewGameButton);
+            yield return WaitForGameplay();
+            var safeArea = GameObject.Find("ResortLearningUI").transform.Find("Safe Area") as RectTransform;
+            safeArea.GetComponent<ScreenSafeAreaFitter>().enabled = false;
+            var viewport = (RectTransform)safeArea.parent;
+            var usableWidth = Mathf.Min(0.70f, 1280f / viewport.rect.width);
+            var leftCutout = (1f - usableWidth) * 0.56f;
+            safeArea.anchorMin = new Vector2(leftCutout, 0.09f);
+            safeArea.anchorMax = new Vector2(leftCutout + usableWidth, 0.89f);
+            yield return null;
+            Canvas.ForceUpdateCanvases();
+
+            yield return FinishSummerIntroduction();
+            yield return OpenAndCloseForecast();
+            yield return WaitUntil(() => GameObject.Find("Tutorial Worker Building Hand") != null, "the Worker cue in a constrained safe area");
+            var skip = SceneComponent<Button>("Summer Next Button");
+            yield return WaitUntil(() => TopHandler(Centre(skip)) == skip.gameObject, "Summer's Skip button after the transition");
+            AssertLearningLayout(safeArea, "Summer Worker Advice", "Summer Next Button");
+            var safe = ScreenRect(safeArea, null);
+            var hand = ScreenRect(SceneComponent<Image>("Tutorial Worker Building Hand").rectTransform, null);
+            Assert.That(safe.Contains(hand.min) && safe.Contains(hand.max), Is.True);
+            yield return TapSummerNext();
+            yield return WaitUntil(() => GameObject.Find("Start Wave Hand") != null, "the start cue after skipping");
+            Tap(SceneComponent<Button>("PauseButton"));
+            yield return null;
+            Tap(SceneComponent<Button>("SettingsButton"));
+            yield return null;
+            Tap(SceneComponent<Button>("HowToPlayButton"));
+            yield return null;
+            for (var page = 0; page < 7; page++)
+            {
+                AssertLearningLayout(safeArea, "How To Play Guide", "CloseGuideButton", "TurnOffHintsButton");
+                if (page == 6) break;
+                Tap(SceneComponent<Button>("NextGuidePageButton"));
+                yield return null;
+            }
+            Tap(SceneComponent<Button>("CloseGuideButton"));
+        }
+
+        private static void AssertLearningLayout(RectTransform area, string section, params string[] actions)
+        {
+            var safe = ScreenRect(area, null);
+            foreach (var action in actions)
+            {
+                var button = SceneComponent<Button>(action);
+                var rect = ScreenRect((RectTransform)button.transform, null);
+                Assert.That(safe.Contains(rect.min) && safe.Contains(rect.max), Is.True, action + " is in the safe area.");
+                Assert.That(TopHandler(rect.center), Is.EqualTo(button.gameObject));
+                var hitPadding = button.image.raycastPadding;
+                Assert.That(rect.height - (hitPadding.y + hitPadding.w) * button.image.canvas.scaleFactor,
+                    Is.GreaterThanOrEqualTo(Screen.height * 0.132f), "The hit target spans at least 48 dp on a 360 dp-tall phone.");
+            }
+            foreach (var label in GameObject.Find(section).GetComponentsInChildren<TextMeshProUGUI>())
+            {
+                if (string.IsNullOrEmpty(label.text)) continue;
+                label.ForceMeshUpdate();
+                Assert.That(label.isTextOverflowing, Is.False, label.name + " fits the constrained layout: " + label.text);
+            }
+        }
+
+        private static IEnumerator GuideRoundTrip()
+        {
+            var game = Gameplay();
+            var previousPhase = game.CurrentPhase;
+            yield return FinishSummerIntroduction();
+            Tap(SceneComponent<Button>("PauseButton"));
+            yield return null;
+            Tap(SceneComponent<Button>("SettingsButton"));
+            yield return null;
+
+            var phase = game.CurrentPhase;
+            var resources = game.Resources;
+            var assignments = game.CurrentWorkerAssignments.ToArray();
+            var time = game.SimulationTime;
+            var milestone = game.Tutorial;
+            var waves = game.CompletedWaves;
+            Tap(SceneComponent<Button>("HowToPlayButton"));
+            yield return null;
+            Assert.That(Time.timeScale, Is.Zero);
+            var page = SceneComponent<TextMeshProUGUI>("Page title");
+            Assert.That(page.text, Is.EqualTo("Your Resort"));
+            Assert.That(SceneComponent<Button>("PreviousGuidePageButton").IsInteractable(), Is.False);
+            for (var i = 0; i < 6; i++)
+            {
+                Tap(SceneComponent<Button>("NextGuidePageButton"));
+                yield return null;
+            }
+            Assert.That(page.text, Is.EqualTo("Rewards and Resort Growth"));
+            Assert.That(SceneComponent<Button>("NextGuidePageButton").IsInteractable(), Is.False);
+            Tap(SceneComponent<Button>("PreviousGuidePageButton"));
+            yield return null;
+            Assert.That(page.text, Is.EqualTo("Queues and Bottlenecks"));
+            Tap(SceneComponent<Button>("CloseGuideButton"));
+            yield return null;
+            Assert.That(game.SimulationTime, Is.EqualTo(time));
+            Assert.That(game.CurrentPhase, Is.EqualTo(phase));
+            Assert.That(Time.timeScale, Is.Zero);
+            Assert.That(game.Resources, Is.EqualTo(resources));
+            Assert.That(game.CurrentWorkerAssignments, Is.EqualTo(assignments));
+            Assert.That(game.Tutorial, Is.EqualTo(milestone));
+            Assert.That(game.CompletedWaves, Is.EqualTo(waves));
+            Tap(SceneComponent<Button>("BackButton"));
+            yield return null;
+            Tap(SceneComponent<Button>("ResumeButton"));
+            Assert.That(game.CurrentPhase, Is.EqualTo(previousPhase));
+        }
+
+        private static Button TabletButton() =>
+            SceneComponent<TextMeshProUGUI>("ReadyForGuestsText").GetComponentInParent<Button>();
+
+        private static IEnumerator SwipeFromRightEdge(Touchscreen device)
+        {
+            var start = new Vector2(Screen.width - Mathf.Max(30f, Screen.width * .025f), Screen.height * .45f);
+            var end = start - Vector2.right * (Screen.width * .22f);
+            InputSystem.QueueStateEvent(device, new TouchState
+                { touchId = 1, phase = UnityEngine.InputSystem.TouchPhase.Began, position = start });
+            yield return null;
+            Assert.That(device.primaryTouch.press.isPressed, Is.True);
+            InputSystem.QueueStateEvent(device, new TouchState
+                { touchId = 1, phase = UnityEngine.InputSystem.TouchPhase.Moved, position = end, delta = end - start });
+            yield return null;
+            InputSystem.QueueStateEvent(device, new TouchState
+                { touchId = 1, phase = UnityEngine.InputSystem.TouchPhase.Ended, position = end });
+            yield return null;
         }
 
         [UnityTest]
@@ -479,6 +1866,45 @@ namespace ResortEmpire.Gameplay.Tests
             yield return null;
         }
 
+        private static IEnumerator TapStartWave()
+        {
+            yield return FinishSummerIntroduction();
+            if (GameObject.Find("StartWaveButton") == null && Gameplay().CurrentPhase == GamePhase.AWAITING_WAVE
+                && Gameplay().CompletedWaves == 0)
+            {
+                if (GameObject.Find("Tutorial Forecast Hand") != null) yield return TapSummerNext();
+                yield return WaitUntil(() => GameObject.Find("StartWaveButton") != null || GameObject.Find("Summer Worker Advice") != null,
+                    "Summer's practice or the wave action");
+                if (GameObject.Find("Summer Next Button") != null) yield return TapSummerNext();
+            }
+            yield return WaitUntil(() => GameObject.Find("StartWaveButton")?.GetComponent<Button>() is { } start
+                && TopHandler(Centre(start)) == start.gameObject, "the wave action to receive taps");
+            Tap(SceneComponent<Button>("StartWaveButton"));
+        }
+
+        private static IEnumerator FinishSummerIntroduction()
+        {
+            if (Gameplay().CurrentPhase != GamePhase.AWAITING_WAVE || Gameplay().CompletedWaves != 0)
+                yield break;
+            yield return WaitUntil(() => GameObject.Find("StartWaveButton") != null
+                || GameObject.Find("Captain Summer Introduction") != null || GameObject.Find("Summer Worker Advice") != null,
+                "the wave action or Summer's dialogue");
+            for (var step = 0; step < 2 && GameObject.Find("Summer Next Button") != null
+                && GameObject.Find("Tutorial Forecast Hand") == null && GameObject.Find("Summer Worker Advice") == null; step++)
+            {
+                yield return TapSummerNext();
+                yield return null;
+            }
+        }
+
+        private static IEnumerator TapSummerNext()
+        {
+            var next = SceneComponent<Button>("Summer Next Button");
+            yield return WaitUntil(() => next.IsInteractable() && TopHandler(Centre(next)) == next.gameObject,
+                "Summer's Next button to receive taps");
+            Tap(next);
+        }
+
         private static IEnumerator WaitForGameplay()
         {
             yield return WaitUntil(() => SceneManager.GetActiveScene().name == GameSessionNavigator.GameplayScene
@@ -486,9 +1912,9 @@ namespace ResortEmpire.Gameplay.Tests
             yield return null;
         }
 
-        private static IEnumerator WaitUntil(Func<bool> condition, string what)
+        private static IEnumerator WaitUntil(Func<bool> condition, string what, float timeout = LoadTimeout)
         {
-            var deadline = Time.realtimeSinceStartup + LoadTimeout;
+            var deadline = Time.realtimeSinceStartup + timeout;
             while (!condition())
             {
                 if (Time.realtimeSinceStartup > deadline) Assert.Fail("Timed out waiting for " + what + ".");

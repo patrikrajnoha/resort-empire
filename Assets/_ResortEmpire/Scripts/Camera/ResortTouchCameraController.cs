@@ -90,6 +90,8 @@ namespace ResortEmpire
         private bool mouseTapEligible;
         private Vector2 mouseDragStartPosition;
         private Vector2 previousMousePosition;
+        private UI.BuildingSelectionController buildingSelection;
+        private bool touchTapEligible;
         private float lastTapTime = -1f;
         private Vector2 lastTapPosition;
         private float zoomBeforeDoubleTap = -1f;
@@ -98,6 +100,16 @@ namespace ResortEmpire
         private Vector2 presentationOffset;
         private float zoomBeforeWavePresentation = -1f;
         private bool wavePresentationZoomActive;
+        private bool tutorialTourActive;
+        private bool tutorialShotControlsCamera;
+        private Vector3 tutorialOverviewPosition;
+        private float tutorialOverviewZoom;
+        private Vector3 tutorialShotFrom;
+        private Vector3 tutorialShotTo;
+        private float tutorialZoomFrom;
+        private float tutorialZoomTo;
+        private float tutorialShotAt;
+        private float tutorialShotDuration;
         private bool subscribed;
 
         private void Awake()
@@ -149,6 +161,7 @@ namespace ResortEmpire
 
         private void OnEnable()
         {
+            buildingSelection = FindAnyObjectByType<UI.BuildingSelectionController>();
             ResetGestureState();
             mouseDragging = false;
             mouseDragStarted = false;
@@ -163,6 +176,7 @@ namespace ResortEmpire
 
         private void OnDisable()
         {
+            EndTutorialTour();
             UnbindFromGameplay();
             SetWavePresentation(false);
         }
@@ -204,7 +218,91 @@ namespace ResortEmpire
 
         private void HandleStateChanged(GamePhase previousState, GamePhase nextState)
         {
+            if (nextState != GamePhase.AWAITING_WAVE) EndTutorialTour();
             SetWavePresentation(IsWaveFocusPhase(nextState));
+        }
+
+        internal bool BeginTutorialTour()
+        {
+            if (!isActiveAndEnabled || targetCamera == null || !targetCamera.orthographic || !IsViewportReady())
+                return false;
+            if (tutorialTourActive) return true;
+            tutorialOverviewPosition = targetCamera.transform.position;
+            tutorialOverviewZoom = targetCamera.orthographicSize;
+            tutorialTourActive = true;
+            SetTutorialShot(tutorialOverviewPosition, tutorialOverviewZoom, 0f);
+            ClearTutorialGesture();
+            return true;
+        }
+
+        internal void FocusTutorialTour(Vector3 worldPoint, float duration)
+        {
+            if (!tutorialTourActive) return;
+            var zoom = Mathf.Clamp(tutorialOverviewZoom * .52f, minOrthographicSize, maxOrthographicSize);
+            var cameraTransform = targetCamera.transform;
+            var offset = worldPoint - cameraTransform.position;
+            var framed = cameraTransform.position
+                + cameraTransform.right * Vector3.Dot(offset, cameraTransform.right)
+                + cameraTransform.up * (Vector3.Dot(offset, cameraTransform.up) - zoom * .20f);
+            SetTutorialShot(framed, zoom, duration);
+        }
+
+        internal void ReleaseTutorialFocus()
+        {
+            if (!tutorialTourActive) return;
+            UpdateTutorialShot();
+            targetCameraPosition = targetCamera.transform.position;
+            targetZoomValue = targetCamera.orthographicSize;
+            tutorialShotControlsCamera = false;
+            ClearTutorialGesture();
+        }
+
+        internal void ReturnTutorialTour(float duration)
+        {
+            if (!tutorialTourActive) return;
+            SetTutorialShot(tutorialOverviewPosition, tutorialOverviewZoom, duration);
+        }
+
+        internal void EndTutorialTour()
+        {
+            if (!tutorialTourActive) return;
+            tutorialTourActive = false;
+            targetZoomValue = Mathf.Clamp(tutorialOverviewZoom, minOrthographicSize, maxOrthographicSize);
+            targetCameraPosition = ClampCameraPosition(tutorialOverviewPosition, targetZoomValue);
+            targetCamera.transform.position = targetCameraPosition;
+            targetCamera.orthographicSize = targetZoomValue;
+            ClearTutorialGesture();
+        }
+
+        private void SetTutorialShot(Vector3 position, float zoom, float duration)
+        {
+            tutorialShotControlsCamera = true;
+            tutorialShotFrom = targetCamera.transform.position;
+            tutorialZoomFrom = targetCamera.orthographicSize;
+            tutorialShotTo = ClampCameraPosition(position, zoom);
+            tutorialZoomTo = zoom;
+            tutorialShotAt = Time.unscaledTime;
+            tutorialShotDuration = duration;
+        }
+
+        private void UpdateTutorialShot()
+        {
+            var elapsed = Time.unscaledTime - tutorialShotAt;
+            var progress = tutorialShotDuration <= 0f ? 1f : Mathf.Clamp01(elapsed / tutorialShotDuration);
+            var eased = Mathf.SmoothStep(0f, 1f, progress);
+            var zoom = Mathf.Lerp(tutorialZoomFrom, tutorialZoomTo, eased);
+            var position = Vector3.LerpUnclamped(tutorialShotFrom, tutorialShotTo, eased);
+            targetCamera.orthographicSize = zoom;
+            targetCamera.transform.position = ClampCameraPosition(position, zoom);
+        }
+
+        private void ClearTutorialGesture()
+        {
+            ResetGestureState();
+            mouseDragging = mouseDragStarted = mouseTapEligible = false;
+            lastTapTime = -1f;
+            panVelocity = cameraPositionVelocity = Vector3.zero;
+            zoomValueVelocity = 0f;
         }
 
         private void SetWavePresentation(bool active)
@@ -290,6 +388,12 @@ namespace ResortEmpire
                 // while preserving normal manual zooming during gameplay.
                 UpdateOrthographicZoomLimit();
                 lastCameraAspect = targetCamera.aspect;
+            }
+
+            if (tutorialTourActive && tutorialShotControlsCamera)
+            {
+                UpdateTutorialShot();
+                return;
             }
 
             bool touchWasHandled = UpdateTouchInput();
@@ -496,8 +600,8 @@ namespace ResortEmpire
 
             if (touchCount == 0)
             {
-                if (previousTouchCount == 1 && !gestureBlocked && !singleTouchDragging)
-                    RegisterTap(previousSingleTouchPosition);
+                if (previousTouchCount == 1 && touchTapEligible && !gestureBlocked && !singleTouchDragging)
+                    RegisterTap(singleTouchStartPosition, previousSingleTouchPosition);
 
                 ResetGestureState();
                 return false;
@@ -505,6 +609,12 @@ namespace ResortEmpire
 
             if (touchCount != previousTouchCount)
             {
+                if (previousTouchCount == 0) touchTapEligible = touchCount == 1;
+                if (touchCount > 1)
+                {
+                    touchTapEligible = false;
+                    buildingSelection?.CancelPendingTap();
+                }
                 gestureBlocked = IsPointerBlocked(firstPosition, firstPointerId)
                     || (touchCount > 1 && IsPointerBlocked(secondPosition, secondPointerId));
                 previousTouchCount = touchCount;
@@ -544,6 +654,7 @@ namespace ResortEmpire
                     }
 
                     singleTouchDragging = true;
+                    buildingSelection?.CancelPendingTap();
                 }
 
                 Vector2 delta = position - previousSingleTouchPosition;
@@ -590,7 +701,7 @@ namespace ResortEmpire
             else if (!pressed)
             {
                 if (mouseDragging && mouseTapEligible && !mouseDragStarted)
-                    RegisterTap(position);
+                    RegisterTap(mouseDragStartPosition, position);
 
                 mouseDragging = false;
                 mouseDragStarted = false;
@@ -608,6 +719,7 @@ namespace ResortEmpire
                     }
 
                     mouseDragStarted = true;
+                    buildingSelection?.CancelPendingTap();
                 }
 
                 PanByScreenDelta(position - previousMousePosition);
@@ -818,8 +930,22 @@ namespace ResortEmpire
             FocusOnWorldPoint(worldPoint, focusedZoom);
         }
 
-        private void RegisterTap(Vector2 screenPosition)
+        private void RegisterTap(Vector2 start, Vector2 screenPosition)
         {
+            if (Vector2.Distance(start, screenPosition) > touchDragDeadzonePixels
+                || IsPointerBlocked(screenPosition, -1))
+            {
+                lastTapTime = -1f;
+                return;
+            }
+
+            if (buildingSelection == null) buildingSelection = FindAnyObjectByType<UI.BuildingSelectionController>();
+            if (buildingSelection != null && buildingSelection.TryTapAt(start, screenPosition))
+            {
+                lastTapTime = -1f;
+                return;
+            }
+
             float now = Time.unscaledTime;
             bool isDoubleTap = lastTapTime >= 0f
                 && now - lastTapTime <= doubleTapMaxDelay

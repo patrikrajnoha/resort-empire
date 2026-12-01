@@ -62,6 +62,39 @@ namespace ResortEmpire.Gameplay.Tests
             finally { EditorSceneManager.ClosePreviewScene(scene); }
         }
 
+        [Test]
+        public void ForecastAndLiveUseTheSameInactiveTabletInTheResortScene()
+        {
+            var scene = EditorSceneManager.OpenPreviewScene("Assets/_ResortEmpire/Scenes/Resort.unity");
+            try
+            {
+                var gameUi = scene.GetRootGameObjects().Single(x => x.name == "GameUI");
+                var coordinator = new SerializedObject(gameUi.GetComponent<ResortUiStateCoordinator>());
+                var panel = (GameObject)coordinator.FindProperty("waveNeedsPanel").objectReferenceValue;
+                Assert.That(panel, Is.Not.Null);
+                Assert.That(panel.transform.parent.name, Is.EqualTo("HomeIslandViewCanvas"));
+                Assert.That(panel.activeSelf, Is.False);
+                var source = PrefabUtility.GetCorrespondingObjectFromOriginalSource(panel);
+                Assert.That(AssetDatabase.GetAssetPath(source), Does.EndWith("/WaveNeedsPanel.prefab"));
+                Assert.That(panel.transform.parent.Find("WaveForecastPanel"), Is.Null);
+                var tablets = gameUi.GetComponentsInChildren<ResortEmpire.UI.ResponsiveEdgePanel>(true);
+                Assert.That(tablets, Has.Length.EqualTo(1));
+                Assert.That(coordinator.FindProperty("waveNeedsEdgePanel").objectReferenceValue, Is.SameAs(tablets[0]));
+                Assert.That(panel.GetComponentsInChildren<UnityEngine.UI.Button>(true)
+                    .Any(button => button.name == "CloseTabletButton"), Is.False);
+
+                var view = new SerializedObject(panel.GetComponent("WaveNeedsPresenter"));
+                var cards = view.FindProperty("cards");
+                for (var i = 0; i < cards.arraySize; i++)
+                {
+                    var card = (RectTransform)cards.GetArrayElementAtIndex(i).FindPropertyRelative("Root").objectReferenceValue;
+                    var icon = card.GetComponentsInChildren<UnityEngine.UI.Image>(true).Single(image => image.name == "CategoryIcon");
+                    Assert.That(icon.sprite, Is.Not.Null, card.name);
+                }
+            }
+            finally { EditorSceneManager.ClosePreviewScene(scene); }
+        }
+
         [TestCase(0, 24, 0f)]
         [TestCase(12, 24, 0.5f)]
         [TestCase(24, 24, 1f)]
@@ -136,12 +169,19 @@ namespace ResortEmpire.Gameplay.Tests
             var forecast = bootstrap.NextWaveForecast;
             Assert.That(forecast.WaveId, Is.EqualTo(1));
             Assert.That(forecast.DemandTotal, Is.EqualTo(36));
+            Assert.That(forecast.Demand.Select(row => (row.NeedType, row.BuildingId, row.DemandTotal)),
+                Is.EquivalentTo(new[]
+                {
+                    (NeedType.Rooms, BuildingId.Reception, 12),
+                    (NeedType.Food, BuildingId.Restaurant, 12),
+                    (NeedType.Drinks, BuildingId.BeachBar, 12)
+                }));
             Assert.That(bootstrap.TotalWaves, Is.EqualTo(8));
             Assert.That(bootstrap.CurrentPhase, Is.EqualTo(GamePhase.AWAITING_WAVE));
         }
 
         [Test]
-        public void OneLoopMovesThroughWaveNeedsResultsUpgradeAndBack()
+        public void WaveOneCollectClosesResultsAndReturnsToTheIslandWithoutAnUpgradeOffer()
         {
             Assert.That(bootstrap.TryStartWave().Succeeded, Is.True);
             Assert.That(needs.activeSelf, Is.True);
@@ -155,13 +195,57 @@ namespace ResortEmpire.Gameplay.Tests
 
             Assert.That(bootstrap.TryClaimWaveReward(bootstrap.CurrentWaveResult.RewardId).Succeeded, Is.True);
             Assert.That(results.activeSelf, Is.False);
-            Assert.That(upgrade.activeSelf, Is.True);
+            Assert.That(upgrade.activeSelf, Is.False);
             Assert.That(coordinator.OpenWorkerAllocation(), Is.False);
 
-            Assert.That(bootstrap.TryContinueAfterResults().Succeeded, Is.True);
+            typeof(ResortUiStateCoordinator).GetMethod("Update", BindingFlags.Instance | BindingFlags.NonPublic)
+                .Invoke(coordinator, null);
             Assert.That(upgrade.activeSelf, Is.False);
+            Assert.That(bootstrap.CurrentPhase, Is.EqualTo(GamePhase.AWAITING_WAVE));
             Assert.That(bootstrap.CompletedWaves, Is.EqualTo(1));
             Assert.That(bootstrap.NextWaveForecast.WaveId, Is.EqualTo(2));
+        }
+
+        [Test]
+        public void ForecastReadsPreserveServiceDebutAndUseOnlyOwnedBaseDemand()
+        {
+            FinishWave();
+            var second = bootstrap.NextWaveForecast;
+            Assert.That(second.WaveId, Is.EqualTo(2));
+            Assert.That(second.Demand.Select(row => row.DemandTotal), Is.EqualTo(new[] { 15, 15, 15 }));
+            Assert.That(second.DemandTotal, Is.EqualTo(45));
+            FinishWave();
+            FinishWave();
+
+            var locked = bootstrap.NextWaveForecast;
+            Assert.That(locked.WaveId, Is.EqualTo(4));
+            Assert.That(locked.Demand.All(row => row.BuildingId != BuildingId.Pool && row.BuildingId != BuildingId.Bungalows), Is.True);
+            Assert.That(bootstrap.TryPurchaseBuilding(BuildingId.Pool).Succeeded, Is.True);
+            var resources = bootstrap.Resources;
+            var debut = bootstrap.NextWaveForecast;
+            Assert.That(debut.Demand.Single(row => row.BuildingId == BuildingId.Pool).DemandTotal, Is.EqualTo(9));
+            Assert.That(debut.DemandTotal, Is.EqualTo(63));
+            Assert.That(bootstrap.NextWaveForecast.Demand, Is.EqualTo(debut.Demand));
+            Assert.That(bootstrap.Resources, Is.EqualTo(resources));
+            Assert.That(bootstrap.CompletedWaves, Is.EqualTo(3));
+            Assert.That(bootstrap.CurrentPhase, Is.EqualTo(GamePhase.AWAITING_WAVE));
+
+            Assert.That(bootstrap.TryStartWave().Succeeded, Is.True);
+            bootstrap.AdvanceSimulation(10000);
+            Assert.That(bootstrap.CurrentWaveResult.ServedUnits, Is.EqualTo(debut.DemandTotal));
+            Assert.That(bootstrap.TryClaimWaveReward(bootstrap.CurrentWaveResult.RewardId).Succeeded, Is.True);
+            Assert.That(bootstrap.TryContinueAfterResults().Succeeded, Is.True);
+            Assert.That(bootstrap.NextWaveForecast.Demand.Single(row => row.BuildingId == BuildingId.Pool).DemandTotal,
+                Is.EqualTo(21));
+        }
+
+        private void FinishWave()
+        {
+            if (unlock.activeSelf) unlock.SetActive(false);
+            Assert.That(bootstrap.TryStartWave().Succeeded, Is.True);
+            bootstrap.AdvanceSimulation(10000);
+            Assert.That(bootstrap.TryClaimWaveReward(bootstrap.CurrentWaveResult.RewardId).Succeeded, Is.True);
+            Assert.That(bootstrap.TryContinueAfterResults().Succeeded, Is.True);
         }
 
         [Test]
