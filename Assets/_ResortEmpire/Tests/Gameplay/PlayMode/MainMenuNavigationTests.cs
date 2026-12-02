@@ -490,6 +490,83 @@ namespace ResortEmpire.Gameplay.Tests
         }
 
         [UnityTest]
+        public IEnumerator LiveButtonPulsesAfterArrivalUntilTabletOpensAndResetsForNextWave()
+        {
+            Tap(Menu().NewGameButton);
+            yield return WaitForGameplay();
+            var game = Gameplay();
+            Assert.That(game.TryAdvanceTutorial(TutorialMilestone.Skipped).Succeeded, Is.True);
+            yield return null;
+
+            var button = TabletButton();
+            var restScale = button.transform.localScale;
+            var boat = UnityEngine.Object.FindAnyObjectByType<BoatArrivalSignal>();
+            yield return TapStartWave();
+            var tablet = SceneComponent<ResortEmpire.UI.ResponsiveEdgePanel>("WaveNeedsPanel");
+            Assert.That(boat.HasArrived, Is.False);
+            Assert.That(tablet.IsOpen, Is.False, "S2 remains a manual action.");
+            Assert.That(button.transform.localScale, Is.EqualTo(restScale));
+            yield return WaitUntil(() => boat.HasArrived, "the boat to arrive");
+            yield return new WaitForSecondsRealtime(.35f);
+            Assert.That(button.transform.localScale.x, Is.GreaterThan(restScale.x * 1.01f)
+                .And.LessThanOrEqualTo(restScale.x * 1.08f));
+            Assert.That(tablet.IsOpen, Is.False);
+
+            Tap(SceneComponent<Button>("PauseButton"));
+            yield return null;
+            Assert.That(button.transform.localScale, Is.EqualTo(restScale));
+            yield return new WaitForSecondsRealtime(.2f);
+            Assert.That(button.transform.localScale, Is.EqualTo(restScale));
+            Tap(SceneComponent<Button>("ResumeButton"));
+            yield return new WaitForSecondsRealtime(.2f);
+            Assert.That(button.transform.localScale.x, Is.GreaterThan(restScale.x));
+
+            Tap(button);
+            Assert.That(button.transform.localScale, Is.EqualTo(restScale), "Opening S2 stops the cue immediately.");
+            yield return WaitUntil(() => tablet.IsFullyOpen, "the LIVE tablet to open");
+            tablet.CloseImmediate();
+            yield return new WaitForSecondsRealtime(1.5f);
+            Assert.That(button.transform.localScale, Is.EqualTo(restScale), "Closing S2 does not restart this wave's cue.");
+
+            game.AdvanceSimulation(10000d);
+            yield return null;
+            Assert.That(game.CurrentPhase, Is.EqualTo(GamePhase.WAVE_COMPLETE));
+            Assert.That(button.transform.localScale, Is.EqualTo(restScale));
+            Tap(SceneComponent<Button>("ClaimRewardsButton"));
+            yield return WaitUntil(() => game.CurrentPhase == GamePhase.AWAITING_WAVE, "Wave 2 preparation");
+            yield return TapStartWave();
+            Assert.That(boat.HasArrived, Is.False);
+            Assert.That(button.transform.localScale, Is.EqualTo(restScale));
+            yield return WaitUntil(() => boat.HasArrived, "the next boat to arrive");
+            yield return new WaitForSecondsRealtime(.35f);
+            Assert.That(button.transform.localScale.x, Is.GreaterThan(restScale.x * 1.01f));
+            Assert.That(tablet.IsOpen, Is.False);
+        }
+
+        [UnityTest]
+        public IEnumerator OpeningLiveTabletBeforeArrivalPreventsPulseForThatWave()
+        {
+            Tap(Menu().NewGameButton);
+            yield return WaitForGameplay();
+            var game = Gameplay();
+            Assert.That(game.TryAdvanceTutorial(TutorialMilestone.Skipped).Succeeded, Is.True);
+            yield return null;
+            var button = TabletButton();
+            var restScale = button.transform.localScale;
+            var boat = UnityEngine.Object.FindAnyObjectByType<BoatArrivalSignal>();
+
+            yield return TapStartWave();
+            var tablet = SceneComponent<ResortEmpire.UI.ResponsiveEdgePanel>("WaveNeedsPanel");
+            Assert.That(boat.HasArrived, Is.False);
+            Tap(button);
+            yield return WaitUntil(() => tablet.IsFullyOpen, "the manually opened LIVE tablet");
+            yield return WaitUntil(() => boat.HasArrived, "the boat to arrive after opening S2");
+            tablet.CloseImmediate();
+            yield return new WaitForSecondsRealtime(1.5f);
+            Assert.That(button.transform.localScale, Is.EqualTo(restScale));
+        }
+
+        [UnityTest]
         public IEnumerator WaveForecastOpensAndClosesWithTouchAndContinuesSummerTutorial()
         {
             Tap(Menu().NewGameButton);

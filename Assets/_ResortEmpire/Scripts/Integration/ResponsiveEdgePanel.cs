@@ -93,6 +93,7 @@ namespace ResortEmpire.UI
         public bool ReducedMotion => reducedMotion;
         public RectTransform VisibleTablet => IsOpen ? panel : null;
         public event Action<bool> OpenStateChanged;
+        public event Action Opening;
 
         internal void SetForecastMode(bool forecast)
         {
@@ -296,6 +297,7 @@ namespace ResortEmpire.UI
             if (!layoutReady)
                 RefreshLayout(true);
 
+            if (open && !isOpen) Opening?.Invoke();
             isOpen = open;
             StopSnap();
             dockEdge = edge;
