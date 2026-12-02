@@ -20,14 +20,13 @@ namespace ResortEmpire.UI
         [SerializeField] private RectTransform panel;
 
         [Header("Responsive sizing")]
-        [SerializeField, Range(0.2f, 0.55f)] private float widthRatio = 0.32f;
+        [SerializeField, Range(0.2f, 0.55f)] private float widthRatio = 0.46f;
         [SerializeField] private float minimumWidth = 420f;
-        [SerializeField] private float maximumWidth = 620f;
-        [SerializeField, Range(0.55f, 1f)] private float heightRatio = 0.78f;
+        [SerializeField] private float maximumWidth = 940f;
+        [SerializeField, Range(0.55f, 1f)] private float heightRatio = 0.97f;
         [SerializeField] private float minimumHeight = 460f;
-        [SerializeField] private float maximumHeight = 860f;
-        [SerializeField] private float panelAspect = 0.75f;
-        [SerializeField] private float verticalOffset = -108f;
+        [SerializeField] private float maximumHeight = 1000f;
+        [SerializeField] private float verticalOffset;
         [SerializeField] private float horizontalPadding = 16f;
         [SerializeField] private float verticalPadding = 16f;
 
@@ -102,7 +101,7 @@ namespace ResortEmpire.UI
             ModeChanged?.Invoke();
         }
 
-        internal void ReserveHudIndicator(RectTransform indicator)
+        public void ReserveHudIndicator(RectTransform indicator)
         {
             if (hudIndicator == indicator) return;
             hudIndicator = indicator;
@@ -445,9 +444,8 @@ namespace ResortEmpire.UI
                 preferredHeight = Mathf.Min(preferredHeight, tabletTop - safeMin.y - padding.y * 2f);
                 safeMax.y = tabletTop;
             }
-            var aspect = Mathf.Max(0.01f, panelAspect);
-            panelWidth = Mathf.Min(Mathf.Min(preferredWidth, availableWidth), preferredHeight * aspect);
-            var panelHeight = panelWidth / aspect;
+            panelWidth = Mathf.Min(preferredWidth, availableWidth);
+            var panelHeight = preferredHeight;
 
             panel.anchorMin = new Vector2(1f, 0.5f);
             panel.anchorMax = new Vector2(1f, 0.5f);
