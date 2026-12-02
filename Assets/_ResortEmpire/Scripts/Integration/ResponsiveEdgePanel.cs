@@ -1,4 +1,5 @@
 using System;
+using ResortEmpire.Gameplay.Integration;
 using UnityEngine;
 using UnityEngine.EventSystems;
 using UnityEngine.UI;
@@ -18,16 +19,16 @@ namespace ResortEmpire.UI
 
         [Header("References")]
         [SerializeField] private RectTransform panel;
+        [SerializeField] private RectTransform collapsedHandle;
 
         [Header("Responsive sizing")]
-        [SerializeField, Range(0.2f, 0.55f)] private float widthRatio = 0.32f;
+        [SerializeField, Range(0.2f, 0.55f)] private float widthRatio = 0.46f;
         [SerializeField] private float minimumWidth = 420f;
-        [SerializeField] private float maximumWidth = 620f;
-        [SerializeField, Range(0.55f, 1f)] private float heightRatio = 0.78f;
+        [SerializeField] private float maximumWidth = 940f;
+        [SerializeField, Range(0.55f, 1f)] private float heightRatio = 0.97f;
         [SerializeField] private float minimumHeight = 460f;
-        [SerializeField] private float maximumHeight = 860f;
-        [SerializeField] private float panelAspect = 0.75f;
-        [SerializeField] private float verticalOffset = -108f;
+        [SerializeField] private float maximumHeight = 1000f;
+        [SerializeField] private float verticalOffset;
         [SerializeField] private float horizontalPadding = 16f;
         [SerializeField] private float verticalPadding = 16f;
 
@@ -94,15 +95,17 @@ namespace ResortEmpire.UI
         public RectTransform VisibleTablet => IsOpen ? panel : null;
         public event Action<bool> OpenStateChanged;
         public event Action Opening;
+        internal Func<bool> CanOpenCollapsed { get; set; }
 
         internal void SetForecastMode(bool forecast)
         {
             if (IsForecast == forecast) return;
             IsForecast = forecast;
+            RefreshCollapsedHandle();
             ModeChanged?.Invoke();
         }
 
-        internal void ReserveHudIndicator(RectTransform indicator)
+        public void ReserveHudIndicator(RectTransform indicator)
         {
             if (hudIndicator == indicator) return;
             hudIndicator = indicator;
@@ -145,11 +148,13 @@ namespace ResortEmpire.UI
             motionTilt = targetMotionTilt = 0f;
             alertElapsed = -1f;
             if (panel != null) panel.localRotation = restRotation;
+            if (collapsedHandle != null) collapsedHandle.gameObject.SetActive(false);
         }
 
         private void LateUpdate()
         {
             RefreshLayout(false);
+            RefreshCollapsedHandle();
             if (!Application.isPlaying || panel == null) return;
             var dt = Time.unscaledDeltaTime;
             motionTilt = Mathf.Lerp(motionTilt, reducedMotion ? 0f : targetMotionTilt, 1f - Mathf.Exp(-18f * dt));
@@ -180,7 +185,7 @@ namespace ResortEmpire.UI
 
         private void Update()
         {
-            if (Time.timeScale == 0f || ResortEmpire.Gameplay.Integration.DebugModalState.BlocksInput)
+            if (Time.timeScale == 0f || DebugModalState.BlocksInput)
             {
                 globalSwipeTracking = false;
                 return;
@@ -312,11 +317,13 @@ namespace ResortEmpire.UI
             {
                 ApplyPosition(target);
                 panel.gameObject.SetActive(open);
+                RefreshCollapsedHandle();
                 OpenStateChanged?.Invoke(isOpen);
                 return;
             }
 
             snapCoroutine = StartCoroutine(SnapTo(target, open));
+            RefreshCollapsedHandle();
         }
 
         private System.Collections.IEnumerator SnapTo(Vector2 target, bool open)
@@ -339,7 +346,27 @@ namespace ResortEmpire.UI
             isOpen = open;
             snapCoroutine = null;
             panel.gameObject.SetActive(open);
+            RefreshCollapsedHandle();
             OpenStateChanged?.Invoke(isOpen);
+        }
+
+        private bool CanUseCollapsedHandle => Application.isPlaying && isActiveAndEnabled
+            && panel != null && !isOpen && !IsClosing && !IsForecast && Time.timeScale > 0f
+            && !DebugModalState.BlocksInput && CanOpenCollapsed?.Invoke() != false;
+
+        private void RefreshCollapsedHandle()
+        {
+            if (collapsedHandle == null) return;
+            var visible = CanUseCollapsedHandle;
+            if (collapsedHandle.gameObject.activeSelf != visible)
+                collapsedHandle.gameObject.SetActive(visible);
+        }
+
+        private void OpenFromCollapsedHandle()
+        {
+            if (!CanUseCollapsedHandle) return;
+            ApplyPosition(ClosedPosition(DockEdge.Bottom));
+            SetOpen(true, false, DockEdge.Bottom);
         }
 
         private void ApplyPosition(Vector2 position)
@@ -382,6 +409,13 @@ namespace ResortEmpire.UI
                 panelGesture = panel.GetComponent<GestureTarget>();
                 if (panelGesture == null) panelGesture = panel.gameObject.AddComponent<GestureTarget>();
                 panelGesture.Configure(this);
+            }
+
+            if (collapsedHandle != null)
+            {
+                var handle = collapsedHandle.GetComponent<CollapsedHandleGesture>();
+                if (handle == null) handle = collapsedHandle.gameObject.AddComponent<CollapsedHandleGesture>();
+                handle.Configure(this);
             }
 
             var scrollRect = panel != null ? panel.GetComponentInChildren<ScrollRect>(true) : null;
@@ -445,9 +479,8 @@ namespace ResortEmpire.UI
                 preferredHeight = Mathf.Min(preferredHeight, tabletTop - safeMin.y - padding.y * 2f);
                 safeMax.y = tabletTop;
             }
-            var aspect = Mathf.Max(0.01f, panelAspect);
-            panelWidth = Mathf.Min(Mathf.Min(preferredWidth, availableWidth), preferredHeight * aspect);
-            var panelHeight = panelWidth / aspect;
+            panelWidth = Mathf.Min(preferredWidth, availableWidth);
+            var panelHeight = preferredHeight;
 
             panel.anchorMin = new Vector2(1f, 0.5f);
             panel.anchorMax = new Vector2(1f, 0.5f);
@@ -667,6 +700,47 @@ namespace ResortEmpire.UI
         private float GetCanvasScale()
         {
             return rootCanvas != null ? Mathf.Max(0.01f, rootCanvas.scaleFactor) : 1f;
+        }
+
+        private sealed class CollapsedHandleGesture : MonoBehaviour, IPointerDownHandler, IDragHandler, IPointerUpHandler
+        {
+            private ResponsiveEdgePanel owner;
+            private int? pointerId;
+            private Vector2 pressPosition;
+
+            public void Configure(ResponsiveEdgePanel panelOwner) => owner = panelOwner;
+
+            public void OnPointerDown(PointerEventData eventData)
+            {
+                if (pointerId.HasValue || eventData.button != PointerEventData.InputButton.Left
+                    || !owner.CanUseCollapsedHandle)
+                    return;
+                pointerId = eventData.pointerId;
+                pressPosition = eventData.position;
+            }
+
+            public void OnDrag(PointerEventData eventData)
+            {
+                if (pointerId == eventData.pointerId && IsUpwardSwipe(eventData.position - pressPosition))
+                    owner.OpenFromCollapsedHandle();
+            }
+
+            public void OnPointerUp(PointerEventData eventData)
+            {
+                if (pointerId != eventData.pointerId) return;
+                pointerId = null;
+                var delta = eventData.position - pressPosition;
+                if ((!eventData.dragging && delta.sqrMagnitude < 144f) || IsUpwardSwipe(delta))
+                    owner.OpenFromCollapsedHandle();
+            }
+
+            private bool IsUpwardSwipe(Vector2 delta)
+            {
+                var threshold = Mathf.Clamp(36f * owner.GetCanvasScale(), 20f, 60f);
+                return delta.y >= threshold && delta.y > Mathf.Abs(delta.x) * owner.swipeAxisRatio;
+            }
+
+            private void OnDisable() => pointerId = null;
         }
 
         private sealed class GestureTarget : MonoBehaviour, IPointerDownHandler, IDragHandler, IPointerUpHandler, ICancelHandler
