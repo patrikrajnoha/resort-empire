@@ -198,7 +198,10 @@ namespace ResortEmpire.Gameplay.Progression
         public bool TrySaveProgress() => Execute(() =>
         {
             if (CanSaveActiveWave)
+            {
+                if (!Waves.IsConfigurationStable) return Reject(Waves.ConfigurationDiagnostic);
                 return SaveActiveWave(CaptureCheckpoint(), Waves.CaptureActiveWave());
+            }
             if (!IsCheckpointPhase(State.CurrentState)) return Reject("Progress cannot be saved during this wave transition.");
             return Commit(CaptureCheckpoint());
         });
