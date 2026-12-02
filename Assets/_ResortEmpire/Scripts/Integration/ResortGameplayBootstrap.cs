@@ -54,6 +54,7 @@ namespace ResortEmpire.Gameplay.Integration
         public double SimulationTime => simulationClock == null ? 0d : simulationClock.CurrentTime;
         public double ArrivalWindowElapsed => waveManager == null ? 0d : waveManager.ArrivalWindowElapsed;
         public double ActiveWaveElapsed => waveManager?.ArrivalElapsed ?? 0d;
+        public int CurrentWaveId => waveManager?.CurrentWaveId ?? 0;
         public WaveSnapshot CurrentWaveSnapshot => waveManager == null ? null : waveManager.CaptureSnapshot();
         public (int Served, int Total) ReadWaveServiceProgress()
         {

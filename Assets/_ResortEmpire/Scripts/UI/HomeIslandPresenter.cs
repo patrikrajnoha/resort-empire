@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using ResortEmpire.Gameplay;
 using ResortEmpire.Gameplay.Integration;
 using ResortEmpire.Gameplay.Progression;
+using ResortEmpire.Gameplay.UI;
 using TMPro;
 using UnityEngine;
 using UnityEngine.Events;
@@ -59,6 +60,14 @@ namespace ResortEmpire.UI
         private float startWaveOriginalY;
         private CanvasGroup introductionHud;
         private float nextLiveStatusRefresh;
+        private BoatArrivalSignal boatArrival;
+        private ResponsiveEdgePanel liveTablet;
+        private PauseMenuController pauseMenu;
+        private Vector3 liveButtonRestScale;
+        private float livePulseElapsed;
+        private int livePulseWaveId;
+        private bool livePulseStarted;
+        private bool liveTabletOpenedThisWave;
         private bool StartWaveLocked => tutorial != null && tutorial.HoldsStartWave;
 
         public RectTransform TabletTarget => statusText == null ? null : statusText.rectTransform.parent as RectTransform;
@@ -81,6 +90,12 @@ namespace ResortEmpire.UI
         {
             if (gameplay == null) gameplay = FindAnyObjectByType<ResortGameplayBootstrap>();
             if (navigation == null) navigation = FindAnyObjectByType<ResortUiStateCoordinator>();
+            boatArrival = FindAnyObjectByType<BoatArrivalSignal>(FindObjectsInactive.Include);
+            liveTablet = FindAnyObjectByType<ResponsiveEdgePanel>(FindObjectsInactive.Include);
+            pauseMenu = FindAnyObjectByType<PauseMenuController>(FindObjectsInactive.Include);
+            if (TabletTarget != null) liveButtonRestScale = TabletTarget.localScale;
+            if (boatArrival != null) boatArrival.Arrived += OnBoatArrived;
+            if (liveTablet != null) liveTablet.Opening += OnLiveTabletOpening;
             if (vipEntry != null) vipEntry.SetActive(false);
             if (gameplay == null) return;
             tutorial = gameplay.GetComponent<TutorialController>();
@@ -97,6 +112,7 @@ namespace ResortEmpire.UI
             BindBuildingMarker(poolWorkerMarker, BuildingId.Pool);
             BindBuildingMarker(bungalowsWorkerMarker, BuildingId.Bungalows);
             Refresh();
+            UpdateLiveButtonPulse();
         }
 
         // Bootstrap Awake may run after this OnEnable; Start sees the configured runtime.
@@ -104,6 +120,9 @@ namespace ResortEmpire.UI
 
         private void OnDisable()
         {
+            if (boatArrival != null) boatArrival.Arrived -= OnBoatArrived;
+            if (liveTablet != null) liveTablet.Opening -= OnLiveTabletOpening;
+            ResetLiveButtonScale();
             SetIntroductionHudHidden(false);
             SetTutorialStartWavePulse(false);
             SetTutorialStartWaveHandRoom(false);
@@ -123,7 +142,11 @@ namespace ResortEmpire.UI
             buildingMarkerBindings.Clear();
         }
 
-        private void HandleStateChanged(GamePhase previous, GamePhase next) => Refresh();
+        private void HandleStateChanged(GamePhase previous, GamePhase next)
+        {
+            Refresh();
+            UpdateLiveButtonPulse();
+        }
         private void HandleResourcesChanged(ResourceSnapshot resources) => Refresh();
         private void HandleBuildingsChanged(IReadOnlyList<BuildingStateSnapshot> buildings) => Refresh();
         private void HandleWaveResultReady(WaveResult result) => Refresh();
@@ -341,6 +364,7 @@ namespace ResortEmpire.UI
 
         private void Update()
         {
+            UpdateLiveButtonPulse();
             if (gameplay != null && !gameplay.IsAwaitingWaveResume && Time.unscaledTime >= nextLiveStatusRefresh
                 && gameplay.CurrentPhase is GamePhase.WAVE_INCOMING or GamePhase.WAVE_ACTIVE or GamePhase.WAVE_RESOLVING)
             {
@@ -368,6 +392,77 @@ namespace ResortEmpire.UI
                 ? Mathf.SmoothStep(.84f, 1.045f, time / .66f)
                 : Mathf.SmoothStep(1.045f, 1f, (time - .66f) / .34f);
             StartWaveTarget.localScale = waveButtonRestScale * scale;
+        }
+
+        private void OnBoatArrived() => UpdateLiveButtonPulse();
+
+        private void OnLiveTabletOpening()
+        {
+            if (liveTablet == null || liveTablet.IsForecast || navigation != null && navigation.IsPreviewOverrideActive
+                || !IsLiveWavePhase()) return;
+            var waveId = gameplay.CurrentWaveId;
+            if (waveId == 0) return;
+            if (livePulseWaveId != waveId) ResetLiveButtonPulse();
+            livePulseWaveId = waveId;
+            liveTabletOpenedThisWave = true;
+            ResetLiveButtonScale();
+        }
+
+        private bool IsLiveWavePhase() => gameplay != null && gameplay.CurrentPhase is
+            GamePhase.WAVE_INCOMING or GamePhase.WAVE_ACTIVE or GamePhase.WAVE_PAUSED or GamePhase.WAVE_RESOLVING;
+
+        private void UpdateLiveButtonPulse()
+        {
+            var target = TabletTarget;
+            if (target == null || gameplay == null) return;
+            if (!IsLiveWavePhase())
+            {
+                if (livePulseWaveId != 0) ResetLiveButtonPulse();
+                return;
+            }
+
+            var waveId = gameplay.CurrentWaveId;
+            if (waveId == 0) return;
+            if (livePulseWaveId != waveId)
+            {
+                ResetLiveButtonPulse();
+                livePulseWaveId = waveId;
+            }
+
+            if (liveTablet != null && liveTablet.IsOpen && !liveTablet.IsForecast
+                && (navigation == null || !navigation.IsPreviewOverrideActive))
+                liveTabletOpenedThisWave = true;
+            if (!livePulseStarted && !liveTabletOpenedThisWave && boatArrival != null && boatArrival.HasArrived)
+            {
+                livePulseStarted = true;
+                livePulseElapsed = 0f;
+            }
+
+            if (!livePulseStarted || liveTabletOpenedThisWave || gameplay.CurrentPhase == GamePhase.WAVE_PAUSED
+                || pauseMenu != null && pauseMenu.IsPaused || liveTablet != null && liveTablet.ReducedMotion
+                || navigation != null && navigation.IsPreviewOverrideActive || DebugModalState.BlocksInput)
+            {
+                ResetLiveButtonScale();
+                return;
+            }
+
+            livePulseElapsed += Time.unscaledDeltaTime;
+            var cycle = livePulseElapsed * (2f * Mathf.PI / 1.35f);
+            target.localScale = liveButtonRestScale * (1f + .08f * (.5f - .5f * Mathf.Cos(cycle)));
+        }
+
+        private void ResetLiveButtonPulse()
+        {
+            livePulseWaveId = 0;
+            livePulseStarted = false;
+            liveTabletOpenedThisWave = false;
+            livePulseElapsed = 0f;
+            ResetLiveButtonScale();
+        }
+
+        private void ResetLiveButtonScale()
+        {
+            if (TabletTarget != null) TabletTarget.localScale = liveButtonRestScale;
         }
 
         private void EndWaveButtonEntrance()
