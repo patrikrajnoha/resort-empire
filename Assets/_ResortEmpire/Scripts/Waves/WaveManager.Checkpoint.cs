@@ -89,7 +89,7 @@ namespace ResortEmpire.Gameplay.Waves
                 && save.WaveStartTime <= save.ClockTime && save.ArrivalElapsed >= 0d
                 && save.ArrivalElapsed <= wave.ArrivalDuration && save.NextUnitId > 0
                 && save.BaseArrivals != null && save.ScheduledArrivals != null && save.Units != null
-                && save.Boosts != null && save.Boosts.Length > 0);
+                && save.Boosts != null);
 
             ResetRuntime(wave);
             waveStartTime = save.WaveStartTime;

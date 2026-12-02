@@ -167,7 +167,7 @@ namespace ResortEmpire.Gameplay.Tests
         }
 
         [Test]
-        public void PausedUnboostedWaveRejectsSaveAndReloadsThePreWaveJsonCheckpoint()
+        public void PausedUnboostedWaveWithWorkerMoveSavesAndReloadsTheActiveJsonCheckpoint()
         {
             var path = Path.Combine(directory, "unboosted-wave.json");
             var config = EconomyTestFixtures.Config(coins: 1000);
@@ -175,27 +175,47 @@ namespace ResortEmpire.Gameplay.Tests
             using (var game = new ResortProgressionRuntime(config, store))
             {
                 Assert.That(game.TryStartWave(), Is.True);
-                var preWaveBytes = File.ReadAllBytes(path);
                 game.Waves.Advance(45d);
                 Assert.That(game.State.CurrentState, Is.EqualTo(GamePhase.WAVE_ACTIVE));
                 Assert.That(game.Waves.CaptureSnapshot().DemandArrived, Is.GreaterThan(0));
                 Assert.That(game.TryReassignWorker(BuildingId.Reception, BuildingId.BeachBar), Is.True);
                 Assert.That(game.Waves.TryPauseWave(), Is.True);
-                Assert.That(game.CanSaveActiveWave, Is.False);
-                Assert.That(game.TrySaveProgress(), Is.False);
+                Assert.That(game.CanSaveActiveWave, Is.True);
+                Assert.That(game.TrySaveProgress(), Is.True);
                 Assert.That(game.LastFailureWasPersistence, Is.False);
-                Assert.That(game.LastCommandError, Does.Contain("pre-wave checkpoint"));
-                Assert.That(File.ReadAllBytes(path), Is.EqualTo(preWaveBytes));
-                Assert.That(store.Load().ActiveWave, Is.Null);
+                Assert.That(store.Load().ActiveWave, Is.Not.Null);
+                Assert.That(store.Load().Workers.Single(worker => worker.BuildingId == BuildingId.BeachBar).WorkerId, Is.EqualTo(1));
             }
 
             using var restored = new ResortProgressionRuntime(config, new JsonFileProgressionPersistence(path));
-            Assert.That(restored.State.CurrentState, Is.EqualTo(GamePhase.AWAITING_WAVE));
-            Assert.That(restored.Clock.CurrentTime, Is.Zero);
+            Assert.That(restored.State.CurrentState, Is.EqualTo(GamePhase.WAVE_ACTIVE));
+            Assert.That(restored.Clock.CurrentTime, Is.EqualTo(45d));
             Assert.That(restored.GetNextWave().WaveId, Is.EqualTo(1));
+            Assert.That(restored.Workers.GetAssignedWorkerCount(BuildingId.Reception), Is.Zero);
+            Assert.That(restored.Workers.GetAssignedWorkerCount(BuildingId.BeachBar), Is.EqualTo(1));
+            Assert.That(restored.Resources, Is.EqualTo(new ResourceSnapshot(1000, 0, 0)));
+        }
+
+        [Test]
+        public void PausedWaveWithoutWorkerMoveStillKeepsThePreWaveCheckpoint()
+        {
+            var path = Path.Combine(directory, "unchanged-wave.json");
+            var config = EconomyTestFixtures.Config(coins: 1000);
+            var store = new JsonFileProgressionPersistence(path);
+            using (var game = new ResortProgressionRuntime(config, store))
+            {
+                Assert.That(game.TryStartWave(), Is.True);
+                var preWaveBytes = File.ReadAllBytes(path);
+                game.Waves.Advance(45d);
+                Assert.That(game.Waves.TryPauseWave(), Is.True);
+                Assert.That(game.CanSaveActiveWave, Is.False);
+                Assert.That(game.TrySaveProgress(), Is.False);
+                Assert.That(File.ReadAllBytes(path), Is.EqualTo(preWaveBytes));
+            }
+            using var restored = new ResortProgressionRuntime(config, store);
+            Assert.That(restored.State.CurrentState, Is.EqualTo(GamePhase.AWAITING_WAVE));
             Assert.That(restored.Workers.GetAssignedWorkerCount(BuildingId.Reception), Is.EqualTo(1));
             Assert.That(restored.Workers.GetAssignedWorkerCount(BuildingId.BeachBar), Is.Zero);
-            Assert.That(restored.Resources, Is.EqualTo(new ResourceSnapshot(1000, 0, 0)));
         }
 
         [Test]

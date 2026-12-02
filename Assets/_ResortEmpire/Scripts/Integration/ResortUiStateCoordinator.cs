@@ -158,10 +158,10 @@ namespace ResortEmpire.Gameplay.Integration
             return OpenWorkerAllocationFor(null, null);
         }
 
-        /// <summary>Opens S3 with <paramref name="buildingId"/> as the fixed move destination.</summary>
+        /// <summary>Opens S3 for an owned building, whether it is vacant or staffed.</summary>
         public bool OpenWorkerAllocation(BuildingId buildingId)
         {
-            return IsOwned(buildingId) && OpenWorkerAllocationFor(buildingId, buildingId);
+            return OpenWorkerAllocationForService(buildingId);
         }
 
         /// <summary>
