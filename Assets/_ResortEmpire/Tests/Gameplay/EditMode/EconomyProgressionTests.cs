@@ -4,6 +4,7 @@ using System.IO;
 using System.Linq;
 using NUnit.Framework;
 using ResortEmpire.Gameplay.Progression;
+using ResortEmpire.Gameplay.Waves;
 
 namespace ResortEmpire.Gameplay.Tests
 {
@@ -648,6 +649,82 @@ namespace ResortEmpire.Gameplay.Tests
                 Assert.That(disk.Data.ClaimedRewardIds, Is.EqualTo(new[] { reward.RewardId }));
                 Assert.That(disk.Data.Result.Claimed, Is.True);
                 Assert.That(new ResourceSnapshot(disk.Data.Coins, disk.Data.Energy, disk.Data.ResortValue), Is.EqualTo(expected));
+            }
+        }
+    }
+
+    public sealed class WorkerReassignmentProgressionTests
+    {
+        [TestCase(BuildingId.Pool, 3)]
+        [TestCase(BuildingId.Bungalows, 6)]
+        public void PurchasedAreaWorkerCanMoveOutAndBackWithoutChangingThePool(BuildingId source, int requiredWaves)
+        {
+            var config = EconomyTestFixtures.Config(10000);
+            var disk = new TestProgressionPersistence();
+            using (var game = new ResortProgressionRuntime(config, disk))
+            {
+                EconomyTestFixtures.FinishWaves(game, requiredWaves);
+                Assert.That(game.TryPurchaseBuilding(BuildingId.Pool), Is.True);
+                if (source == BuildingId.Bungalows)
+                    Assert.That(game.TryPurchaseBuilding(BuildingId.Bungalows), Is.True);
+
+                var workerIds = game.Workers.Assignments.Select(worker => worker.WorkerId).ToArray();
+                var coins = game.Resources.Coins;
+                Assert.That(game.TryReassignWorker(source, BuildingId.BeachBar), Is.True);
+                Assert.That(game.Workers.GetAssignedWorkerCount(source), Is.Zero);
+                Assert.That(game.Workers.GetAssignedWorkerCount(BuildingId.BeachBar), Is.EqualTo(1));
+                Assert.That(game.Workers.EmptyOwnedBuildings, Is.EqualTo(new[] { source }));
+                Assert.That(game.TryReassignWorker(source, BuildingId.Reception), Is.False);
+                Assert.That(game.TryReassignWorker(BuildingId.BeachBar, BuildingId.Reception), Is.False);
+                Assert.That(game.TryReassignWorker(BuildingId.BeachBar, BuildingId.BeachBar), Is.False);
+                Assert.That(game.TryReassignWorker(BuildingId.BeachBar, source), Is.True);
+                Assert.That(game.TryReassignWorker(source, BuildingId.BeachBar), Is.True);
+                Assert.That(game.Workers.Assignments.Select(worker => worker.WorkerId), Is.EqualTo(workerIds));
+                Assert.That(game.Resources.Coins, Is.EqualTo(coins));
+            }
+            using (var restored = new ResortProgressionRuntime(config, disk))
+            {
+                Assert.That(restored.Workers.GetAssignedWorkerCount(source), Is.Zero);
+                Assert.That(restored.Workers.GetAssignedWorkerCount(BuildingId.BeachBar), Is.EqualTo(1));
+                Assert.That(restored.Workers.WorkerCount, Is.EqualTo(source == BuildingId.Pool ? 3 : 4));
+                Assert.That(restored.TryReassignWorker(BuildingId.BeachBar, source), Is.True);
+            }
+        }
+
+        [TestCase(BuildingId.Pool, 3)]
+        [TestCase(BuildingId.Bungalows, 6)]
+        public void ActiveWaveMoveUpdatesInFlightServiceAndSurvivesReload(BuildingId source, int requiredWaves)
+        {
+            var config = EconomyTestFixtures.Config(10000);
+            var disk = new TestProgressionPersistence();
+            using (var game = new ResortProgressionRuntime(config, disk))
+            {
+                EconomyTestFixtures.FinishWaves(game, requiredWaves);
+                Assert.That(game.TryPurchaseBuilding(BuildingId.Pool), Is.True);
+                if (source == BuildingId.Bungalows)
+                    Assert.That(game.TryPurchaseBuilding(BuildingId.Bungalows), Is.True);
+                Assert.That(game.TryStartWave(), Is.True);
+                game.Waves.Advance(30);
+                Assert.That(game.State.CurrentState, Is.EqualTo(GamePhase.WAVE_ACTIVE));
+                var before = game.Waves.CaptureActiveWave();
+                var sourceUnit = before.Units.First(unit => unit.Need == BuildingNeedMapping.GetNeedType(source) && unit.State == NeedUnitState.IN_SERVICE);
+                var destinationUnit = before.Units.First(unit => unit.Need == NeedType.Drinks && unit.State == NeedUnitState.IN_SERVICE);
+
+                Assert.That(game.TryReassignWorker(source, BuildingId.BeachBar), Is.True);
+                game.Waves.Advance(1);
+                var after = game.Waves.CaptureActiveWave();
+                var slowed = after.Units.Single(unit => unit.Id == sourceUnit.Id);
+                var spedUp = after.Units.Single(unit => unit.Id == destinationUnit.Id);
+                Assert.That(slowed.Progress - sourceUnit.Progress, Is.EqualTo(config.UtilizationEmpty / config.ServiceDurations[(int)source]).Within(1e-6));
+                Assert.That(spedUp.Progress - destinationUnit.Progress, Is.EqualTo(config.UtilizationStaffed / config.ServiceDurations[(int)BuildingId.BeachBar]).Within(1e-6));
+                Assert.That(game.TrySaveProgress(), Is.True);
+            }
+            using (var restored = new ResortProgressionRuntime(config, disk))
+            {
+                Assert.That(restored.State.CurrentState, Is.EqualTo(GamePhase.WAVE_ACTIVE));
+                Assert.That(restored.Workers.GetAssignedWorkerCount(source), Is.Zero);
+                Assert.That(restored.Workers.GetAssignedWorkerCount(BuildingId.BeachBar), Is.EqualTo(1));
+                Assert.That(restored.TryReassignWorker(BuildingId.BeachBar, source), Is.True);
             }
         }
     }

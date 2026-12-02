@@ -205,7 +205,26 @@ namespace ResortEmpire.Gameplay.Progression
 
         public bool CanSaveActiveWave =>
             (State.CurrentState == GamePhase.WAVE_ACTIVE || State.CurrentState == GamePhase.WAVE_PAUSED)
-            && Waves.HasUsedServiceBoosts;
+            && (Waves.HasUsedServiceBoosts || WorkerAssignmentsChangedSinceCheckpoint());
+
+        private bool WorkerAssignmentsChangedSinceCheckpoint()
+        {
+            var current = Workers.Assignments;
+            if (current.Count != checkpoint.Workers.Length) return true;
+            foreach (var assignment in current)
+            {
+                var found = false;
+                foreach (var saved in checkpoint.Workers)
+                {
+                    if (saved.WorkerId != assignment.WorkerId) continue;
+                    if (saved.BuildingId != assignment.BuildingId) return true;
+                    found = true;
+                    break;
+                }
+                if (!found) return true;
+            }
+            return false;
+        }
 
         public bool TryAdvanceTutorial(TutorialMilestone milestone) => Execute(() =>
         {

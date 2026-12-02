@@ -730,6 +730,53 @@ namespace ResortEmpire.Gameplay.Tests
         }
 
         [UnityTest]
+        public IEnumerator PurchasedAreaWorkersMoveThroughTheLiveWorkerSheet()
+        {
+            var config = Economy();
+            Assert.That(MainMenuSaves.TryCreateNewGame(root, 1, config, out var error), Is.True, error);
+            var slot = new JsonFileProgressionPersistence(SaveSlotStorage.GetSlotPath(root, 1));
+            using (var seeded = new ResortProgressionRuntime(config, slot))
+            {
+                FinishUntilPoolIsOffered(seeded, config);
+                Assert.That(seeded.TryPurchaseBuilding(BuildingId.Pool), Is.True);
+                for (var wave = config.UnlockWaves[(int)BuildingId.Pool];
+                     wave < config.UnlockWaves[(int)BuildingId.Bungalows]; wave++)
+                {
+                    Assert.That(seeded.TryStartWave(), Is.True);
+                    seeded.Waves.Advance(10000d);
+                    Assert.That(seeded.TryClaimWaveReward(seeded.CurrentWaveResult.RewardId), Is.True);
+                    Assert.That(seeded.TryContinueAfterResults(), Is.True);
+                }
+                Assert.That(seeded.TryPurchaseBuilding(BuildingId.Bungalows), Is.True);
+            }
+
+            yield return LoadMainMenu();
+            Tap(Menu().ContinueButton);
+            yield return WaitForGameplay();
+            var game = Gameplay();
+            var navigation = UnityEngine.Object.FindAnyObjectByType<ResortUiStateCoordinator>();
+            foreach (var source in new[] { BuildingId.Pool, BuildingId.Bungalows })
+            {
+                Assert.That(navigation.OpenWorkerAllocation(source), Is.True);
+                var sheet = SceneComponent<RectTransform>("AssignStaffRestaurant");
+                var context = navigation.CaptureWorkerAllocationContext();
+                Assert.That(context.Focus, Is.EqualTo(source));
+                Assert.That(context.CanMoveFrom(source), Is.True);
+                var destination = context.Destination.Value;
+                var move = MoveButton(sheet, source);
+                yield return WaitUntil(() => TopHandler(Centre(move)) == move.gameObject,
+                    source + " move button to receive taps");
+                Tap(move);
+                yield return null;
+                Assert.That(game.CurrentWorkerAssignments.Count(worker => worker.BuildingId == source), Is.Zero);
+                Assert.That(game.CurrentWorkerAssignments.Count(worker => worker.BuildingId == destination), Is.EqualTo(1));
+                Tap(sheet.GetComponentsInChildren<Button>().Single(button => button.name == "CloseButton"));
+                yield return WaitUntil(() => !navigation.IsWorkerAllocationOpen, "close Worker sheet");
+            }
+            Assert.That(game.CurrentWorkerAssignments, Has.Count.EqualTo(4));
+        }
+
+        [UnityTest]
         public IEnumerator WaveForecastRefreshesWhenAnEligibleBuildingIsPurchasedAndClosesOnWaveStart()
         {
             var config = Economy();
