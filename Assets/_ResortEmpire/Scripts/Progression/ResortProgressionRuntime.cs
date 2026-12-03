@@ -197,23 +197,27 @@ namespace ResortEmpire.Gameplay.Progression
 
         public bool TrySaveProgress() => Execute(() =>
         {
-            if (CanSaveActiveWave)
+            if (IsActiveWavePhase)
+            {
+                if (!Waves.IsConfigurationStable) return Reject(Waves.ConfigurationDiagnostic);
                 return SaveActiveWave(CaptureCheckpoint(), Waves.CaptureActiveWave());
-            if (!IsCheckpointPhase(State.CurrentState)) return Reject("Active waves restart from their pre-wave checkpoint.");
+            }
+            if (!IsCheckpointPhase(State.CurrentState)) return Reject("Progress cannot be saved during this wave transition.");
             return Commit(CaptureCheckpoint());
         });
 
-        public bool CanSaveActiveWave =>
-            (State.CurrentState == GamePhase.WAVE_ACTIVE || State.CurrentState == GamePhase.WAVE_PAUSED)
-            && Waves.IsConfigurationStable;
+        public bool CanSaveActiveWave => IsActiveWavePhase && Waves.IsConfigurationStable;
+        private bool IsActiveWavePhase =>
+            State.CurrentState == GamePhase.WAVE_ACTIVE || State.CurrentState == GamePhase.WAVE_PAUSED;
 
         /// <summary>Checks live state without writing or mutating the simulation.</summary>
         public bool HasUnsavedProgress => pendingCompletion != null || HasPendingTutorialSave
             || Resources.Coins != checkpoint.Coins || Resources.Energy != checkpoint.Energy
             || Resources.ResortValue != checkpoint.ResortValue || WorkerAssignmentsChangedSinceCheckpoint()
             || TutorialWorkerPracticed != checkpoint.TutorialWorkerPracticed
-            || ((State.CurrentState == GamePhase.WAVE_ACTIVE || State.CurrentState == GamePhase.WAVE_PAUSED)
+            || (IsActiveWavePhase
                 && (checkpoint.ActiveWave == null || checkpoint.ActiveWave.ClockTime != Clock.CurrentTime));
+
         private bool WorkerAssignmentsChangedSinceCheckpoint()
         {
             var current = Workers.Assignments;

@@ -20,6 +20,8 @@ namespace ResortEmpire.Gameplay.Integration
     [DisallowMultipleComponent]
     public sealed class ResortGameplayBootstrap : MonoBehaviour, IResortGameplayUiFacade, ISuddenRushUiFacade
     {
+        private const double ActiveWaveAutosaveInterval = 10d;
+        private const double ActiveWaveAutosaveRetryInterval = 1d;
         private static ResortGameplayBootstrap activeInstance;
 
         [SerializeField]
@@ -47,6 +49,8 @@ namespace ResortEmpire.Gameplay.Integration
 #endif
         private bool applicationSuspended;
         private bool pausedByApplication;
+        private double nextActiveWaveAutosaveTime;
+        private bool activeWaveAutosaveFailed;
 
         public bool IsConfigured => waveManager != null && workerManager != null;
         public bool IsAwaitingWaveResume { get; private set; }
@@ -203,6 +207,21 @@ namespace ResortEmpire.Gameplay.Integration
 #else
             AdvanceSimulation(deltaSeconds);
 #endif
+            SaveActiveWaveIfDue();
+        }
+
+        private void SaveActiveWaveIfDue()
+        {
+            if (progression == null || CurrentPhase != GamePhase.WAVE_ACTIVE
+                || simulationClock.CurrentTime < nextActiveWaveAutosaveTime)
+                return;
+
+            var saved = progression.TrySaveProgress();
+            nextActiveWaveAutosaveTime = simulationClock.CurrentTime
+                + (saved ? ActiveWaveAutosaveInterval : ActiveWaveAutosaveRetryInterval);
+            if (!saved && !activeWaveAutosaveFailed)
+                Debug.LogWarning("[Wave Autosave] " + progression.LastCommandError, this);
+            activeWaveAutosaveFailed = !saved;
         }
 
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
@@ -302,6 +321,8 @@ namespace ResortEmpire.Gameplay.Integration
                 progression = next;
                 gameState = next.State;
                 simulationClock = next.Clock;
+                nextActiveWaveAutosaveTime = simulationClock.CurrentTime + ActiveWaveAutosaveInterval;
+                activeWaveAutosaveFailed = false;
                 workerManager = next.Workers;
                 waveManager = next.Waves;
                 // A checkpoint can restore an active wave before the scene has
@@ -630,6 +651,11 @@ namespace ResortEmpire.Gameplay.Integration
         {
             if (nextState != GamePhase.WAVE_PAUSED)
                 IsAwaitingWaveResume = false;
+            if (previousState == GamePhase.WAVE_INCOMING && nextState == GamePhase.WAVE_ACTIVE)
+            {
+                nextActiveWaveAutosaveTime = simulationClock.CurrentTime;
+                activeWaveAutosaveFailed = false;
+            }
 
             if (StateChanged == null) return;
             foreach (Action<GamePhase, GamePhase> handler in StateChanged.GetInvocationList())
