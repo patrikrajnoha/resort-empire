@@ -75,6 +75,10 @@ namespace ResortEmpire.Gameplay.Integration
         public bool TutorialWorkerPracticed => progression?.TutorialWorkerPracticed == true;
         public IslandTutorialTip SeenIslandTutorialTips => progression?.SeenIslandTutorialTips ?? IslandTutorialTip.None;
         public bool HasPendingTutorialSave => progression?.HasPendingTutorialSave == true;
+        public bool HasUnsavedProgressForCloudRestore() => progression == null || progression.HasUnsavedProgress;
+        public bool IsUsingLocalSaveSlot(string root, int slot) =>
+            progressionPersistence is JsonFileProgressionPersistence file &&
+            string.Equals(file.FilePath, Path.GetFullPath(SaveSlotStorage.GetSlotPath(root, slot)), StringComparison.OrdinalIgnoreCase);
         public int TotalWaves => progression?.TotalWaves ?? 0;
         public ProgressionConfig ProgressionConfiguration => progressionConfig?.Copy();
         public int EnergyBoostCost => progression?.EnergyBoostCost ?? 0;

@@ -1,3 +1,4 @@
+using UnityEngine.InputSystem;
 using System;
 using System.Globalization;
 using System.IO;
@@ -25,7 +26,10 @@ namespace ResortEmpire.Gameplay.Integration
         [SerializeField] private TextMeshProUGUI confirmationText;
         [SerializeField] private Button confirmButton;
         [SerializeField] private Button cancelButton;
+        [SerializeField] private SaveSlotOverlayController saveManagerPrefab;
 
+        private SaveSlotOverlayController saveManager;
+        private Button saveFilesButton;
         private MainMenuSaveSummary summary;
         private string sessionMessage;
         private string actionMessage;
@@ -33,6 +37,7 @@ namespace ResortEmpire.Gameplay.Integration
 
         public Button ContinueButton => continueButton;
         public Button NewGameButton => newGameButton;
+        public Button SaveFilesButton => saveFilesButton;
         public Button ConfirmButton => confirmButton;
         public Button CancelButton => cancelButton;
         public bool IsConfirmationOpen => confirmationDialog != null && confirmationDialog.activeSelf;
@@ -43,6 +48,25 @@ namespace ResortEmpire.Gameplay.Integration
 
         private void Awake()
         {
+            if (saveManagerPrefab != null && newGameButton != null)
+            {
+                var panel = (RectTransform)newGameButton.transform.parent;
+                saveManager = Instantiate(saveManagerPrefab, panel.parent, false);
+                var popup = (RectTransform)saveManager.transform;
+                popup.anchorMin = Vector2.zero;
+                popup.anchorMax = Vector2.one;
+                popup.offsetMin = popup.offsetMax = Vector2.zero;
+                saveFilesButton = Instantiate(newGameButton, panel, false);
+                saveFilesButton.name = "SaveFilesButton";
+                saveFilesButton.onClick = new Button.ButtonClickedEvent();
+                saveFilesButton.onClick.AddListener(OpenSaveFiles);
+                saveFilesButton.GetComponentInChildren<TextMeshProUGUI>().text = "SAVE FILES";
+                var newGameRect = (RectTransform)newGameButton.transform;
+                var saveFilesRect = (RectTransform)saveFilesButton.transform;
+                var row = newGameRect.anchoredPosition;
+                newGameRect.anchoredPosition = row + Vector2.left * 270f;
+                saveFilesRect.anchoredPosition = row + Vector2.right * 270f;
+            }
             if (continueButton != null) continueButton.onClick.AddListener(Continue);
             if (newGameButton != null) newGameButton.onClick.AddListener(RequestNewGame);
             if (confirmButton != null) confirmButton.onClick.AddListener(ConfirmNewGame);
@@ -69,7 +93,7 @@ namespace ResortEmpire.Gameplay.Integration
         private void Update()
         {
             // Android back closes the confirmation, like its CANCEL button.
-            if (IsConfirmationOpen && !IsBusy && Input.GetKeyDown(KeyCode.Escape)) CancelNewGame();
+            if (IsConfirmationOpen && !IsBusy && (Keyboard.current?.escapeKey.wasPressedThisFrame == true)) CancelNewGame();
             // The menu can appear while the transition that brought it here is still finishing
             // (a failed gameplay load); show its message once that transition ends.
             if (wasBusy != IsBusy)
@@ -122,7 +146,7 @@ namespace ResortEmpire.Gameplay.Integration
 
         private void Continue()
         {
-            if (IsBusy || IsConfirmationOpen || summary == null || !summary.CanContinue) return;
+            if (IsBusy || IsConfirmationOpen || saveManager?.IsOpen == true || summary == null || !summary.CanContinue) return;
             try
             {
                 if (!GameSessionNavigator.TryContinue(ResortSaveLocation.Root, summary.ContinueSlot.SlotNumber))
@@ -137,7 +161,7 @@ namespace ResortEmpire.Gameplay.Integration
 
         private void RequestNewGame()
         {
-            if (IsBusy || IsConfirmationOpen || summary == null) return;
+            if (IsBusy || IsConfirmationOpen || saveManager?.IsOpen == true || summary == null) return;
             if (!summary.NewGameReplacesSave) { StartNewGame(); return; }
 
             confirmationText.text = summary.NewGameSlot.Status == SaveSlotStatus.Corrupted
@@ -189,12 +213,20 @@ namespace ResortEmpire.Gameplay.Integration
 
         private void ApplyInteractivity()
         {
-            var idle = !IsBusy && !IsConfirmationOpen;
+            var idle = !IsBusy && !IsConfirmationOpen && saveManager?.IsOpen != true;
             if (continueButton != null) continueButton.interactable = idle && summary != null && summary.CanContinue;
             if (newGameButton != null) newGameButton.interactable = idle && summary != null;
+            if (saveFilesButton != null) saveFilesButton.interactable = idle && economy != null;
             if (confirmButton != null) confirmButton.interactable = !IsBusy;
             if (cancelButton != null) cancelButton.interactable = !IsBusy;
             if (loadingIndicator != null && loadingIndicator.activeSelf != IsBusy) loadingIndicator.SetActive(IsBusy);
+        }
+
+        private void OpenSaveFiles()
+        {
+            if (IsBusy || IsConfirmationOpen || economy == null || saveManager == null) return;
+            saveManager.OpenFromMainMenu(economy.CreateRuntimeConfig(), Refresh);
+            ApplyInteractivity();
         }
 
         private void UpdateMessage()

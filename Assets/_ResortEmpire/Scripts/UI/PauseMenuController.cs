@@ -53,6 +53,13 @@ namespace ResortEmpire.Gameplay.UI
         private bool isPaused;
         private bool pausedWaveByMenu;
         private bool confirmingExit;
+        private SaveSlotOverlayController saveManager;
+        private Button saveGameButton, loadGameButton;
+        private Vector2 warningPosition;
+        private static bool developerMode;
+
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+        private static void ResetDeveloperMode() => developerMode = false;
 
         private float previousTimeScale = 1f;
 
@@ -65,6 +72,8 @@ namespace ResortEmpire.Gameplay.UI
 
             resumeLabel = resumeButton.GetComponentInChildren<TextMeshProUGUI>(true);
             menuLabel = mainMenuButton.GetComponentInChildren<TextMeshProUGUI>(true);
+            saveManager = FindAnyObjectByType<SaveSlotOverlayController>();
+            if (warningText != null) warningPosition = warningText.rectTransform.anchoredPosition;
 
             // Pause menu buttons
             pauseButton.onClick.AddListener(OpenPauseMenu);
@@ -84,9 +93,14 @@ namespace ResortEmpire.Gameplay.UI
             // Language selection
             languageDropdown.onValueChanged.AddListener(SetLanguage);
 
-#if UNITY_EDITOR || DEVELOPMENT_BUILD || UNITY_ANDROID
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
             if (developerModeButton != null)
                 developerModeButton.onClick.AddListener(OpenDeveloperMode);
+            if (saveManager != null)
+            {
+                saveGameButton = CreateSaveAction("SaveGameButton", "SAVE GAME", -106f, SaveGame);
+                loadGameButton = CreateSaveAction("LoadGameButton", "LOAD GAME", 106f, LoadGame);
+            }
 #else
             if (developerModeButton != null)
                 developerModeButton.gameObject.SetActive(false);
@@ -139,6 +153,7 @@ namespace ResortEmpire.Gameplay.UI
             settingsPanel.SetActive(false);
             pausePanel.SetActive(true);
             pauseOverlay.SetActive(true);
+            RefreshSaveActions();
         }
 
         private void OnResumePressed()
@@ -154,7 +169,7 @@ namespace ResortEmpire.Gameplay.UI
 
         public void ResumeGame()
         {
-            if (!isPaused)
+            if (!isPaused || saveManager?.IsOpen == true)
                 return;
 
             if (pausedWaveByMenu)
@@ -185,7 +200,7 @@ namespace ResortEmpire.Gameplay.UI
 
         public void OpenSettings()
         {
-            if (!isPaused)
+            if (!isPaused || saveManager?.IsOpen == true)
                 return;
 
             pausePanel.SetActive(false);
@@ -197,10 +212,14 @@ namespace ResortEmpire.Gameplay.UI
             howToPlay?.Close();
             settingsPanel.SetActive(false);
             pausePanel.SetActive(true);
+            RefreshSaveActions();
         }
 
         private void Update()
         {
+            RefreshSaveActions();
+            if (CanUseSaveTools() && saveManager != null && !DebugModalState.BlocksInput && (Keyboard.current?.f5Key.wasPressedThisFrame == true))
+                LoadGame();
             if (howToPlay != null && howToPlay.IsOpen && !DebugModalState.BlocksInput && (Keyboard.current?.escapeKey.wasPressedThisFrame == true))
                 CloseHowToPlay();
         }
@@ -298,7 +317,14 @@ namespace ResortEmpire.Gameplay.UI
 
         public void OpenDeveloperMode()
         {
-#if UNITY_EDITOR || DEVELOPMENT_BUILD || UNITY_ANDROID
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+            if (!isPaused || !settingsPanel.activeInHierarchy || saveManager?.IsOpen == true) return;
+            if (developerMode)
+            {
+                developerMode = false;
+                RefreshSaveActions();
+                return;
+            }
             var debugPanel = FindAnyObjectByType<DebugModePanel>();
 
             if (debugPanel == null)
@@ -309,8 +335,67 @@ namespace ResortEmpire.Gameplay.UI
                 return;
             }
 
+            developerMode = true;
+            RefreshSaveActions();
             debugPanel.OpenFromSettings();
 #endif
+        }
+
+        private bool CanUseSaveTools()
+        {
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+            return developerMode && isPaused && pausePanel.activeInHierarchy && !confirmingExit
+                && !GameSessionNavigator.IsTransitioning && gameplay != null && gameplay.IsConfigured;
+#else
+            return false;
+#endif
+        }
+
+        private Button CreateSaveAction(string name, string label, float x, UnityEngine.Events.UnityAction action)
+        {
+            var button = Instantiate(settingsButton, pausePanel.transform, false);
+            button.name = name;
+            button.onClick = new Button.ButtonClickedEvent();
+            button.onClick.AddListener(action);
+            var rect = (RectTransform)button.transform;
+            rect.anchoredPosition = new Vector2(x, -218f);
+            rect.sizeDelta = new Vector2(198f, 60f);
+            var caption = button.GetComponentInChildren<TextMeshProUGUI>();
+            caption.text = label;
+            caption.enableAutoSizing = true;
+            caption.fontSizeMin = 18f;
+            caption.fontSizeMax = 32f;
+            button.gameObject.SetActive(false);
+            return button;
+        }
+
+        private void RefreshSaveActions()
+        {
+            var visible = CanUseSaveTools();
+            if (saveGameButton != null && saveGameButton.gameObject.activeSelf != visible)
+            {
+                saveGameButton.gameObject.SetActive(visible);
+                loadGameButton.gameObject.SetActive(visible);
+                if (warningText != null)
+                    warningText.rectTransform.anchoredPosition = warningPosition + (visible ? Vector2.down * 18f : Vector2.zero);
+            }
+            if (developerModeButton != null && developerModeButton.gameObject.activeInHierarchy)
+            {
+                var label = developerModeButton.GetComponentInChildren<TextMeshProUGUI>();
+                if (label != null) label.text = developerMode ? "DEVELOPER MODE: ON" : "DEVELOPER MODE: OFF";
+            }
+        }
+
+        private void SaveGame()
+        {
+            if (!CanUseSaveTools() || saveManager == null || saveManager.IsOpen) return;
+            ShowWarning(saveManager.SaveActiveSlot(gameplay));
+        }
+
+        private void LoadGame()
+        {
+            if (!CanUseSaveTools() || saveManager == null || saveManager.IsOpen) return;
+            saveManager.OpenFromPause(gameplay, CanUseSaveTools);
         }
 
         // =====================================
@@ -319,7 +404,7 @@ namespace ResortEmpire.Gameplay.UI
 
         private void OnMainMenuPressed()
         {
-            if (!isPaused || GameSessionNavigator.IsTransitioning)
+            if (!isPaused || GameSessionNavigator.IsTransitioning || saveManager?.IsOpen == true)
                 return;
 
             if (confirmingExit)
@@ -398,6 +483,7 @@ namespace ResortEmpire.Gameplay.UI
 
             if (menuLabel != null)
                 menuLabel.text = "MAIN MENU";
+            RefreshSaveActions();
         }
 
         private void OnDestroy()
@@ -429,7 +515,7 @@ namespace ResortEmpire.Gameplay.UI
             if (languageDropdown != null)
                 languageDropdown.onValueChanged.RemoveListener(SetLanguage);
 
-#if UNITY_EDITOR || DEVELOPMENT_BUILD || UNITY_ANDROID
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
             if (developerModeButton != null)
                 developerModeButton.onClick.RemoveListener(OpenDeveloperMode);
 #endif

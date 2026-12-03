@@ -29,10 +29,17 @@ namespace ResortEmpire.Gameplay.Integration
         private GameObject cancelConfirmationButton;
         private readonly TextMeshProUGUI[] slotLabels = new TextMeshProUGUI[SaveSlotStorage.SlotCount];
         private ResortGameplayBootstrap bootstrap;
+        private ProgressionConfig configuration;
+        private Action onClosed;
+        private Func<bool> canLoadFromPause;
+        private bool pauseLoad;
+        private bool hasSafeAreaParent;
+        private Button newGameAction, loadAction, deleteAction;
         private int selectedSlot = 1;
         private PendingAction pendingAction;
 
-        private enum PendingAction { None, Overwrite, Delete }
+        private enum PendingAction { None, Overwrite, Delete, Load }
+        public bool IsOpen => isOpen;
 
         public void Configure(Sprite panel, Sprite button, TMP_FontAsset font)
         {
@@ -43,7 +50,6 @@ namespace ResortEmpire.Gameplay.Integration
 
         private void Awake()
         {
-            bootstrap = FindAnyObjectByType<ResortGameplayBootstrap>();
             PrepareOverlay();
             BindOverlay();
             Close();
@@ -59,35 +65,46 @@ namespace ResortEmpire.Gameplay.Integration
 
         private void Update()
         {
-            if (Keyboard.current?.f5Key.wasPressedThisFrame != true) return;
-            if (isOpen) Close();
-            else Open();
+            if (!isOpen) return;
+            if (pauseLoad && !canLoadFromPause()) { Close(); return; }
+            if ((Keyboard.current?.escapeKey.wasPressedThisFrame == true) || (Keyboard.current?.f5Key.wasPressedThisFrame == true))
+            {
+                if (pendingAction != PendingAction.None) CancelPendingAction();
+                else Close();
+            }
+            FitPanel();
         }
 
         private void OnDisable() => Close();
 
-        /// <summary>Entry point for a future Main Menu New Game button.</summary>
-        public void OpenNewGameSlotSelection()
+        public void OpenFromMainMenu(ProgressionConfig config, Action closed)
         {
-            Open("Choose a slot for a new game");
+            if (isOpen || GameSessionNavigator.IsTransitioning) return;
+            configuration = config;
+            pauseLoad = false;
+            onClosed = closed;
+            Open("Choose a slot to manage.");
         }
 
-        /// <summary>Entry point for a future Main Menu Continue button.</summary>
-        public void OpenContinueSlotSelection()
+        public void OpenFromPause(ResortGameplayBootstrap game, Func<bool> allowed)
         {
-            Open("Choose a saved game to continue");
+            if (isOpen || GameSessionNavigator.IsTransitioning || game == null || !allowed()) return;
+            bootstrap = game;
+            configuration = game.ProgressionConfiguration;
+            canLoadFromPause = allowed;
+            pauseLoad = true;
+            Open("Choose a saved game to load.");
         }
 
-        /// <summary>Entry point for a future Pause Menu; the Save button writes only the active slot.</summary>
-        public void OpenPauseSaveSlotSelection()
+        public string SaveActiveSlot(ResortGameplayBootstrap game)
         {
-            Open("Active save slot: " + SaveSlotStorage.GetActiveSlot(ResortSaveLocation.Root));
-        }
-
-        /// <summary>Default future-menu entry point; opens the popup without changing game state.</summary>
-        public void Open()
-        {
-            OpenContinueSlotSelection();
+            var root = ResortSaveLocation.Root;
+            var slot = SaveSlotStorage.GetActiveSlot(root);
+            if (game == null || !game.IsUsingLocalSaveSlot(root, slot))
+                return "Save failed. The running game does not match the active slot.";
+            var result = game.TrySaveProgress();
+            if (isOpen) Refresh();
+            return result.Succeeded ? "Saved Slot " + slot + "." : "Save failed. " + result.Message;
         }
 
         /// <summary>Refreshes visible slot metadata after a save or an external slot operation.</summary>
@@ -100,23 +117,26 @@ namespace ResortEmpire.Gameplay.Integration
         public void Close()
         {
             pendingAction = PendingAction.None;
+            var wasOpen = isOpen;
+            isOpen = false;
             RefreshConfirmationButtons();
             if (overlay != null) overlay.SetActive(false);
             if (backdrop != null) backdrop.SetActive(false);
-            if (!isOpen) return;
-
-            isOpen = false;
+            if (!wasOpen) return;
             DebugModalState.SetSaveSlotsOpen(false);
             var events = EventSystem.current;
             if (events != null)
                 events.SetSelectedGameObject(previousSelection != null && previousSelection.activeInHierarchy
                     ? previousSelection : null);
             previousSelection = null;
+            var closed = onClosed;
+            onClosed = null;
+            if (!GameSessionNavigator.IsTransitioning) closed?.Invoke();
         }
 
         private void Open(string title)
         {
-            if (overlay == null || !isActiveAndEnabled) return;
+            if (overlay == null || !isActiveAndEnabled || configuration == null) return;
             if (!isOpen)
             {
 #if UNITY_EDITOR || DEVELOPMENT_BUILD || UNITY_ANDROID
@@ -125,6 +145,7 @@ namespace ResortEmpire.Gameplay.Integration
                 var events = EventSystem.current;
                 previousSelection = events != null ? events.currentSelectedGameObject : null;
                 isOpen = true;
+                selectedSlot = SaveSlotStorage.GetActiveSlot(ResortSaveLocation.Root);
                 DebugModalState.SetSaveSlotsOpen(true);
                 backdrop.SetActive(true);
                 overlay.SetActive(true);
@@ -135,6 +156,8 @@ namespace ResortEmpire.Gameplay.Integration
             message.text = title;
             pendingAction = PendingAction.None;
             Refresh();
+            FitPanel();
+            Canvas.ForceUpdateCanvases();
         }
 
         private void PrepareOverlay()
@@ -144,6 +167,7 @@ namespace ResortEmpire.Gameplay.Integration
             canvas.overrideSorting = true;
             canvas.sortingOrder = short.MaxValue;
             if (!TryGetComponent<GraphicRaycaster>(out _)) gameObject.AddComponent<GraphicRaycaster>();
+            hasSafeAreaParent = GetComponentInParent<ScreenSafeAreaFitter>() != null;
 
             var existingPanel = transform.Find("SaveSlotsPanel");
             if (existingPanel == null) BuildOverlay();
@@ -160,6 +184,21 @@ namespace ResortEmpire.Gameplay.Integration
             backdrop.transform.SetAsFirstSibling();
         }
 
+        private void FitPanel()
+        {
+            var area = ((RectTransform)transform).rect.size;
+            var panel = (RectTransform)overlay.transform;
+            if (!hasSafeAreaParent && Screen.width > 0 && Screen.height > 0)
+            {
+                var safe = Screen.safeArea;
+                var screen = new Vector2(Screen.width, Screen.height);
+                panel.anchoredPosition = Vector2.Scale(area, safe.center / screen - Vector2.one * .5f);
+                area = Vector2.Scale(area, safe.size / screen);
+            }
+            var scale = Mathf.Min(1f, (area.x - 20f) / panel.rect.width, (area.y - 20f) / panel.rect.height);
+            if (scale > 0) panel.localScale = Vector3.one * scale;
+        }
+
         private void BindOverlay()
         {
             heading = overlay.transform.Find("Title").GetComponent<TextMeshProUGUI>();
@@ -168,7 +207,6 @@ namespace ResortEmpire.Gameplay.Integration
             {
                 var slot = index + 1;
                 var button = BindButton("Slot" + slot, () => SelectSlot(slot));
-                // Older prefabs include a button caption before the metadata label.
                 var labels = button.GetComponentsInChildren<TextMeshProUGUI>(true);
                 slotLabels[index] = labels[labels.Length - 1];
                 for (var label = 0; label < labels.Length - 1; label++)
@@ -176,10 +214,10 @@ namespace ResortEmpire.Gameplay.Integration
             }
 
             BindButton("CloseX", Close);
-            BindButton("NewGame", CreateNewGame);
-            BindButton("Load", LoadSelected);
-            BindButton("SaveActive", SaveActive);
-            BindButton("Delete", RequestDelete);
+            newGameAction = BindButton("NewGame", CreateNewGame);
+            loadAction = BindButton("Load", LoadSelected);
+            overlay.transform.Find("SaveActive").gameObject.SetActive(false);
+            deleteAction = BindButton("Delete", RequestDelete);
             BindButton("Back", Close);
             confirmButton = BindButton("Confirm", ConfirmPendingAction).gameObject;
             cancelConfirmationButton = BindButton("Cancel", CancelPendingAction).gameObject;
@@ -227,6 +265,7 @@ namespace ResortEmpire.Gameplay.Integration
 
         private void SelectSlot(int slot)
         {
+            if (!CanAct() || pendingAction != PendingAction.None) return;
             selectedSlot = slot;
             pendingAction = PendingAction.None;
             message.text = "Selected Slot " + slot + ".";
@@ -235,11 +274,12 @@ namespace ResortEmpire.Gameplay.Integration
 
         private void CreateNewGame()
         {
+            if (!CanAct() || pauseLoad || pendingAction != PendingAction.None) return;
             var metadata = GetMetadata(selectedSlot);
             if (metadata.Status != SaveSlotStatus.Empty)
             {
                 pendingAction = PendingAction.Overwrite;
-                message.text = "Overwrite Slot " + selectedSlot + "?";
+                message.text = "Overwrite Slot " + selectedSlot + "? This cannot be undone.";
                 RefreshConfirmationButtons();
                 return;
             }
@@ -248,38 +288,51 @@ namespace ResortEmpire.Gameplay.Integration
 
         private void LoadSelected()
         {
+            if (!CanAct() || pendingAction != PendingAction.None) return;
             var metadata = GetMetadata(selectedSlot);
             if (metadata.Status != SaveSlotStatus.Occupied)
             {
                 message.text = metadata.Status == SaveSlotStatus.Corrupted ? "This slot is corrupted and cannot be loaded." : "Choose a saved game to load.";
                 return;
             }
-            try
+            if (pauseLoad && (bootstrap.CurrentPhase == GamePhase.WAVE_INCOMING
+                || bootstrap.CurrentPhase == GamePhase.WAVE_RESOLVING))
             {
-                var activeSave = bootstrap == null ? default : bootstrap.TrySaveProgress();
-                if (!activeSave.Succeeded && bootstrap != null)
-                    throw new InvalidOperationException(activeSave.Message);
-                if (bootstrap == null || !bootstrap.TryReloadProgression(SaveSlotStorage.CreatePersistence(ResortSaveLocation.Root, selectedSlot)))
-                    throw new InvalidOperationException("Gameplay runtime could not be rebound to this save slot.");
-                SaveSlotStorage.SetActiveSlot(ResortSaveLocation.Root, selectedSlot);
-                Close();
+                message.text = "This wave has not reached a safe checkpoint. Go back and resume before loading.";
+                return;
             }
-            catch (Exception exception) when (exception is IOException || exception is UnauthorizedAccessException || exception is InvalidOperationException)
+            if (pauseLoad && bootstrap.HasUnsavedProgressForCloudRestore())
             {
-                message.text = exception.Message;
+                pendingAction = PendingAction.Load;
+                message.text = "You have unsaved progress. Save it before loading Slot " + selectedSlot + "?";
+                RefreshConfirmationButtons();
+                return;
             }
+            EnterSelectedSlot();
         }
 
-        private void SaveActive()
+        private void EnterSelectedSlot()
         {
-            if (bootstrap == null) { message.text = "Gameplay runtime is unavailable."; return; }
-            var result = bootstrap.TrySaveProgress();
-            message.text = result.Succeeded ? "Saved Slot " + SaveSlotStorage.GetActiveSlot(ResortSaveLocation.Root) + "." : result.Message;
-            Refresh();
+            if (GetMetadata(selectedSlot).Status != SaveSlotStatus.Occupied)
+            {
+                message.text = "This save is unavailable or invalid.";
+                Refresh();
+                return;
+            }
+            try
+            {
+                if (GameSessionNavigator.TryContinue(ResortSaveLocation.Root, selectedSlot)) Close();
+                else message.text = "Could not open this save. Please try again.";
+            }
+            catch (Exception exception) when (IsFileOperationError(exception))
+            {
+                message.text = "Could not load this save. " + exception.Message;
+            }
         }
 
         private void RequestDelete()
         {
+            if (!CanAct() || pauseLoad || pendingAction != PendingAction.None) return;
             var metadata = GetMetadata(selectedSlot);
             if (metadata.Status == SaveSlotStatus.Empty) { message.text = "That slot is already empty."; return; }
             if (metadata.IsActive) { message.text = "Load another slot before deleting the active save."; return; }
@@ -290,11 +343,34 @@ namespace ResortEmpire.Gameplay.Integration
 
         private void ConfirmPendingAction()
         {
-            if (pendingAction == PendingAction.Overwrite) { ActivateNewSlot(); return; }
-            if (pendingAction != PendingAction.Delete) return;
-            SaveSlotStorage.TryDeleteInactiveSlot(ResortSaveLocation.Root, selectedSlot);
+            if (!CanAct()) return;
+            var action = pendingAction;
             pendingAction = PendingAction.None;
-            message.text = "Slot " + selectedSlot + " deleted.";
+            if (action == PendingAction.Overwrite) ActivateNewSlot();
+            if (action == PendingAction.Load)
+            {
+                var root = ResortSaveLocation.Root;
+                if (!bootstrap.IsUsingLocalSaveSlot(root, SaveSlotStorage.GetActiveSlot(root)))
+                    message.text = "The running game does not match the active slot.";
+                else
+                {
+                    var saved = bootstrap.TrySaveProgress();
+                    if (saved.Succeeded) EnterSelectedSlot();
+                    else message.text = "Could not save your current progress. " + saved.Message;
+                }
+            }
+            if (action == PendingAction.Delete)
+            {
+                try
+                {
+                    message.text = SaveSlotStorage.TryDeleteInactiveSlot(ResortSaveLocation.Root, selectedSlot)
+                        ? "Slot " + selectedSlot + " deleted." : "Load another slot before deleting the active save.";
+                }
+                catch (Exception exception) when (IsFileOperationError(exception))
+                {
+                    message.text = "Could not delete the save. " + exception.Message;
+                }
+            }
             Refresh();
         }
 
@@ -307,17 +383,15 @@ namespace ResortEmpire.Gameplay.Integration
 
         private void ActivateNewSlot()
         {
+            if (!CanAct() || pauseLoad) return;
             try
             {
-                if (pendingAction == PendingAction.Overwrite)
-                    SaveSlotStorage.ClearSlotForConfirmedOverwrite(ResortSaveLocation.Root, selectedSlot);
-                else
-                    SaveSlotStorage.SetActiveSlot(ResortSaveLocation.Root, selectedSlot);
-                if (bootstrap == null || !bootstrap.TryReloadProgression(SaveSlotStorage.CreatePersistence(ResortSaveLocation.Root, selectedSlot)))
-                    throw new InvalidOperationException("Gameplay runtime could not create the new save slot.");
-                Close();
+                if (!GameSessionNavigator.CanEnterGameplay) { message.text = "The resort cannot be opened."; return; }
+                if (MainMenuSaves.TryCreateNewGame(ResortSaveLocation.Root, selectedSlot, configuration, out var error, false))
+                    EnterSelectedSlot();
+                else message.text = error;
             }
-            catch (Exception exception) when (exception is IOException || exception is UnauthorizedAccessException || exception is InvalidOperationException)
+            catch (Exception exception) when (IsFileOperationError(exception))
             {
                 message.text = exception.Message;
             }
@@ -325,21 +399,34 @@ namespace ResortEmpire.Gameplay.Integration
 
         private SaveSlotMetadata GetMetadata(int slot)
         {
-            var configuration = bootstrap == null ? null : bootstrap.ProgressionConfiguration;
-            return configuration == null
-                ? new SaveSlotMetadata(slot, SaveSlotStatus.Corrupted, 0, default, false)
-                : SaveSlotStorage.GetMetadata(ResortSaveLocation.Root, slot, configuration);
+            try { return SaveSlotStorage.GetMetadata(ResortSaveLocation.Root, slot, configuration); }
+            catch (Exception exception) when (IsFileOperationError(exception))
+            {
+                return new SaveSlotMetadata(slot, SaveSlotStatus.Corrupted, 0, default,
+                    slot == SaveSlotStorage.GetActiveSlot(ResortSaveLocation.Root));
+            }
         }
+
+        private bool CanAct() => isOpen && !GameSessionNavigator.IsTransitioning && (!pauseLoad || canLoadFromPause());
+        private static bool IsFileOperationError(Exception exception) => exception is IOException
+            || exception is UnauthorizedAccessException || exception is ArgumentException || exception is InvalidOperationException;
 
         private void Refresh()
         {
+            if (!isOpen) return;
             for (var index = 0; index < slotLabels.Length; index++)
             {
                 var metadata = GetMetadata(index + 1);
                 var status = metadata.Status == SaveSlotStatus.Empty ? "Empty Slot" : metadata.Status == SaveSlotStatus.Corrupted ? "Corrupted Save" : "Saved Game";
-                var saved = metadata.Status == SaveSlotStatus.Occupied ? "Wave " + metadata.CurrentWave + "  |  " + metadata.LastSavedUtc.ToLocalTime().ToString("g") : string.Empty;
-                slotLabels[index].text = "Slot " + metadata.SlotNumber + (metadata.IsActive ? "  • ACTIVE\n" : "\n") + status + (string.IsNullOrEmpty(saved) ? string.Empty : "\n" + saved);
+                var saved = metadata.Status == SaveSlotStatus.Occupied
+                    ? $"\nWave {metadata.CurrentWave}   ·   {metadata.Coins} Coins   ·   Resort Value {metadata.ResortValue}\n"
+                        + metadata.LastSavedUtc.ToLocalTime().ToString("g") : string.Empty;
+                slotLabels[index].text = $"Slot {metadata.SlotNumber}"
+                    + (metadata.IsActive ? "  ·  ACTIVE" : "") + (selectedSlot == index + 1 ? "  ·  SELECTED" : "")
+                    + "  ·  " + status + saved;
             }
+            newGameAction.gameObject.SetActive(!pauseLoad);
+            deleteAction.gameObject.SetActive(!pauseLoad);
             RefreshConfirmationButtons();
         }
 
@@ -348,6 +435,13 @@ namespace ResortEmpire.Gameplay.Integration
             var visible = pendingAction != PendingAction.None;
             if (confirmButton != null) confirmButton.SetActive(visible);
             if (cancelConfirmationButton != null) cancelConfirmationButton.SetActive(visible);
+            if (!isOpen) return;
+            var selected = GetMetadata(selectedSlot);
+            newGameAction.interactable = !visible;
+            deleteAction.interactable = !visible && !selected.IsActive && selected.Status != SaveSlotStatus.Empty;
+            loadAction.interactable = !visible && selected.Status == SaveSlotStatus.Occupied;
+            for (var slot = 1; slot <= slotLabels.Length; slot++)
+                overlay.transform.Find("Slot" + slot).GetComponent<Button>().interactable = !visible;
         }
 
         private UnityEngine.UI.Button CreateButton(string name, Transform parent, Vector2 anchorMin, Vector2 anchorMax, Vector2 pivot, Vector2 size, Vector2 position)
