@@ -164,6 +164,8 @@ namespace ResortEmpire.EditorTools
             serialized.FindProperty("confirmationText").objectReferenceValue = dialogText;
             serialized.FindProperty("confirmButton").objectReferenceValue = confirm;
             serialized.FindProperty("cancelButton").objectReferenceValue = cancel;
+            serialized.FindProperty("saveManagerPrefab").objectReferenceValue =
+                Load<GameObject>("Assets/_ResortEmpire/Prefabs/UI/SaveManagerPopup.prefab").GetComponent<SaveSlotOverlayController>();
             serialized.ApplyModifiedPropertiesWithoutUndo();
 
             EditorSceneManager.SaveScene(scene, ScenePath);

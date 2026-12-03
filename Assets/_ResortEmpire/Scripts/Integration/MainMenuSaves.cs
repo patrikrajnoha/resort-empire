@@ -89,8 +89,7 @@ namespace ResortEmpire.Gameplay.Integration
             try
             {
                 var slotFile = new JsonFileProgressionPersistence(SaveSlotStorage.GetSlotPath(root, slotNumber));
-                // The runtime saves the new game it creates, so the checkpoint has the normal schema and profile ID.
-                using (new ResortProgressionRuntime(configuration, new FreshGamePersistence(slotFile))) { }
+                WriteNewGame(configuration, slotFile);
                 SaveSlotStorage.SetActiveSlot(root, slotNumber);
                 error = null;
                 return true;
@@ -101,6 +100,11 @@ namespace ResortEmpire.Gameplay.Integration
                 error = "A new game could not be created: " + exception.Message;
                 return false;
             }
+        }
+
+        internal static void WriteNewGame(ProgressionConfig configuration, JsonFileProgressionPersistence persistence)
+        {
+            using (new ResortProgressionRuntime(configuration, new FreshGamePersistence(persistence))) { }
         }
 
         private static SaveSlotMetadata ReadSlot(string root, int slot, int activeSlot, ProgressionConfig configuration)

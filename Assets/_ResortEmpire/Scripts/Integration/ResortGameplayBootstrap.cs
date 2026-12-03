@@ -1,3 +1,4 @@
+using UnityEngine.InputSystem;
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -20,6 +21,7 @@ namespace ResortEmpire.Gameplay.Integration
     public sealed class ResortGameplayBootstrap : MonoBehaviour, IResortGameplayUiFacade, ISuddenRushUiFacade
     {
         private const double ActiveWaveAutosaveInterval = 10d;
+        private const double ActiveWaveAutosaveRetryInterval = 1d;
         private static ResortGameplayBootstrap activeInstance;
 
         [SerializeField]
@@ -48,6 +50,7 @@ namespace ResortEmpire.Gameplay.Integration
         private bool applicationSuspended;
         private bool pausedByApplication;
         private double nextActiveWaveAutosaveTime;
+        private bool activeWaveAutosaveFailed;
 
         public bool IsConfigured => waveManager != null && workerManager != null;
         public bool IsAwaitingWaveResume { get; private set; }
@@ -76,6 +79,10 @@ namespace ResortEmpire.Gameplay.Integration
         public bool TutorialWorkerPracticed => progression?.TutorialWorkerPracticed == true;
         public IslandTutorialTip SeenIslandTutorialTips => progression?.SeenIslandTutorialTips ?? IslandTutorialTip.None;
         public bool HasPendingTutorialSave => progression?.HasPendingTutorialSave == true;
+        public bool HasUnsavedProgressForCloudRestore() => progression == null || progression.HasUnsavedProgress;
+        public bool IsUsingLocalSaveSlot(string root, int slot) =>
+            progressionPersistence is JsonFileProgressionPersistence file &&
+            string.Equals(file.FilePath, Path.GetFullPath(SaveSlotStorage.GetSlotPath(root, slot)), StringComparison.OrdinalIgnoreCase);
         public int TotalWaves => progression?.TotalWaves ?? 0;
         public ProgressionConfig ProgressionConfiguration => progressionConfig?.Copy();
         public int EnergyBoostCost => progression?.EnergyBoostCost ?? 0;
@@ -179,7 +186,7 @@ namespace ResortEmpire.Gameplay.Integration
         {
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
             if (restarting) return;
-            if (!DebugModalState.BlocksInput && Input.GetKeyDown(KeyCode.R))
+            if (!DebugModalState.BlocksInput && (Keyboard.current?.rKey.wasPressedThisFrame == true))
             {
                 RestartGame();
                 return;
@@ -209,8 +216,12 @@ namespace ResortEmpire.Gameplay.Integration
                 || simulationClock.CurrentTime < nextActiveWaveAutosaveTime)
                 return;
 
-            nextActiveWaveAutosaveTime = simulationClock.CurrentTime + ActiveWaveAutosaveInterval;
-            progression.TrySaveProgress();
+            var saved = progression.TrySaveProgress();
+            nextActiveWaveAutosaveTime = simulationClock.CurrentTime
+                + (saved ? ActiveWaveAutosaveInterval : ActiveWaveAutosaveRetryInterval);
+            if (!saved && !activeWaveAutosaveFailed)
+                Debug.LogWarning("[Wave Autosave] " + progression.LastCommandError, this);
+            activeWaveAutosaveFailed = !saved;
         }
 
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
@@ -311,6 +322,7 @@ namespace ResortEmpire.Gameplay.Integration
                 gameState = next.State;
                 simulationClock = next.Clock;
                 nextActiveWaveAutosaveTime = simulationClock.CurrentTime + ActiveWaveAutosaveInterval;
+                activeWaveAutosaveFailed = false;
                 workerManager = next.Workers;
                 waveManager = next.Waves;
                 // A checkpoint can restore an active wave before the scene has
@@ -640,7 +652,10 @@ namespace ResortEmpire.Gameplay.Integration
             if (nextState != GamePhase.WAVE_PAUSED)
                 IsAwaitingWaveResume = false;
             if (previousState == GamePhase.WAVE_INCOMING && nextState == GamePhase.WAVE_ACTIVE)
+            {
                 nextActiveWaveAutosaveTime = simulationClock.CurrentTime;
+                activeWaveAutosaveFailed = false;
+            }
 
             if (StateChanged == null) return;
             foreach (Action<GamePhase, GamePhase> handler in StateChanged.GetInvocationList())

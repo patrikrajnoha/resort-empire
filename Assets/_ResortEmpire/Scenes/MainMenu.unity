@@ -696,6 +696,7 @@ MonoBehaviour:
   confirmationText: {fileID: 924492907}
   confirmButton: {fileID: 1247305450}
   cancelButton: {fileID: 50341110}
+  saveManagerPrefab: {fileID: 4895345010807093329, guid: a8ca942e43598ec479944adad5d4d826, type: 3}
 --- !u!114 &490073248
 MonoBehaviour:
   m_ObjectHideFlags: 0

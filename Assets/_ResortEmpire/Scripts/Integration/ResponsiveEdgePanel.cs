@@ -1,3 +1,4 @@
+using UnityEngine.InputSystem;
 using System;
 using UnityEngine;
 using UnityEngine.EventSystems;
@@ -187,7 +188,7 @@ namespace ResortEmpire.UI
             }
             PollReliableCloseSwipe();
 
-            if (!Application.isPlaying || !Input.GetKeyDown(KeyCode.Escape))
+            if (!Application.isPlaying || !(Keyboard.current?.escapeKey.wasPressedThisFrame == true))
                 return;
 
             HandleBackNavigation();
@@ -203,37 +204,42 @@ namespace ResortEmpire.UI
 
             // Keep this outside the EventSystem drag chain. ScrollRect and card buttons can
             // claim a drag, but a clear horizontal swipe should still close the edge panel.
-            if (Input.touchCount > 0)
+            var touchscreen = Touchscreen.current;
+            if (touchscreen != null)
             {
-                for (var index = 0; index < Input.touchCount; index++)
+                var hasTouches = false;
+                foreach (var touch in touchscreen.touches)
                 {
-                    var touch = Input.GetTouch(index);
-                    if (!globalSwipeTracking && touch.phase == TouchPhase.Began)
+                    if (!touch.press.isPressed && !touch.press.wasReleasedThisFrame) continue;
+                    hasTouches = true;
+                    var fingerId = touch.touchId.ReadValue();
+                    var position = touch.position.ReadValue();
+                    if (!globalSwipeTracking && touch.press.wasPressedThisFrame)
                     {
-                        TryBeginReliableSwipe(touch.position, touch.fingerId);
+                        TryBeginReliableSwipe(position, fingerId);
                         continue;
                     }
 
-                    if (globalSwipeTracking && touch.fingerId == globalSwipePointerId)
+                    if (globalSwipeTracking && fingerId == globalSwipePointerId)
                     {
-                        if (touch.phase == TouchPhase.Moved || touch.phase == TouchPhase.Stationary)
-                            TryCompleteReliableSwipe(touch.position);
-                        else if (touch.phase == TouchPhase.Ended || touch.phase == TouchPhase.Canceled)
-                            globalSwipeTracking = false;
+                        if (touch.press.isPressed) TryCompleteReliableSwipe(position);
+                        else globalSwipeTracking = false;
                         return;
                     }
                 }
 
-                return;
+                if (hasTouches) return;
             }
 
-            if (!globalSwipeTracking && Input.GetMouseButtonDown(0))
-                TryBeginReliableSwipe(Input.mousePosition, -1);
+            var mouse = Mouse.current;
+            if (mouse == null) return;
+            if (!globalSwipeTracking && mouse.leftButton.wasPressedThisFrame)
+                TryBeginReliableSwipe(mouse.position.ReadValue(), -1);
 
-            if (globalSwipeTracking && Input.GetMouseButton(0))
-                TryCompleteReliableSwipe(Input.mousePosition);
+            if (globalSwipeTracking && mouse.leftButton.isPressed)
+                TryCompleteReliableSwipe(mouse.position.ReadValue());
 
-            if (globalSwipeTracking && Input.GetMouseButtonUp(0))
+            if (globalSwipeTracking && mouse.leftButton.wasReleasedThisFrame)
                 globalSwipeTracking = false;
         }
 

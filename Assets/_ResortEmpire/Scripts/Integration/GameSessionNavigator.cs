@@ -1,4 +1,6 @@
 using System;
+using System.IO;
+using ResortEmpire.Gameplay.Progression;
 using UnityEngine;
 using UnityEngine.SceneManagement;
 
@@ -30,21 +32,119 @@ namespace ResortEmpire.Gameplay.Integration
         private static string pendingMenuMessage;
 
         public static bool IsTransitioning { get; private set; }
+        public static bool CanEnterGameplay => !IsTransitioning && host.CanLoad(GameplayScene);
         public static bool CanReturnToMainMenu => !IsTransitioning && host.CanLoad(MainMenuScene);
+        internal static JsonFileProgressionPersistence PendingNewGamePersistence { get; private set; }
 
         /// <summary>Sets <paramref name="slotNumber"/> active, then loads gameplay, which opens the active slot.</summary>
         public static bool TryContinue(string root, int slotNumber)
         {
-            if (IsTransitioning || !host.CanLoad(GameplayScene)) return false;
-            SaveSlotStorage.SetActiveSlot(root, slotNumber);
-            return TryEnterGameplay();
+            if (!CanEnterGameplay) return false;
+            var previousSlot = SaveSlotStorage.GetActiveSlot(root);
+            var previousTimeScale = Time.timeScale;
+            if (previousSlot != slotNumber) SaveSlotStorage.SetActiveSlot(root, slotNumber);
+            var loadStarted = false;
+            try
+            {
+                loadStarted = Begin(GameplayScene) && host.TryLoad(GameplayScene, () =>
+                {
+                    var failure = host.FindGameplayFailure();
+                    if (failure != null) RestorePreviousSlot(root, previousSlot, slotNumber);
+                    VerifyGameplay(failure);
+                });
+                return loadStarted;
+            }
+            finally
+            {
+                if (!loadStarted)
+                {
+                    IsTransitioning = false;
+                    Time.timeScale = previousTimeScale;
+                    RestorePreviousSlot(root, previousSlot, slotNumber);
+                }
+            }
+        }
+
+        /// <summary>Starts gameplay with a fresh checkpoint and replaces the slot only after gameplay loads it.</summary>
+        public static bool TryStartNewGame(string root, int slotNumber, ProgressionConfig configuration, out string error)
+        {
+            error = "The resort could not be opened. Please try again.";
+            var previousTimeScale = Time.timeScale;
+            if (!Begin(GameplayScene)) return false;
+            string stagedPath = null;
+            var loadStarted = false;
+            try
+            {
+                var previousSlot = SaveSlotStorage.GetActiveSlot(root);
+                var destination = SaveSlotStorage.GetSlotPath(root, slotNumber);
+                stagedPath = destination + ".new-" + Guid.NewGuid().ToString("N") + ".tmp";
+                var staged = new JsonFileProgressionPersistence(stagedPath);
+                MainMenuSaves.WriteNewGame(configuration, staged);
+                PendingNewGamePersistence = staged;
+                loadStarted = host.TryLoad(GameplayScene, () =>
+                {
+                    var failure = host.FindGameplayFailure();
+                    if (failure == null)
+                    {
+                        try
+                        {
+                            if (previousSlot != slotNumber) SaveSlotStorage.SetActiveSlot(root, slotNumber);
+                            staged.PromoteTo(destination);
+                        }
+                        catch (Exception exception) when (IsNewGameError(exception))
+                        {
+                            RestorePreviousSlot(root, previousSlot, slotNumber);
+                            failure = exception.Message;
+                        }
+                    }
+                    ClearStagedNewGame(stagedPath);
+                    VerifyGameplay(failure);
+                });
+                if (loadStarted) error = null;
+                return loadStarted;
+            }
+            catch (Exception exception) when (IsNewGameError(exception))
+            {
+                error = "A new game could not be started: " + exception.Message;
+                return false;
+            }
+            finally
+            {
+                if (!loadStarted)
+                {
+                    ClearStagedNewGame(stagedPath);
+                    IsTransitioning = false;
+                    Time.timeScale = previousTimeScale;
+                }
+            }
+        }
+
+        private static bool IsNewGameError(Exception exception) => exception is IOException
+            || exception is UnauthorizedAccessException || exception is ArgumentException
+            || exception is InvalidOperationException || exception is NotSupportedException;
+
+        private static void ClearStagedNewGame(string stagedPath)
+        {
+            PendingNewGamePersistence = null;
+            if (stagedPath == null) return;
+            try { File.Delete(stagedPath); }
+            catch (IOException exception) { Debug.LogWarning(exception.Message); }
+            catch (UnauthorizedAccessException exception) { Debug.LogWarning(exception.Message); }
+        }
+
+        private static void RestorePreviousSlot(string root, int previousSlot, int slotNumber)
+        {
+            if (previousSlot == slotNumber) return;
+            try { SaveSlotStorage.SetActiveSlot(root, previousSlot); }
+            catch (IOException exception) { Debug.LogWarning(exception.Message); }
+            catch (UnauthorizedAccessException exception) { Debug.LogWarning(exception.Message); }
         }
 
         /// <summary>Loads gameplay for the active slot.</summary>
         public static bool TryEnterGameplay()
         {
             if (!Begin(GameplayScene)) return false;
-            if (host.TryLoad(GameplayScene, VerifyGameplay)) return true;
+            if (host.TryLoad(GameplayScene, () => VerifyGameplay(host.FindGameplayFailure()))) return true;
             IsTransitioning = false;
             return false;
         }
@@ -86,9 +186,8 @@ namespace ResortEmpire.Gameplay.Integration
             return true;
         }
 
-        private static void VerifyGameplay()
+        private static void VerifyGameplay(string failure)
         {
-            var failure = host.FindGameplayFailure();
             IsTransitioning = false;
             if (failure == null) return;
             Debug.LogWarning("Returning to the Main Menu: " + failure);
@@ -105,6 +204,7 @@ namespace ResortEmpire.Gameplay.Integration
             host = new UnitySceneHost();
             IsTransitioning = false;
             pendingMenuMessage = null;
+            PendingNewGamePersistence = null;
         }
 
         private sealed class HostScope : IDisposable
