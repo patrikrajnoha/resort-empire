@@ -7,6 +7,7 @@
         "ResortEmpire.Gameplay",
         "ResortEmpire.Gameplay.Integration",
         "ResortEmpire.Gameplay.Progression",
+        "ResortEmpire.Gameplay.Staff",
         "ResortEmpire.Gameplay.Waves",
         "Unity.TextMeshPro",
         "Unity.InputSystem"
