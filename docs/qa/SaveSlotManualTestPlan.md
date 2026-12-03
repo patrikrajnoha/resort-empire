@@ -1,19 +1,14 @@
-# Save slots — manual verification
+# Save slot menu verification
 
-Prerequisite: instantiate `Assets/_ResortEmpire/Prefabs/UI/SaveManagerPopup.prefab` beneath an existing Canvas in a dedicated test scene, then call `Open()` on its `SaveSlotOverlayController`. Main Menu and Pause Menu integration are intentionally out of scope.
+Use an isolated Unity project or a disposable Android test installation and test saves. Disable Firebase startup in the isolated Unity copy or connect it to the Firebase emulator.
 
-1. On Slot 1, select **New Game**. Confirm Slot 1 shows `ACTIVE`, `Saved Game`, Wave 1 and a timestamp.
-2. Earn or change progress in Slot 1, then use **Save Active**.
-3. Select empty Slot 2 and create a new game. Verify it starts at the initial resources and Wave 1.
-4. Select Slot 1, choose **Load**, and verify its resources, buildings, workers, rewards and wave/checkpoint state match Step 2.
-5. Load Slot 2 and verify Slot 1's progress was not changed.
-6. Save Slot 2, restart the application, and load each slot. Verify both remain independent.
-7. Attempt **New Game** on an occupied slot. Confirm that a second explicit New Game press is required before replacing it.
-8. Select a non-active occupied slot and press **Delete** twice. Verify it becomes Empty.
-9. Press Delete only once, then select another slot. Verify the original slot remains unchanged.
-10. Attempt to delete the active slot. Verify the UI refuses and asks the player to load another slot first.
-11. Replace a slot file under `Application.persistentDataPath/save-slots/` with invalid text. Verify it displays `Corrupted Save`, cannot be loaded, and other slots still load.
-12. During a saveable active wave (with an Energy boost), save, restart, load the slot and verify the wave checkpoint, queues, workers and boost state restore.
-13. During an ordinary active wave, attempt to switch slots. Verify the switch is rejected rather than discarding a non-saveable in-progress wave.
-14. When a Main Menu is added, connect New Game to `OpenNewGameSlotSelection` and Continue to `OpenContinueSlotSelection`. When a Pause Menu is added, connect its Save action to `OpenPauseSaveSlotSelection` or `TrySaveProgress`.
-15. Verify the existing UI and island look unchanged while the overlay is closed; it must never obscure gameplay until opened.
+1. Open `MainMenu.unity` in Play Mode and tap **Save Files**. Check slots 1–3, the active and selected indicators, and empty or corrupted states. For a saved game, check its wave, Coins, Resort Value, and local save time.
+2. Select an empty slot and tap **New Game** twice quickly. Verify that only one Resort scene loads. Return to Main Menu and confirm that **Continue** opens the most recent valid save. Use **Save Files > Load** to open a different valid slot.
+3. In **Save Files**, select an occupied slot and tap **New Game > Cancel**. The original slot must remain. Repeat with **Confirm** to replace only that slot. For an inactive slot, try **Delete > Cancel**, then **Delete > Confirm**. An active slot is protected from deletion.
+4. With the game stopped in the isolated installation, put invalid text in an inactive slot checkpoint named `slot-N-progress-v1.json` in the `save-slots` folder. Reopen **Save Files** and verify that **Load** is disabled on that slot and that other slots still load.
+5. In a development player or the Editor, pause the Resort. Verify **Save Game** and **Load Game** are hidden. Open **Settings > Developer Mode: Off**, close the developer panel, and tap **Back** from Settings. Check that the two save controls appear and the game remains paused.
+6. Tap **Save Game** and verify the success message names the active slot. Make a change during a wave, pause, open **Load Game**, and select another valid slot. Cancel the warning and check the same slot and paused wave remain. Confirm the warning on a second attempt. Verify the current checkpoint is saved before the selected slot loads. If the checkpoint cannot be saved, check that the warning remains actionable and the original session stays paused.
+7. Compare the loaded slot's resources, building levels, Workers, wave and claimed rewards to its previous checkpoint. Rapid taps on **Load** or **Confirm** must create only one gameplay session.
+8. Back out of **Load Game** without choosing a slot and tap **Resume**. Verify gameplay continues from the same paused state. Disable Developer Mode in Settings and confirm the buttons disappear. In a release player, verify neither control is available.
+9. Repeat the navigation with touch on Android using the existing landscape configuration. Check a 16:9 phone, a cutout or wide phone, and a landscape tablet. Verify that the Save Files button, three rows, pause actions, confirmation buttons, and Back remain visible and tappable. Check Android Back in the slot picker and its confirmation.
+10. With Firebase emulator configuration, save in Slot 2 and verify the normal tracker uploads that slot. Check that an unresolved cloud conflict remains in the outbox when using the local Load button.

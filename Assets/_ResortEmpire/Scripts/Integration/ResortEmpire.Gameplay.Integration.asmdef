@@ -6,7 +6,8 @@
         "ResortEmpire.Gameplay.Waves",
         "ResortEmpire.Gameplay.Staff",
         "ResortEmpire.Gameplay.Progression",
-        "Unity.TextMeshPro"
+        "Unity.TextMeshPro",
+        "Unity.InputSystem"
     ],
     "includePlatforms": [],
     "excludePlatforms": [],

@@ -205,8 +205,15 @@ namespace ResortEmpire.Gameplay.Progression
 
         public bool CanSaveActiveWave =>
             (State.CurrentState == GamePhase.WAVE_ACTIVE || State.CurrentState == GamePhase.WAVE_PAUSED)
-            && (Waves.HasUsedServiceBoosts || WorkerAssignmentsChangedSinceCheckpoint());
+            && Waves.IsConfigurationStable;
 
+        /// <summary>Checks live state without writing or mutating the simulation.</summary>
+        public bool HasUnsavedProgress => pendingCompletion != null || HasPendingTutorialSave
+            || Resources.Coins != checkpoint.Coins || Resources.Energy != checkpoint.Energy
+            || Resources.ResortValue != checkpoint.ResortValue || WorkerAssignmentsChangedSinceCheckpoint()
+            || TutorialWorkerPracticed != checkpoint.TutorialWorkerPracticed
+            || ((State.CurrentState == GamePhase.WAVE_ACTIVE || State.CurrentState == GamePhase.WAVE_PAUSED)
+                && (checkpoint.ActiveWave == null || checkpoint.ActiveWave.ClockTime != Clock.CurrentTime));
         private bool WorkerAssignmentsChangedSinceCheckpoint()
         {
             var current = Workers.Assignments;

@@ -548,9 +548,6 @@ namespace ResortEmpire
             int firstPointerId = -1;
             int secondPointerId = -1;
 
-            // Unity Remote can expose phone touches through the Input System
-            // or through the legacy remote touch API, depending on the editor
-            // and Remote app version. Read both so mobile gestures are stable.
             var touchscreen = Touchscreen.current;
             if (touchscreen != null)
             {
@@ -575,6 +572,7 @@ namespace ResortEmpire
                 }
             }
 
+#if ENABLE_LEGACY_INPUT_MANAGER
             // Unity Remote 5 may populate the legacy touch API even when the
             // new Input System has a Touchscreen device but no active touches.
             if (touchCount == 0 && Input.touchCount > 0)
@@ -597,6 +595,7 @@ namespace ResortEmpire
 
                 touchCount = legacyTouchCount;
             }
+#endif
 
             if (touchCount == 0)
             {
@@ -727,6 +726,7 @@ namespace ResortEmpire
             }
 
             float scroll = mouse.scroll.ReadValue().y;
+#if ENABLE_LEGACY_INPUT_MANAGER
             if (Mathf.Abs(scroll) <= 0.001f)
             {
                 // Device Simulator and older Unity editor input backends can expose
@@ -742,6 +742,7 @@ namespace ResortEmpire
                     catch (UnityException) { /* The legacy input backend may be disabled. */ }
                 }
             }
+#endif
             if (Mathf.Abs(scroll) > 0.001f && !IsPointerBlocked(position, -1))
             {
                 float scrollSteps = Mathf.Abs(scroll) > 10f ? scroll / 120f : scroll;

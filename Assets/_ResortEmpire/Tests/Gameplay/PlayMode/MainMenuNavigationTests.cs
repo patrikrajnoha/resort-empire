@@ -61,6 +61,289 @@ namespace ResortEmpire.Gameplay.Tests
         }
 
         [UnityTest]
+        public IEnumerator SaveManagerCardsAndConfirmationFitLandscapeViewports()
+        {
+            var menu = Menu();
+            Assert.That(MainMenuSaves.TryCreateNewGame(root, 1, Economy(), out var error), Is.True, error);
+            WriteGarbage(3);
+            menu.Refresh();
+            var canvas = menu.GetComponent<Canvas>();
+            var scaler = canvas.GetComponent<CanvasScaler>();
+            var camera = new GameObject("SaveManagerLayoutCamera").AddComponent<Camera>();
+            camera.clearFlags = CameraClearFlags.SolidColor;
+            camera.backgroundColor = new Color(.11f, .55f, .62f);
+            try
+            {
+                foreach (var size in new[] { new Vector2Int(1280, 720), new Vector2Int(1920, 1080),
+                    new Vector2Int(2400, 1080), new Vector2Int(2048, 1536) })
+                {
+                    using (var viewport = new SaveManagerViewport(canvas, scaler, camera, size))
+                    {
+                        yield return null;
+                        Canvas.ForceUpdateCanvases();
+                        CaptureSaveManager(camera, size, "main-menu");
+                        Tap(menu.SaveFilesButton);
+                        yield return null;
+                        var panel = GameObject.Find("SaveSlotsPanel").transform;
+                        Button Action(string name) => panel.Find(name).GetComponent<Button>();
+                        VerifySaveManagerLayout(panel, camera, size, "Slot1", "Slot2", "Slot3", "Back", "Delete", "Load", "NewGame", "CloseX");
+                        CaptureSaveManager(camera, size, "save-manager");
+                        Tap(Action("NewGame"));
+                        yield return null;
+                        VerifySaveManagerLayout(panel, camera, size, "Confirm", "Cancel");
+                        CaptureSaveManager(camera, size, "overwrite-confirmation");
+                        Tap(Action("Cancel"));
+                        Tap(Action("Back"));
+                    }
+                }
+            }
+            finally { UnityEngine.Object.Destroy(camera.gameObject); }
+        }
+
+        private static void VerifySaveManagerLayout(Transform panel, Camera camera, Vector2Int size, params string[] actions)
+        {
+            Canvas.ForceUpdateCanvases();
+            var screen = new Rect(0, 0, size.x, size.y);
+            var previous = new List<Rect>();
+            foreach (var name in actions)
+            {
+                var button = panel.Find(name).GetComponent<Button>();
+                var rect = ScreenRect((RectTransform)button.transform, camera);
+                Assert.That(screen.Contains(rect.min) && screen.Contains(rect.max), Is.True, name + " is clipped at " + size);
+                Assert.That(Mathf.Min(rect.width, rect.height), Is.GreaterThanOrEqualTo(44), name + " has a small touch target at " + size);
+                Assert.That(previous.Any(item => item.Overlaps(rect)), Is.False, name + " overlaps another action at " + size);
+                if (button.interactable)
+                    Assert.That(TopHandler(rect.center), Is.EqualTo(button.gameObject), name + " cannot be tapped at " + size);
+                previous.Add(rect);
+            }
+            foreach (var label in panel.GetComponentsInChildren<TextMeshProUGUI>())
+            {
+                if (string.IsNullOrEmpty(label.text)) continue;
+                label.ForceMeshUpdate();
+                Assert.That(label.isTextOverflowing, Is.False, label.name + " clips at " + size);
+            }
+        }
+
+        private sealed class SaveManagerViewport : IDisposable
+        {
+            private readonly Canvas canvas;
+            private readonly CanvasScaler scaler;
+            private readonly Camera camera;
+            private readonly RenderTexture texture;
+            private readonly RenderMode renderMode;
+            private readonly Camera originalCamera;
+            private readonly RenderTexture originalTarget;
+            private readonly float scale, planeDistance;
+            private readonly bool scalerEnabled;
+
+            public SaveManagerViewport(Canvas canvas, CanvasScaler scaler, Camera camera, Vector2Int size)
+            {
+                this.canvas = canvas;
+                this.scaler = scaler;
+                this.camera = camera;
+                renderMode = canvas.renderMode;
+                originalCamera = canvas.worldCamera;
+                originalTarget = camera.targetTexture;
+                planeDistance = canvas.planeDistance;
+                scale = canvas.scaleFactor;
+                scalerEnabled = scaler.enabled;
+                texture = new RenderTexture(size.x, size.y, 24);
+                camera.targetTexture = texture;
+                canvas.renderMode = RenderMode.ScreenSpaceCamera;
+                canvas.worldCamera = camera;
+                canvas.planeDistance = 1;
+                scaler.enabled = false;
+                canvas.scaleFactor = Mathf.Pow(2, Mathf.Lerp(Mathf.Log(size.x / scaler.referenceResolution.x, 2),
+                    Mathf.Log(size.y / scaler.referenceResolution.y, 2), scaler.matchWidthOrHeight));
+            }
+
+            public void Dispose()
+            {
+                canvas.worldCamera = originalCamera;
+                canvas.renderMode = renderMode;
+                canvas.planeDistance = planeDistance;
+                canvas.scaleFactor = scale;
+                scaler.enabled = scalerEnabled;
+                camera.targetTexture = originalTarget;
+                texture.Release();
+                UnityEngine.Object.Destroy(texture);
+            }
+        }
+
+        private static IEnumerator CapturePauseMenu(Camera camera, Canvas canvas, string view)
+        {
+            if (string.IsNullOrEmpty(Environment.GetEnvironmentVariable("RESORT_SAVE_LAYOUT_SCREENSHOTS")) ||
+                camera == null || canvas == null) yield break;
+
+            var size = new Vector2Int(1920, 1080);
+            using (new SaveManagerViewport(canvas, canvas.GetComponent<CanvasScaler>(), camera, size))
+            {
+                yield return null;
+                Canvas.ForceUpdateCanvases();
+                CaptureSaveManager(camera, size, view);
+            }
+            yield return null;
+        }
+        private static void CaptureSaveManager(Camera camera, Vector2Int size, string view)
+        {
+            var directory = Environment.GetEnvironmentVariable("RESORT_SAVE_LAYOUT_SCREENSHOTS");
+            if (string.IsNullOrEmpty(directory)) return;
+            Directory.CreateDirectory(directory);
+            var previous = RenderTexture.active;
+            var image = new Texture2D(size.x, size.y, TextureFormat.RGB24, false);
+            try
+            {
+                camera.Render();
+                RenderTexture.active = camera.targetTexture;
+                image.ReadPixels(new Rect(0, 0, size.x, size.y), 0, 0);
+                File.WriteAllBytes(Path.Combine(directory, $"{view}-{size.x}x{size.y}.png"), image.EncodeToPNG());
+            }
+            finally
+            {
+                RenderTexture.active = previous;
+                UnityEngine.Object.Destroy(image);
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator SaveFilesManagesThreeSlotsAndOpensTheSelectedSessionOnce()
+        {
+            var config = Economy();
+            Assert.That(MainMenuSaves.TryCreateNewGame(root, 1, config, out var error), Is.True, error);
+            WriteGarbage(2);
+            Menu().Refresh();
+            Tap(Menu().SaveFilesButton);
+            yield return null;
+            var panel = GameObject.Find("SaveSlotsPanel").transform;
+            Button Action(string name) => panel.Find(name).GetComponent<Button>();
+            string Label(int slot) => string.Join(" ", Action("Slot" + slot).GetComponentsInChildren<TextMeshProUGUI>()
+                .Select(label => label.text));
+            Assert.That(Label(1), Does.Contain("ACTIVE").And.Contain("Coins").And.Contain("Resort Value"));
+            Assert.That(Label(2), Does.Contain("Corrupted Save"));
+            Assert.That(Label(3), Does.Contain("Empty Slot"));
+            Tap(Action("Back"));
+            Assert.That(Menu().SaveFilesButton.interactable, Is.True);
+            Tap(Menu().SaveFilesButton);
+            yield return null;
+            Tap(Action("Slot2"));
+            Assert.That(Action("Load").interactable, Is.False);
+            Tap(Action("Delete"));
+            yield return null;
+            Tap(Action("Cancel"));
+            Assert.That(File.ReadAllText(SaveSlotStorage.GetSlotPath(root, 2)), Is.EqualTo("not json"));
+            Tap(Action("Delete"));
+            yield return null;
+            Tap(Action("Confirm"));
+            Assert.That(Label(2), Does.Contain("Empty Slot"));
+            var oldProfile = Profile(1);
+            Tap(Action("Slot1"));
+            Tap(Action("NewGame"));
+            yield return null;
+            Tap(Action("Cancel"));
+            Assert.That(Profile(1), Is.EqualTo(oldProfile));
+            Tap(Action("Slot3"));
+            var create = Action("NewGame");
+            Tap(create);
+            create.onClick.Invoke();
+            yield return WaitForGameplay();
+            Assert.That(gameplayLoads, Is.EqualTo(1));
+            Assert.That(SaveSlotStorage.GetActiveSlot(root), Is.EqualTo(3));
+            Assert.That(Gameplay().ProfileId, Is.EqualTo(Profile(3)).And.Not.EqualTo(oldProfile));
+            Assert.That(Profile(1), Is.EqualTo(oldProfile));
+        }
+
+        [UnityTest]
+        public IEnumerator DeveloperPauseSavesAndLoadsWithoutLosingCheckpointOrDuplicatingTheSession()
+        {
+            var config = Economy();
+            config.InitialCoins = 2000;
+            Assert.That(MainMenuSaves.TryCreateNewGame(root, 2, config, out var error), Is.True, error);
+            var secondSlot = SaveSlotStorage.CreatePersistence(root, 2);
+            using (var seed = new ResortProgressionRuntime(config, secondSlot))
+            {
+                Assert.That(seed.TryUpgradeBuilding(BuildingId.Reception), Is.True);
+                Assert.That(seed.TryReassignWorker(BuildingId.Restaurant, BuildingId.BeachBar), Is.True);
+                Assert.That(seed.TryStartWave(), Is.True);
+                seed.Waves.Advance(10000d);
+                Assert.That(seed.TryClaimWaveReward(seed.CurrentWaveResult.RewardId), Is.True);
+                Assert.That(seed.TryContinueAfterResults(), Is.True);
+            }
+            var saved = secondSlot.Load();
+            SaveSlotStorage.SetActiveSlot(root, 1);
+            Menu().Refresh();
+            Tap(Menu().NewGameButton);
+            yield return WaitForGameplay();
+            Assert.That(Gameplay().TryAdvanceTutorial(TutorialMilestone.Skipped).Succeeded, Is.True);
+            yield return null;
+            Tap(SceneComponent<Button>("PauseButton"));
+            yield return null;
+            Assert.That(GameObject.Find("SaveGameButton"), Is.Null);
+            Assert.That(GameObject.Find("LoadGameButton"), Is.Null);
+            yield return CapturePauseMenu(Camera.main, SceneComponent<Button>("ResumeButton").GetComponentInParent<Canvas>().rootCanvas, "pause-menu");
+            Tap(SceneComponent<Button>("SettingsButton"));
+            yield return null;
+            yield return CapturePauseMenu(Camera.main, SceneComponent<Button>("DeveloperModeButton").GetComponentInParent<Canvas>().rootCanvas, "settings");
+            Tap(SceneComponent<Button>("DeveloperModeButton"));
+            yield return null;
+            Tap(UnityEngine.Object.FindAnyObjectByType<DebugModePanel>().closeButton);
+            Tap(SceneComponent<Button>("BackButton"));
+            yield return null;
+            Tap(SceneComponent<Button>("SaveGameButton"));
+            Assert.That(Gameplay().ProfileId, Is.EqualTo(Profile(1)));
+            Tap(SceneComponent<Button>("LoadGameButton"));
+            yield return null;
+            var panel = GameObject.Find("SaveSlotsPanel").transform;
+            yield return CapturePauseMenu(Camera.main, panel.GetComponentInParent<Canvas>().rootCanvas, "pause-save-manager");
+            Tap(panel.Find("Back").GetComponent<Button>());
+            Assert.That(SceneComponent<Button>("ResumeButton").gameObject.activeInHierarchy, Is.True);
+            Assert.That(Time.timeScale, Is.Zero);
+            Assert.That(SaveSlotStorage.GetActiveSlot(root), Is.EqualTo(1));
+            Tap(SceneComponent<Button>("ResumeButton"));
+            Assert.That(Gameplay().TryStartWave().Succeeded, Is.True);
+            Gameplay().AdvanceSimulation(20d);
+            Tap(SceneComponent<Button>("PauseButton"));
+            yield return null;
+            Tap(SceneComponent<Button>("LoadGameButton"));
+            yield return null;
+            Tap(panel.Find("Slot2").GetComponent<Button>());
+            var load = panel.Find("Load").GetComponent<Button>();
+            Tap(load);
+            yield return null;
+            yield return CapturePauseMenu(Camera.main, panel.GetComponentInParent<Canvas>().rootCanvas, "load-confirmation");
+            Tap(panel.Find("Cancel").GetComponent<Button>());
+            Assert.That(SaveSlotStorage.GetActiveSlot(root), Is.EqualTo(1));
+            Assert.That(Time.timeScale, Is.Zero);
+            Tap(load);
+            yield return null;
+            Tap(panel.Find("Confirm").GetComponent<Button>());
+            load.onClick.Invoke();
+            yield return WaitUntil(() => gameplayLoads == 2 && !GameSessionNavigator.IsTransitioning, "the selected save to load once");
+            var restored = Gameplay();
+            Assert.That(restored.ProfileId, Is.EqualTo(saved.ProfileId));
+            Assert.That(restored.Resources.Coins, Is.EqualTo(saved.Coins));
+            Assert.That(restored.Resources.Energy, Is.EqualTo(saved.Energy));
+            Assert.That(restored.Resources.ResortValue, Is.EqualTo(saved.ResortValue));
+            Assert.That(restored.CompletedWaves, Is.EqualTo(saved.ClaimedWaves));
+            Assert.That(restored.Buildings.Select(b => b.Level), Is.EqualTo(saved.Buildings.Select(b => b.Level)));
+            Assert.That(restored.CurrentWorkerAssignments.Select(w => w.BuildingId), Is.EquivalentTo(saved.Workers.Select(w => w.BuildingId)));
+            Assert.That(secondSlot.Load().ClaimedRewardIds, Is.EqualTo(saved.ClaimedRewardIds));
+            Assert.That(SaveSlotStorage.CreatePersistence(root, 1).Load().ActiveWave, Is.Not.Null);
+            Assert.That(SaveSlotStorage.GetActiveSlot(root), Is.EqualTo(2));
+            Assert.That(UnityEngine.Object.FindObjectsByType<ResortGameplayBootstrap>(FindObjectsSortMode.None).Length, Is.EqualTo(1));
+            var restoredPause = SceneComponent<Button>("PauseButton");
+            yield return WaitUntil(() => TopHandler(Centre(restoredPause)) == restoredPause.gameObject,
+                "the restored scene's Pause button to receive taps");
+            Tap(restoredPause);
+            yield return null;
+            Tap(SceneComponent<Button>("SettingsButton"));
+            yield return null;
+            Tap(SceneComponent<Button>("DeveloperModeButton"));
+            Tap(SceneComponent<Button>("BackButton"));
+            Assert.That(GameObject.Find("SaveGameButton"), Is.Null);
+            Assert.That(GameObject.Find("LoadGameButton"), Is.Null);
+        }
+
+        [UnityTest]
         public IEnumerator NewGameFromAFreshProfileStartsWaveOneAndMenuReturnsToTheMainMenu()
         {
             IgnoreKnownErrors();
@@ -1845,7 +2128,8 @@ namespace ResortEmpire.Gameplay.Tests
                     Canvas.ForceUpdateCanvases();
 
                     var label = size.x + "x" + size.y + (withDialog ? " with dialog" : string.Empty);
-                    var buttons = withDialog ? new[] { menu.CancelButton, menu.ConfirmButton } : new[] { menu.ContinueButton, menu.NewGameButton };
+                    var buttons = withDialog ? new[] { menu.CancelButton, menu.ConfirmButton }
+                        : new[] { menu.ContinueButton, menu.NewGameButton, menu.SaveFilesButton };
                     var rects = new List<Rect>();
                     foreach (var button in buttons)
                     {
@@ -1937,7 +2221,10 @@ namespace ResortEmpire.Gameplay.Tests
             Assert.That(button.gameObject.activeInHierarchy, Is.True, button.name + " is not visible.");
             Assert.That(button.IsInteractable(), Is.True, button.name + " is not interactable.");
             var target = Centre(button);
-            Assert.That(TopHandler(target), Is.EqualTo(button.gameObject), button.name + " does not receive a tap at its centre.");
+            var hits = new List<RaycastResult>();
+            EventSystem.current.RaycastAll(new PointerEventData(EventSystem.current) { position = target }, hits);
+            Assert.That(TopHandler(target), Is.EqualTo(button.gameObject),
+                button.name + " does not receive a tap at its centre. Hits: " + string.Join(", ", hits.Select(hit => hit.gameObject.name)));
             Click(target);
         }
 
