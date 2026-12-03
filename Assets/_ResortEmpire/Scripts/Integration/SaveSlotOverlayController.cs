@@ -1,3 +1,4 @@
+using UnityEngine.InputSystem;
 using System;
 using System.IO;
 using ResortEmpire.Gameplay.Progression;
@@ -58,7 +59,7 @@ namespace ResortEmpire.Gameplay.Integration
 
         private void Update()
         {
-            if (!Input.GetKeyDown(KeyCode.F5)) return;
+            if (Keyboard.current?.f5Key.wasPressedThisFrame != true) return;
             if (isOpen) Close();
             else Open();
         }

@@ -1,3 +1,4 @@
+using UnityEngine.InputSystem;
 using System;
 using System.Collections.Generic;
 using ResortEmpire.Gameplay;
@@ -60,7 +61,7 @@ namespace ResortEmpire.UI
 
         private void Update()
         {
-            if (!DebugModalState.BlocksInput && Input.GetKeyDown(KeyCode.Escape))
+            if (!DebugModalState.BlocksInput && (Keyboard.current?.escapeKey.wasPressedThisFrame == true))
                 Close();
         }
 

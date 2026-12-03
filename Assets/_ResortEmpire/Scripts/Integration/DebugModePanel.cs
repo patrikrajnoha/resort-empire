@@ -1,3 +1,4 @@
+using UnityEngine.InputSystem;
 #if UNITY_EDITOR || DEVELOPMENT_BUILD || UNITY_ANDROID
 using TMPro;
 using UnityEngine;
@@ -67,9 +68,9 @@ namespace ResortEmpire.Gameplay.Integration
         private void Update()
         {
             if (DebugModalState.SaveSlotsOpen) return;
-            if (Input.GetKeyDown(KeyCode.F6)) ToggleTutorial();
-            else if (Input.GetKeyDown(KeyCode.F9)) SetOpen(!panel.activeSelf);
-            else if (panel.activeSelf && Input.GetKeyDown(KeyCode.Escape)) SetOpen(false);
+            if ((Keyboard.current?.f6Key.wasPressedThisFrame == true)) ToggleTutorial();
+            else if ((Keyboard.current?.f9Key.wasPressedThisFrame == true)) SetOpen(!panel.activeSelf);
+            else if (panel.activeSelf && (Keyboard.current?.escapeKey.wasPressedThisFrame == true)) SetOpen(false);
         }
         internal void Close() => SetOpen(false);
 

@@ -1,3 +1,4 @@
+using UnityEngine.InputSystem;
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -177,7 +178,7 @@ namespace ResortEmpire.Gameplay.Integration
         {
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
             if (restarting) return;
-            if (!DebugModalState.BlocksInput && Input.GetKeyDown(KeyCode.R))
+            if (!DebugModalState.BlocksInput && (Keyboard.current?.rKey.wasPressedThisFrame == true))
             {
                 RestartGame();
                 return;
