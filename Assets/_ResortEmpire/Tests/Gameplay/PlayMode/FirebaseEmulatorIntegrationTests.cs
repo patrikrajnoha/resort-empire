@@ -136,6 +136,42 @@ namespace ResortEmpire.Gameplay.Tests
                             Assert.That(disk.Load().Workers.Length, Is.EqualTo(final.Workers.Length));
                             Assert.That(ScanSlot(tracker, root, 1), Is.EqualTo(previous));
                         }
+
+                        UnityEngine.Object.DestroyImmediate(game);
+                        var remoteCopy = (await WithTimeout(slot.GetSnapshotAsync(Source.Server))).ToDictionary();
+                        remoteCopy["slotId"] = "slot-2";
+                        await WithTimeout(slot.Parent.Document("slot-2").SetAsync(remoteCopy));
+                        var restoreMenu = ServiceType.GetMethod("RestoreCloudSaveFromMenuAsync", PrivateInstance);
+                        Assert.That(restoreMenu, Is.Not.Null);
+                        var contextChecks = 0;
+                        var cancelled = (Task<bool>)restoreMenu.Invoke(tracker, new object[] { 2, config, (Func<bool>)(() => ++contextChecks == 1) });
+                        Assert.That(await WithTimeout(cancelled), Is.False);
+                        Assert.That(SaveSlotStorage.CreatePersistence(root, 2).Load(), Is.Null);
+                        var restored = (Task<bool>)restoreMenu.Invoke(tracker, new object[] { 2, config, (Func<bool>)(() => true) });
+                        Assert.That(await WithTimeout(restored), Is.True, tracker.LastCloudError);
+                        Assert.That(SaveSlotStorage.CreatePersistence(root, 2).Load().ClaimedRewardIds, Is.EqualTo(final.ClaimedRewardIds));
+                        Assert.That(SaveSlotStorage.GetActiveSlot(root), Is.EqualTo(1));
+
+                        SaveSlotStorage.SetActiveSlot(root, 2);
+                        Assert.That(SaveSlotStorage.TryDeleteInactiveSlot(root, 1), Is.True);
+                        var progress = db.Collection("players").Document(user.UserId).Collection("progress").Document("slot-1");
+                        DocumentSnapshot deletedProgress = null;
+                        for (var attempt = 0; attempt < 30; attempt++)
+                        {
+                            ServiceType.GetField("nextScan", PrivateInstance).SetValue(tracker, 0f);
+                            ServiceType.GetField("nextSend", PrivateInstance).SetValue(tracker, 0f);
+                            ServiceType.GetMethod("Update", PrivateInstance).Invoke(tracker, null);
+                            await Task.Delay(150);
+                            var remoteProgress = await WithTimeout(progress.GetSnapshotAsync(Source.Server));
+                            if (!remoteProgress.Exists || !remoteProgress.TryGetValue("deleted", out bool deleted) || !deleted) continue;
+                            deletedProgress = remoteProgress;
+                            break;
+                        }
+                        Assert.That(deletedProgress, Is.Not.Null, "Deleted local slots must clear stale cloud progression.");
+                        Assert.That(deletedProgress.TryGetValue("coins", out long _), Is.False);
+                        var deletedSave = await WithTimeout(slot.GetSnapshotAsync(Source.Server));
+                        Assert.That(deletedSave.GetValue<bool>("deleted"), Is.True);
+                        Assert.That(deletedSave.TryGetValue("payload", out string _), Is.False);
                     }
                 }
                 finally

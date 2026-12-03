@@ -108,6 +108,55 @@ namespace ResortEmpire.Gameplay.Tests
         }
 
         [Test]
+        public void NewGameKeepsTheOriginalSaveWhenSceneLoadIsRejected()
+        {
+            host.RejectLoad = true;
+            var config = EconomyTestFixtures.Config();
+            Assert.That(MainMenuSaves.TryCreateNewGame(root, 2, config, out var error), Is.True, error);
+            SaveSlotStorage.SetActiveSlot(root, 1);
+            var path = SaveSlotStorage.GetSlotPath(root, 2);
+            var original = File.ReadAllBytes(path);
+
+            Assert.That(GameSessionNavigator.TryStartNewGame(root, 2, config, out error), Is.False);
+            Assert.That(File.ReadAllBytes(path), Is.EqualTo(original));
+            Assert.That(Directory.GetFiles(Path.GetDirectoryName(path), "*.tmp"), Is.Empty);
+            Assert.That(SaveSlotStorage.GetActiveSlot(root), Is.EqualTo(1));
+            Assert.That(GameSessionNavigator.IsTransitioning, Is.False);
+        }
+
+        [TestCase(true)]
+        [TestCase(false)]
+        public void NewGameReplacesTheSlotOnlyAfterSuccessfulInitialization(bool gameplayConfigured)
+        {
+            var config = EconomyTestFixtures.Config();
+            Assert.That(MainMenuSaves.TryCreateNewGame(root, 2, config, out var error), Is.True, error);
+            SaveSlotStorage.SetActiveSlot(root, 1);
+            var path = SaveSlotStorage.GetSlotPath(root, 2);
+            var original = File.ReadAllBytes(path);
+            host.GameplayFailure = gameplayConfigured ? null : "Scene did not initialize.";
+
+            Assert.That(GameSessionNavigator.TryStartNewGame(root, 2, config, out error), Is.True, error);
+            Assert.That(File.ReadAllBytes(path), Is.EqualTo(original));
+            Assert.That(SaveSlotStorage.GetActiveSlot(root), Is.EqualTo(1));
+            host.CompleteLoad();
+
+            Assert.That(Directory.GetFiles(Path.GetDirectoryName(path), "*.tmp"), Is.Empty);
+            if (gameplayConfigured)
+            {
+                Assert.That(File.ReadAllBytes(path), Is.Not.EqualTo(original));
+                Assert.That(SaveSlotStorage.GetActiveSlot(root), Is.EqualTo(2));
+            }
+            else
+            {
+                Assert.That(File.ReadAllBytes(path), Is.EqualTo(original));
+                Assert.That(SaveSlotStorage.GetActiveSlot(root), Is.EqualTo(1));
+                host.CompleteLoad();
+                Assert.That(GameSessionNavigator.ConsumeMenuMessage(), Is.EqualTo(GameSessionNavigator.LoadFailedMessage));
+            }
+            Assert.That(GameSessionNavigator.IsTransitioning, Is.False);
+        }
+
+        [Test]
         public void ReturningToTheMainMenuUnlocksOnceItHasLoaded()
         {
             Assert.That(GameSessionNavigator.TryReturnToMainMenu(), Is.True);

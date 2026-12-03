@@ -78,8 +78,9 @@ namespace ResortEmpire.Gameplay.Integration
                         Debug.LogWarning("[Firebase] Initialization failed: " + status);
                         return;
                     }
-                    app = FirebaseApp.DefaultInstance;
-                    auth = FirebaseAuth.GetAuth(app);
+                    var initializedApp = FirebaseApp.DefaultInstance;
+                    auth = FirebaseAuth.GetAuth(initializedApp);
+                    app = initializedApp;
                     Debug.Log("[Firebase] Initialization successful");
                 }
 

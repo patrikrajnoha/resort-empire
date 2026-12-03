@@ -9,6 +9,7 @@ using ResortEmpire.Gameplay.Progression;
 using UnityEditor;
 using UnityEditor.SceneManagement;
 using UnityEngine;
+using UnityEngine.TestTools;
 
 namespace ResortEmpire.Gameplay.Tests
 {
@@ -103,6 +104,43 @@ namespace ResortEmpire.Gameplay.Tests
             Assert.That(bootstrap.TryClaimWaveReward(bootstrap.CurrentWaveResult.RewardId).Status, Is.EqualTo(ResortGameplayCommandStatus.Unavailable));
             Assert.That(bootstrap.CurrentWaveResult.Claimed, Is.False);
             Assert.That(bootstrap.PersistenceDiagnostic, Is.Not.Empty);
+        }
+
+        [Test]
+        public void ActiveWaveAutosaveRetriesFailedWriteBeforeTheNormalInterval()
+        {
+            bootstrapObject = new GameObject("EconomyBootstrapTest");
+            var bootstrap = bootstrapObject.AddComponent<ResortGameplayBootstrap>();
+            var disk = new TestProgressionPersistence();
+            Assert.That(bootstrap.TryConfigureProgression(EconomyTestFixtures.Config(), disk), Is.True);
+            Assert.That(bootstrap.TryStartWave().Succeeded, Is.True);
+            bootstrap.AdvanceSimulation(10);
+            Assert.That(bootstrap.CurrentPhase, Is.EqualTo(GamePhase.WAVE_ACTIVE));
+
+            var autosave = typeof(ResortGameplayBootstrap).GetMethod("SaveActiveWaveIfDue", BindingFlags.Instance | BindingFlags.NonPublic);
+            Assert.That(autosave, Is.Not.Null);
+            disk.FailWrites = true;
+            LogAssert.Expect(LogType.Warning, "[Wave Autosave] Progress could not be saved: Injected disk failure");
+            autosave.Invoke(bootstrap, null);
+            Assert.That(disk.Data.ActiveWave, Is.Null);
+
+            disk.FailWrites = false;
+            bootstrap.AdvanceSimulation(0.5);
+            autosave.Invoke(bootstrap, null);
+            Assert.That(disk.Data.ActiveWave, Is.Null);
+
+            bootstrap.AdvanceSimulation(0.5);
+            autosave.Invoke(bootstrap, null);
+            var savedAt = bootstrap.SimulationTime;
+            Assert.That(disk.Data.ActiveWave.ClockTime, Is.EqualTo(savedAt));
+            Assert.That(bootstrap.PersistenceDiagnostic, Is.Null);
+
+            bootstrap.AdvanceSimulation(9);
+            autosave.Invoke(bootstrap, null);
+            Assert.That(disk.Data.ActiveWave.ClockTime, Is.EqualTo(savedAt));
+            bootstrap.AdvanceSimulation(1);
+            autosave.Invoke(bootstrap, null);
+            Assert.That(disk.Data.ActiveWave.ClockTime, Is.EqualTo(bootstrap.SimulationTime));
         }
 
         [Test]

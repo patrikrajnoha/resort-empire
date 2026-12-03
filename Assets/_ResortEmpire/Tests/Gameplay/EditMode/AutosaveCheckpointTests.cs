@@ -1,12 +1,50 @@
 using System;
+using System.IO;
+using System.Reflection;
 using NUnit.Framework;
 using ResortEmpire.Gameplay;
+using ResortEmpire.Gameplay.Integration;
 using ResortEmpire.Gameplay.Progression;
+using UnityEngine;
 
 namespace ResortEmpire.Gameplay.Tests
 {
     public sealed class AutosaveCheckpointTests
     {
+        [Test]
+        public void PeriodicCheckpointDefersToActiveWaveAutosaveAndStillSavesPausedWave()
+        {
+            var root = Path.Combine(Path.GetTempPath(), "resort-autosave-" + Guid.NewGuid().ToString("N"));
+            var owner = new GameObject("Autosave checkpoint test");
+            try
+            {
+                using var scope = ResortSaveLocation.Redirect(root);
+                var game = owner.AddComponent<ResortGameplayBootstrap>();
+                var disk = SaveSlotStorage.CreatePersistence(root, 1);
+                const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
+                var periodicSave = typeof(ResortGameplayBootstrap).GetMethod("RunPeriodicAutosave", flags);
+                var waveSave = typeof(ResortGameplayBootstrap).GetMethod("SaveActiveWaveIfDue", flags);
+                Assert.That(game.TryConfigureProgression(EconomyTestFixtures.Config(), disk), Is.True);
+                Assert.That(game.TryStartWave().Succeeded, Is.True);
+                game.AdvanceSimulation(20);
+
+                periodicSave.Invoke(game, null);
+                Assert.That(disk.Load().ActiveWave, Is.Null, "Only the in-wave scheduler should save an active wave.");
+                waveSave.Invoke(game, null);
+                Assert.That(disk.Load().ActiveWave.ClockTime, Is.EqualTo(20d));
+
+                game.AdvanceSimulation(5);
+                Assert.That(game.TryPauseWave().Succeeded, Is.True);
+                periodicSave.Invoke(game, null);
+                Assert.That(disk.Load().ActiveWave.ClockTime, Is.EqualTo(25d));
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(owner);
+                if (Directory.Exists(root)) Directory.Delete(root, true);
+            }
+        }
+
         [Test]
         public void OrdinaryActiveWaveCheckpointRestoresWithoutInterruptingSimulation()
         {

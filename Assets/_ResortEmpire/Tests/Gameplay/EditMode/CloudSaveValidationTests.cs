@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Reflection;
 using NUnit.Framework;
 using ResortEmpire.Gameplay.Integration;
 using ResortEmpire.Gameplay.Progression;
@@ -9,6 +10,60 @@ namespace ResortEmpire.Gameplay.Tests
 {
     public sealed class CloudSaveValidationTests
     {
+        [TestCase(true)]
+        [TestCase(false)]
+        public void RestartOnlyAcknowledgesPendingRestoreWhenItsBytesWereInstalled(bool installed)
+        {
+            const BindingFlags privateInstance = BindingFlags.Instance | BindingFlags.NonPublic;
+            const int slot = 2;
+            var root = Path.Combine(Path.GetTempPath(), "resort-cloud-restore-" + Guid.NewGuid().ToString("N"));
+            var owner = new GameObject("Interrupted cloud restore test");
+            try
+            {
+                using var scope = ResortSaveLocation.Redirect(root);
+                var disk = SaveSlotStorage.CreatePersistence(root, slot);
+                using (new ResortProgressionRuntime(EconomyTestFixtures.Config(), disk)) { }
+                var file = SaveSlotStorage.GetSlotPath(root, slot);
+                var oldHash = FirebaseTrackingService.CloudPayloadChecksum(File.ReadAllText(file));
+                var restoredSave = disk.Load();
+                restoredSave.Coins++;
+                var newHash = FirebaseTrackingService.CloudPayloadChecksum(JsonUtility.ToJson(restoredSave, true));
+
+                var serviceType = typeof(FirebaseTrackingService);
+                var stateType = serviceType.GetNestedType("State", BindingFlags.NonPublic);
+                var state = Activator.CreateInstance(stateType, true);
+                var previousRevision = Guid.NewGuid().ToString("N");
+                var restoredRevision = Guid.NewGuid().ToString("N");
+                ((string[])stateType.GetField("CloudHashes").GetValue(state))[slot - 1] = oldHash;
+                ((string[])stateType.GetField("CloudRevisions").GetValue(state))[slot - 1] = previousRevision;
+                ((string[])stateType.GetField("CloudAcknowledged").GetValue(state))[slot - 1] = previousRevision;
+                ((bool[])stateType.GetField("CloudSeen").GetValue(state))[slot - 1] = true;
+                stateType.GetField("RestoreSlot").SetValue(state, slot);
+                stateType.GetField("RestoreHash").SetValue(state, newHash);
+                stateType.GetField("RestoreRevision").SetValue(state, restoredRevision);
+                var outbox = Path.Combine(root, "firebase-tracking-outbox-v1.json");
+                File.WriteAllText(outbox, JsonUtility.ToJson(state));
+                if (installed) disk.Save(restoredSave);
+
+                var service = owner.AddComponent<FirebaseTrackingService>();
+                serviceType.GetMethod("Start", privateInstance).Invoke(service, null);
+
+                var recovered = JsonUtility.FromJson(File.ReadAllText(outbox), stateType);
+                Assert.That(stateType.GetField("RestoreSlot").GetValue(recovered), Is.EqualTo(0));
+                Assert.That(((string[])stateType.GetField("CloudHashes").GetValue(recovered))[slot - 1],
+                    Is.EqualTo(installed ? newHash : oldHash));
+                var expectedRevision = installed ? restoredRevision : previousRevision;
+                Assert.That(((string[])stateType.GetField("CloudRevisions").GetValue(recovered))[slot - 1], Is.EqualTo(expectedRevision));
+                Assert.That(((string[])stateType.GetField("CloudAcknowledged").GetValue(recovered))[slot - 1], Is.EqualTo(expectedRevision));
+                Assert.That(FirebaseTrackingService.CloudPayloadChecksum(File.ReadAllText(file)), Is.EqualTo(installed ? newHash : oldHash));
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(owner);
+                if (Directory.Exists(root)) Directory.Delete(root, true);
+            }
+        }
+
         [Test]
         public void ConflictedSlotDoesNotBlockOtherSlotsOrItsOwnEarlierOrder()
         {

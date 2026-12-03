@@ -65,7 +65,8 @@ namespace ResortEmpire.Gameplay.Integration
         private void ScanCloudSlots()
         {
             if (blocked || outboxWritePending || cloudOperation || state == null || identity == null
-                || string.IsNullOrEmpty(identity.AuthenticatedUid) || state.Owner != identity.AuthenticatedUid) return;
+                || state.RestoreSlot != 0 || string.IsNullOrEmpty(identity.AuthenticatedUid)
+                || state.Owner != identity.AuthenticatedUid) return;
             for (var slot = 1; slot <= SaveSlotStorage.SlotCount; slot++)
             {
               try
@@ -274,23 +275,65 @@ namespace ResortEmpire.Gameplay.Integration
         /// <summary>The caller must obtain explicit user confirmation before passing true.</summary>
         public Task RestoreCloudSaveAsync(int slot, bool userConfirmed) => DownloadCloudSlot(slot, true, userConfirmed);
 
-        private async Task DownloadCloudSlot(int slot, bool restore, bool userConfirmed)
+        internal Task<bool> RestoreCloudSaveFromMenuAsync(int slot, ProgressionConfig configuration, Func<bool> menuIsOpen) =>
+            DownloadCloudSlot(slot, true, true, configuration.Copy(), menuIsOpen);
+
+        private void RecoverRestoreIntent()
         {
-            if (slot < 1 || slot > 3 || state == null || blocked || outboxWritePending || cloudOperation || sending
+            if (state.RestoreSlot == 0) return;
+            if (state.RestoreSlot < 1 || state.RestoreSlot > SaveSlotStorage.SlotCount
+                || string.IsNullOrEmpty(state.RestoreHash) || !Guid.TryParseExact(state.RestoreRevision, "N", out _))
+                throw new InvalidDataException("Invalid pending cloud restore.");
+
+            var file = SaveSlotStorage.GetSlotPath(Path.GetDirectoryName(path), state.RestoreSlot);
+            string payload;
+            try { payload = File.ReadAllText(file, Encoding.UTF8); }
+            catch (FileNotFoundException) { payload = null; }
+            catch (DirectoryNotFoundException) { payload = null; }
+            FinishRestoreIntent(payload != null && CloudPayloadChecksum(payload) == state.RestoreHash);
+        }
+
+        private void FinishRestoreIntent(bool installed)
+        {
+            if (installed)
+            {
+                var index = state.RestoreSlot - 1;
+                state.CloudHashes[index] = state.RestoreHash;
+                state.CloudRevisions[index] = state.RestoreRevision;
+                state.CloudAcknowledged[index] = state.RestoreRevision;
+                state.CloudSeen[index] = true;
+            }
+            state.RestoreSlot = 0;
+            state.RestoreHash = null;
+            state.RestoreRevision = null;
+        }
+
+        private async Task<bool> DownloadCloudSlot(int slot, bool restore, bool userConfirmed,
+            ProgressionConfig menuConfiguration = null, Func<bool> menuIsOpen = null)
+        {
+            if (slot < 1 || slot > SaveSlotStorage.SlotCount || state == null || state.RestoreSlot != 0
+                || blocked || outboxWritePending || cloudOperation || sending
                 || identity == null || string.IsNullOrEmpty(identity.AuthenticatedUid) || state.Owner != identity.AuthenticatedUid)
-            { LastCloudError = "Identity or outbox is unavailable or busy."; Debug.LogWarning("[Cloud Save] Synchronization failed: " + LastCloudError); return; }
-            var game = FindAnyObjectByType<ResortGameplayBootstrap>();
-            if (game == null || !game.IsConfigured || game.ProgressionConfiguration == null)
-            { LastCloudError = "Open a configured Resort scene before validating or restoring a save."; Debug.LogWarning("[Cloud Save] " + LastCloudError); return; }
-            if (restore && (game.CurrentPhase != GamePhase.AWAITING_WAVE && game.CurrentPhase != GamePhase.WAVE_COMPLETE && game.CurrentPhase != GamePhase.UPGRADE))
-            { LastCloudError = "Restore is unavailable during an active wave."; Debug.LogWarning("[Cloud Save] " + LastCloudError); return; }
+            { LastCloudError = "Identity or outbox is unavailable or busy."; Debug.LogWarning("[Cloud Save] Synchronization failed: " + LastCloudError); return false; }
+            var fromMenu = menuConfiguration != null;
+            var game = fromMenu ? null : FindAnyObjectByType<ResortGameplayBootstrap>();
+            var configuration = menuConfiguration ?? game?.ProgressionConfiguration;
+            if (configuration == null || (restore && !CanRestoreInContext()))
+            {
+                LastCloudError = "Restore requires the Main Menu or a configured resort between waves.";
+                Debug.LogWarning("[Cloud Save] " + LastCloudError);
+                return false;
+            }
             LastCloudError = null;
             var uid = identity.AuthenticatedUid;
-            var slotPath = SaveSlotStorage.GetSlotPath(ResortSaveLocation.Root, slot);
+            var root = ResortSaveLocation.Root;
+            var slotPath = SaveSlotStorage.GetSlotPath(root, slot);
+            var restored = false;
             try
             {
                 ScanCloudSlots();
-                if (restore && (game.HasPendingTutorialSave || state.CloudPending.Exists(x => x.Slot == slot)))
+                if (restore && (outboxWritePending || game?.HasPendingTutorialSave == true
+                    || state.CloudPending.Exists(x => x.Slot == slot)))
                     throw new InvalidOperationException("Local changes are pending; restore has been blocked.");
                 cloudOperation = true;
                 var remote = await Firestore.Collection("players").Document(uid)
@@ -308,17 +351,17 @@ namespace ResortEmpire.Gameplay.Integration
                     || !remote.TryGetValue("checksum", out string checksum)
                     || !remote.TryGetValue("payload", out string payload))
                     throw new InvalidDataException("Cloud save metadata is invalid or the slot is deleted.");
-                var data = ValidateCloudPayload(payload, checksum, profile, game.ProgressionConfiguration);
+                var data = ValidateCloudPayload(payload, checksum, profile, configuration);
                 Debug.Log("[Cloud Save] Download successful (slot " + slot + ")");
-                if (!restore) return;
+                if (!restore) return true;
                 // Recheck local state after the network round trip; never overwrite unsaved or diverged work.
-                if (identity.AuthenticatedUid != uid || game == null || !game.IsConfigured || state.CloudPending.Exists(x => x.Slot == slot)
-                    || (game.CurrentPhase != GamePhase.AWAITING_WAVE && game.CurrentPhase != GamePhase.WAVE_COMPLETE && game.CurrentPhase != GamePhase.UPGRADE))
+                if (identity.AuthenticatedUid != uid || outboxWritePending || !CanRestoreInContext() || ResortSaveLocation.Root != root
+                    || state.CloudPending.Exists(x => x.Slot == slot))
                     throw new InvalidOperationException("Local state changed during download.");
-                var activeSlot = SaveSlotStorage.GetActiveSlot(ResortSaveLocation.Root);
-                if (!game.IsUsingLocalSaveSlot(ResortSaveLocation.Root, activeSlot))
+                var activeSlot = SaveSlotStorage.GetActiveSlot(root);
+                if (!fromMenu && !game.IsUsingLocalSaveSlot(root, activeSlot))
                     throw new InvalidOperationException("The active slot does not match the running gameplay save.");
-                var active = activeSlot == slot;
+                var active = !fromMenu && activeSlot == slot;
                 if (active && game.HasUnsavedProgressForCloudRestore())
                     throw new InvalidOperationException("Active gameplay contains unsaved progress.");
                 var existed = File.Exists(slotPath);
@@ -336,39 +379,56 @@ namespace ResortEmpire.Gameplay.Integration
                 if (!userConfirmed)
                 {
 #if UNITY_EDITOR
-                    if (!EditorUtility.DisplayDialog("Restore cloud save", "Restore slot " + slot + "? Existing local data will be backed up first.", "Restore", "Cancel")) return;
+                    if (!EditorUtility.DisplayDialog("Restore cloud save", "Restore slot " + slot + "? Existing local data will be backed up first.", "Restore", "Cancel")) return false;
 #else
                     throw new InvalidOperationException("Explicit player confirmation is required.");
 #endif
                 }
-                if (identity.AuthenticatedUid != uid || game == null || !game.IsConfigured || state.CloudPending.Exists(x => x.Slot == slot)
-                    || SaveSlotStorage.GetActiveSlot(ResortSaveLocation.Root) != activeSlot
-                    || !game.IsUsingLocalSaveSlot(ResortSaveLocation.Root, activeSlot)
+                if (identity.AuthenticatedUid != uid || outboxWritePending || !CanRestoreInContext() || ResortSaveLocation.Root != root
+                    || state.CloudPending.Exists(x => x.Slot == slot)
+                    || SaveSlotStorage.GetActiveSlot(root) != activeSlot
+                    || (!fromMenu && !game.IsUsingLocalSaveSlot(root, activeSlot))
                     || (active && game.HasUnsavedProgressForCloudRestore())
-                    || (game.CurrentPhase != GamePhase.AWAITING_WAVE && game.CurrentPhase != GamePhase.WAVE_COMPLETE && game.CurrentPhase != GamePhase.UPGRADE)
                     || File.Exists(slotPath) != existed
                     || (existed && CloudPayloadChecksum(File.ReadAllText(slotPath, Encoding.UTF8)) != state.CloudHashes[slot - 1]))
                     throw new InvalidOperationException("Local state changed during confirmation; restore cancelled.");
                 var backup = existed ? slotPath + ".cloud-backup-" + Guid.NewGuid().ToString("N") : null;
                 if (backup != null) File.Copy(slotPath, backup);
+                // Persist the intended revision before replacement so a restart can distinguish a restored save from a local edit.
+                state.RestoreSlot = slot;
+                state.RestoreHash = CloudPayloadChecksum(JsonUtility.ToJson(data, true));
+                state.RestoreRevision = revision;
+                Persist();
                 new JsonFileProgressionPersistence(slotPath).Save(data);
-                if (active && !game.TryReloadProgression(SaveSlotStorage.CreatePersistence(ResortSaveLocation.Root, slot)))
+                if (active && !game.TryReloadProgression(SaveSlotStorage.CreatePersistence(root, slot)))
                 {
                     var rollback = slotPath + ".rollback-" + Guid.NewGuid().ToString("N");
                     try { File.Copy(backup, rollback); File.Replace(rollback, slotPath, null); }
                     finally { if (File.Exists(rollback)) File.Delete(rollback); }
-                    game.TryReloadProgression(SaveSlotStorage.CreatePersistence(ResortSaveLocation.Root, slot));
+                    game.TryReloadProgression(SaveSlotStorage.CreatePersistence(root, slot));
                     throw new InvalidOperationException("The downloaded save could not be loaded; the original local save was restored.");
                 }
-                state.CloudHashes[slot - 1] = CloudPayloadChecksum(File.ReadAllText(slotPath, Encoding.UTF8));
-                state.CloudRevisions[slot - 1] = revision;
-                state.CloudAcknowledged[slot - 1] = revision;
-                state.CloudSeen[slot - 1] = true;
+                restored = true;
+                FinishRestoreIntent(true);
                 Persist();
                 Debug.Log("[Cloud Save] Restore successful (slot " + slot + ")");
+                return true;
             }
-            catch (Exception e) { LastCloudError = e.Message; Debug.LogWarning("[Cloud Save] Synchronization failed: " + e.Message); }
+            catch (Exception e)
+            {
+                LastCloudError = e.Message;
+                Debug.LogWarning(restored ? "[Cloud Save] Save restored; outbox update will be retried: " + e.Message
+                    : "[Cloud Save] Synchronization failed: " + e.Message);
+                return restored;
+            }
             finally { cloudOperation = false; }
+
+            bool CanRestoreInContext()
+            {
+                if (fromMenu) return menuIsOpen() && !GameSessionNavigator.IsTransitioning;
+                return game != null && game.IsConfigured && (game.CurrentPhase == GamePhase.AWAITING_WAVE
+                    || game.CurrentPhase == GamePhase.WAVE_COMPLETE || game.CurrentPhase == GamePhase.UPGRADE);
+            }
         }
 
 #if UNITY_EDITOR

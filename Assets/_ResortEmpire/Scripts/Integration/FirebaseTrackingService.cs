@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
-using System.Security.Cryptography;
 using System.Text;
 using Firebase.Firestore;
 using ResortEmpire.Gameplay.Progression;
@@ -20,6 +19,7 @@ namespace ResortEmpire.Gameplay.Integration
             public string Parent;
             public string Hash;
             public string SaveJson;
+            public bool Deleted;
             public bool Attempted;
             public bool Conflicted;
             public string ConflictingRevision;
@@ -41,6 +41,8 @@ namespace ResortEmpire.Gameplay.Integration
             public string[] CloudAcknowledged = new string[3];
             public bool[] CloudSeen = new bool[3];
             public List<CloudItem> CloudPending = new List<CloudItem>();
+            public int RestoreSlot;
+            public string RestoreHash, RestoreRevision;
         }
 
         [Serializable] private sealed class ProgressFingerprint
@@ -110,6 +112,7 @@ namespace ResortEmpire.Gameplay.Integration
                     || state.LastRevisions == null || state.LastRevisions.Length != 3)
                     throw new InvalidDataException("Invalid tracking outbox; original file preserved.");
                 InitializeCloudState();
+                RecoverRestoreIntent();
                 if (string.IsNullOrEmpty(state.DeviceId)) state.DeviceId = Guid.NewGuid().ToString("N");
                 if (string.IsNullOrEmpty(state.FirstPlayedUtc)) state.FirstPlayedUtc = DateTime.UtcNow.ToString("o");
                 state.Sessions = checked(state.Sessions + 1);
@@ -123,11 +126,11 @@ namespace ResortEmpire.Gameplay.Integration
         {
             if (blocked || state == null) return;
             var now = Time.realtimeSinceStartup;
-            if (outboxWritePending)
+            if (outboxWritePending || state.RestoreSlot != 0)
             {
                 if (now < nextOutboxRetryAt) return;
                 nextOutboxRetryAt = now + 5f;
-                try { Persist(); nextScan = 0f; nextSend = 0f; }
+                try { RecoverRestoreIntent(); Persist(); nextScan = 0f; nextSend = 0f; }
                 catch (Exception e) { Debug.LogWarning("[Firebase Tracking] Local outbox retry deferred: " + e.Message); }
                 return;
             }
@@ -154,7 +157,7 @@ namespace ResortEmpire.Gameplay.Integration
         private void OnApplicationPause(bool value)
         {
             if (state == null || blocked) return;
-            if (outboxWritePending) { paused = value; lastTick = Time.realtimeSinceStartup; return; }
+            if (outboxWritePending || state.RestoreSlot != 0) { paused = value; lastTick = Time.realtimeSinceStartup; return; }
             if (value && !paused) fractionalSeconds += Math.Max(0, Time.realtimeSinceStartup - lastTick);
             paused = value;
             lastTick = Time.realtimeSinceStartup;
@@ -190,16 +193,24 @@ namespace ResortEmpire.Gameplay.Integration
               try
               {
                 var savePath = SaveSlotStorage.GetSlotPath(ResortSaveLocation.Root, slot);
-                if (!File.Exists(savePath)) continue;
-                var json = File.ReadAllText(savePath, Encoding.UTF8);
-                var data = JsonUtility.FromJson<ProgressionSaveData>(json);
-                if (data == null || data.Version != 1 || string.IsNullOrEmpty(data.ProfileId)
-                    || data.Buildings == null || data.Workers == null || data.ClaimedRewardIds == null) continue;
-                string hash;
-                using (var sha = SHA256.Create()) hash = BitConverter.ToString(sha.ComputeHash(Encoding.UTF8.GetBytes(ProgressFingerprintJson(data)))).Replace("-", "");
                 var index = slot - 1;
+                string json;
+                try { json = File.ReadAllText(savePath, Encoding.UTF8); }
+                catch (FileNotFoundException) { json = null; }
+                catch (DirectoryNotFoundException) { json = null; }
+                var deleted = json == null;
+                if (deleted && string.IsNullOrEmpty(state.LastRevisions[index])) continue;
+                var hash = "deleted";
+                if (!deleted)
+                {
+                    var data = JsonUtility.FromJson<ProgressionSaveData>(json);
+                    if (data == null || data.Version != 1 || string.IsNullOrEmpty(data.ProfileId)
+                        || data.Buildings == null || data.Workers == null || data.ClaimedRewardIds == null) continue;
+                    hash = CloudPayloadChecksum(ProgressFingerprintJson(data));
+                }
                 if (state.LastHashes[index] == hash) continue;
-                var item = new Item { Slot = slot, Revision = Guid.NewGuid().ToString("N"), Parent = state.LastRevisions[index], Hash = hash, SaveJson = json };
+                var item = new Item { Slot = slot, Revision = Guid.NewGuid().ToString("N"), Parent = state.LastRevisions[index],
+                    Hash = hash, SaveJson = json, Deleted = deleted };
                 if (!sending && state.Pending.Count > 0 && !state.Pending[state.Pending.Count - 1].Attempted
                     && state.Pending[state.Pending.Count - 1].Slot == slot)
                 {
@@ -371,6 +382,11 @@ namespace ResortEmpire.Gameplay.Integration
         }
         private static Dictionary<string, object> Summary(Item item, string deviceId)
         {
+            if (item.Deleted)
+                return new Dictionary<string, object> {
+                    {"slot", item.Slot}, {"deleted", true}, {"revision", item.Revision}, {"parentRevision", item.Parent ?? ""},
+                    {"lastDeviceInstallationId", deviceId}, {"lastUpdated", FieldValue.ServerTimestamp}
+                };
             var d = JsonUtility.FromJson<ProgressionSaveData>(item.SaveJson);
             var buildings = new List<Dictionary<string, object>>();
             foreach (var b in d.Buildings) if (b.Level > 0) buildings.Add(new Dictionary<string, object> { {"id", b.BuildingId.ToString()}, {"level", b.Level} });

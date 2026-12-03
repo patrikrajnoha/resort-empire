@@ -9,7 +9,7 @@ namespace ResortEmpire.Gameplay.Integration
     /// <summary>One local checkpoint. A malformed save is reported, never silently reset.</summary>
     public sealed class JsonFileProgressionPersistence : IProgressionPersistence
     {
-        private readonly string path;
+        private string path;
         public string FilePath => path;
         public JsonFileProgressionPersistence(string path)
         {
@@ -64,6 +64,14 @@ namespace ResortEmpire.Gameplay.Integration
                 catch (IOException) { }
                 catch (UnauthorizedAccessException) { }
             }
+        }
+
+        internal void PromoteTo(string destination)
+        {
+            destination = Path.GetFullPath(destination);
+            if (File.Exists(destination)) File.Replace(path, destination, null);
+            else File.Move(path, destination);
+            path = destination;
         }
     }
 }
