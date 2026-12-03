@@ -45,6 +45,10 @@ namespace ResortEmpire.Gameplay.Integration
         private bool restarting = false;
         private int debugSimulationSpeed = 1;
 #endif
+        [Tooltip("Seconds between automatic progression checkpoints. Uses unscaled time.")]
+        [SerializeField, Min(1f)] private float autosaveIntervalSeconds = 60f;
+        private float nextAutosaveAt;
+        private bool autosaveInProgress;
         private bool applicationSuspended;
         private bool pausedByApplication;
 
@@ -188,6 +192,8 @@ namespace ResortEmpire.Gameplay.Integration
                 return;
             }
 #endif
+            RunPeriodicAutosave();
+
             if (!IsConfigured || !advanceSimulation || applicationSuspended)
                 return;
 
@@ -243,6 +249,42 @@ namespace ResortEmpire.Gameplay.Integration
         }
 #endif
 
+        private void RunPeriodicAutosave()
+        {
+            if (autosaveInProgress || !IsConfigured || progression == null || applicationSuspended
+                || Time.realtimeSinceStartup < nextAutosaveAt) return;
+            nextAutosaveAt = Time.realtimeSinceStartup + Mathf.Max(1f, autosaveIntervalSeconds);
+            if (!(progressionPersistence is JsonFileProgressionPersistence local)) return;
+            var activeSlot = SaveSlotStorage.GetActiveSlot(ResortSaveLocation.Root);
+            var activePath = Path.GetFullPath(SaveSlotStorage.GetSlotPath(ResortSaveLocation.Root, activeSlot));
+            if (!string.Equals(local.FilePath, activePath, StringComparison.OrdinalIgnoreCase))
+            {
+                Debug.LogWarning("[AutoSave] Deferred until safe checkpoint: active slot does not match the loaded save.", this);
+                return;
+            }
+            var active = CurrentPhase == GamePhase.WAVE_ACTIVE || CurrentPhase == GamePhase.WAVE_PAUSED;
+            if (CurrentPhase == GamePhase.WAVE_INCOMING || (active && !progression.CanSaveActiveWave))
+            {
+                Debug.Log("[AutoSave] Deferred until safe checkpoint", this);
+                return;
+            }
+            if (!progression.HasUnsavedProgress)
+            {
+                Debug.Log("[AutoSave] No changes detected", this);
+                return;
+            }
+            autosaveInProgress = true;
+            try
+            {
+                Debug.Log("[AutoSave] Saving active slot " + activeSlot, this);
+                if (progression.TrySaveProgress())
+                {
+                    Debug.Log("[AutoSave] Save successful", this);
+                }
+                else Debug.LogWarning("[AutoSave] Deferred until safe checkpoint: " + progression.LastCommandError, this);
+            }
+            finally { autosaveInProgress = false; }
+        }
         /// <summary>Also supports deterministic manual stepping in integration tests.</summary>
         public void AdvanceSimulation(double deltaSeconds)
         {
