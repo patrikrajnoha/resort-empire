@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "1068990549281",
+    "project_id": "resort-empire-896ca",
+    "storage_bucket": "resort-empire-896ca.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:1068990549281:android:7bc6011096b63ceaf70260",
+        "android_client_info": {
+          "package_name": "com.resortempire.game"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyCJhe9ZENis9FBKAS9BKhQEgBBEqqF_-B0"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
