@@ -45,11 +45,12 @@ namespace ResortEmpire.Gameplay.Integration
         private Func<bool> canLoadFromPause;
         private bool pauseLoad;
         private bool hasSafeAreaParent;
-        private Button newGameAction, loadAction, deleteAction;
+        private Button newGameAction, loadAction, deleteAction, restoreCloudAction;
+        private bool cloudRestorePending;
         private int selectedSlot = 1;
         private PendingAction pendingAction;
 
-        private enum PendingAction { None, Overwrite, Delete, Load }
+        private enum PendingAction { None, Overwrite, Delete, Load, RestoreCloud }
         public bool IsOpen => isOpen;
 
         public void Configure(Sprite panel, Sprite button, TMP_FontAsset font)
@@ -90,7 +91,7 @@ namespace ResortEmpire.Gameplay.Integration
 
         public void OpenFromMainMenu(ProgressionConfig config, Action closed)
         {
-            if (isOpen || GameSessionNavigator.IsTransitioning) return;
+            if (isOpen || cloudRestorePending || GameSessionNavigator.IsTransitioning) return;
             configuration = config;
             pauseLoad = false;
             onClosed = closed;
@@ -245,6 +246,15 @@ namespace ResortEmpire.Gameplay.Integration
             overlay.transform.Find("SaveActive").gameObject.SetActive(false);
             deleteAction = BindButton("Delete", RequestDelete);
             backAction = (RectTransform)BindButton("Back", Close).transform;
+            restoreCloudAction = Instantiate(loadAction, overlay.transform, false);
+            restoreCloudAction.name = "RestoreCloud";
+            restoreCloudAction.onClick = new Button.ButtonClickedEvent();
+            restoreCloudAction.onClick.AddListener(RequestCloudRestore);
+            restoreCloudAction.transform.SetSiblingIndex(loadAction.transform.GetSiblingIndex() + 1);
+            var restoreLabel = restoreCloudAction.GetComponentInChildren<TextMeshProUGUI>(true);
+            restoreLabel.text = "RESTORE CLOUD";
+            restoreLabel.enableAutoSizing = true;
+            restoreLabel.fontSizeMin = 16f;
             confirmButton = BindButton("Confirm", ConfirmPendingAction).gameObject;
             cancelConfirmationButton = BindButton("Cancel", CancelPendingAction).gameObject;
             confirmationCard = overlay.transform.Find("ConfirmationCard");
@@ -375,11 +385,61 @@ namespace ResortEmpire.Gameplay.Integration
             RefreshConfirmationButtons();
         }
 
+        private void RequestCloudRestore()
+        {
+            if (!CanAct() || pauseLoad || pendingAction != PendingAction.None) return;
+            var tracker = FindAnyObjectByType<FirebaseTrackingService>();
+            if (tracker == null)
+            {
+                message.text = "Cloud saves are unavailable.";
+                return;
+            }
+            if (HasCloudConflict(tracker, selectedSlot))
+            {
+                message.text = "Slot " + selectedSlot + " has a sync conflict. Both versions were kept.";
+                return;
+            }
+            pendingAction = PendingAction.RestoreCloud;
+            message.text = "Restore Slot " + selectedSlot + " from the cloud? Existing local data will be backed up first.";
+            RefreshConfirmationButtons();
+        }
+
+        private async void RestoreCloudSlot()
+        {
+            var tracker = FindAnyObjectByType<FirebaseTrackingService>();
+            if (tracker == null) { message.text = "Cloud saves are unavailable."; Refresh(); return; }
+            var slot = selectedSlot;
+            cloudRestorePending = true;
+            message.text = "Checking cloud save for Slot " + slot + "…";
+            RefreshConfirmationButtons();
+            var restored = false;
+            try
+            {
+                restored = await tracker.RestoreCloudSaveFromMenuAsync(slot, configuration,
+                    () => this != null && isOpen && !pauseLoad && selectedSlot == slot);
+            }
+            catch (Exception exception) { Debug.LogWarning("[Cloud Save] " + exception.Message, this); }
+            finally { cloudRestorePending = false; }
+            if (this == null || !isOpen) return;
+            message.text = restored ? "Slot " + slot + " restored from the cloud."
+                : HasCloudConflict(tracker, slot) ? "Slot " + slot + " has a sync conflict. Both versions were kept."
+                : "This cloud save could not be restored.";
+            Refresh();
+        }
+
+        private static bool HasCloudConflict(FirebaseTrackingService tracker, int slot) =>
+            tracker != null && tracker.TryGetCloudConflict(slot, out _, out _);
+
         private void ConfirmPendingAction()
         {
             if (!CanAct()) return;
             var action = pendingAction;
             pendingAction = PendingAction.None;
+            if (action == PendingAction.RestoreCloud)
+            {
+                RestoreCloudSlot();
+                return;
+            }
             if (action == PendingAction.Overwrite) ActivateNewSlot();
             if (action == PendingAction.Load)
             {
@@ -440,17 +500,19 @@ namespace ResortEmpire.Gameplay.Integration
             }
         }
 
-        private bool CanAct() => isOpen && !GameSessionNavigator.IsTransitioning && (!pauseLoad || canLoadFromPause());
+        private bool CanAct() => isOpen && !cloudRestorePending && !GameSessionNavigator.IsTransitioning && (!pauseLoad || canLoadFromPause());
         private static bool IsFileOperationError(Exception exception) => exception is IOException
             || exception is UnauthorizedAccessException || exception is ArgumentException || exception is InvalidOperationException;
 
         private void Refresh()
         {
             if (!isOpen) return;
+            var tracker = pauseLoad ? null : FindAnyObjectByType<FirebaseTrackingService>();
             for (var index = 0; index < slotLabels.Length; index++)
             {
                 var metadata = GetMetadata(index + 1);
                 var status = metadata.Status == SaveSlotStatus.Empty ? "Empty Slot" : metadata.Status == SaveSlotStatus.Corrupted ? "Corrupted Save" : "Saved Game";
+                if (HasCloudConflict(tracker, index + 1)) status += "  ·  Cloud conflict";
                 if (slotFaces[index] != null)
                 {
                     RefreshSlotCard(index, metadata, status);
@@ -465,13 +527,43 @@ namespace ResortEmpire.Gameplay.Integration
             }
             newGameAction.gameObject.SetActive(!pauseLoad);
             deleteAction.gameObject.SetActive(!pauseLoad);
-            if (confirmationCard != null)
+            restoreCloudAction.gameObject.SetActive(!pauseLoad);
+            if (!pauseLoad)
+            {
+                LayoutCloudActions();
+            }
+            else if (confirmationCard != null)
             {
                 var loadRect = (RectTransform)loadAction.transform;
                 loadRect.anchoredPosition = new Vector2(pauseLoad ? 155f : 153f, loadRect.anchoredPosition.y);
                 backAction.anchoredPosition = new Vector2(pauseLoad ? -155f : -459f, backAction.anchoredPosition.y);
             }
             RefreshConfirmationButtons();
+        }
+
+        private void LayoutCloudActions()
+        {
+            var styled = confirmationCard != null;
+            var step = styled ? 238f : 176f;
+            var hitWidth = styled ? 224f : 166f;
+            var faceWidth = styled ? 206f : 166f;
+            Place(backAction.GetComponent<Button>(), -2f * step);
+            Place(deleteAction, -step);
+            Place(loadAction, 0f);
+            Place(newGameAction, step);
+            Place(restoreCloudAction, 2f * step);
+
+            void Place(Button button, float x)
+            {
+                var rect = (RectTransform)button.transform;
+                rect.anchorMin = rect.anchorMax = rect.pivot = Vector2.one * .5f;
+                rect.anchoredPosition = new Vector2(x, styled ? -247f : -244f);
+                rect.SetSizeWithCurrentAnchors(RectTransform.Axis.Horizontal, hitWidth);
+                var face = (RectTransform)rect.Find("Face");
+                if (face == null) return;
+                face.SetSizeWithCurrentAnchors(RectTransform.Axis.Horizontal, faceWidth);
+                ((RectTransform)face.Find("Label")).SetSizeWithCurrentAnchors(RectTransform.Axis.Horizontal, faceWidth - 14f);
+            }
         }
 
         public static readonly Color UnselectedSlotColor = new Color(.94f, .89f, .76f);
@@ -506,19 +598,23 @@ namespace ResortEmpire.Gameplay.Integration
                 if (visible)
                 {
                     confirmationMessage.text = message.text;
-                    confirmationTitle.text = pendingAction == PendingAction.Load ? "UNSAVED PROGRESS"
+                    confirmationTitle.text = pendingAction == PendingAction.RestoreCloud ? "RESTORE CLOUD SAVE?"
+                        : pendingAction == PendingAction.Load ? "UNSAVED PROGRESS"
                         : pendingAction == PendingAction.Delete ? "DELETE SAVE?" : "NEW GAME";
-                    confirmCaption.text = pendingAction == PendingAction.Load ? "SAVE & LOAD"
+                    confirmCaption.text = pendingAction == PendingAction.RestoreCloud ? "RESTORE"
+                        : pendingAction == PendingAction.Load ? "SAVE & LOAD"
                         : pendingAction == PendingAction.Delete ? "DELETE" : "START NEW";
                 }
             }
             if (!isOpen) return;
             var selected = GetMetadata(selectedSlot);
-            newGameAction.interactable = !visible;
-            deleteAction.interactable = !visible && !selected.IsActive && selected.Status != SaveSlotStatus.Empty;
-            loadAction.interactable = !visible && selected.Status == SaveSlotStatus.Occupied;
+            var idle = !visible && !cloudRestorePending;
+            newGameAction.interactable = idle;
+            deleteAction.interactable = idle && !selected.IsActive && selected.Status != SaveSlotStatus.Empty;
+            loadAction.interactable = idle && selected.Status == SaveSlotStatus.Occupied;
+            restoreCloudAction.interactable = idle;
             for (var slot = 1; slot <= slotLabels.Length; slot++)
-                overlay.transform.Find("Slot" + slot).GetComponent<Button>().interactable = !visible;
+                overlay.transform.Find("Slot" + slot).GetComponent<Button>().interactable = idle;
         }
 
         private UnityEngine.UI.Button CreateButton(string name, Transform parent, Vector2 anchorMin, Vector2 anchorMax, Vector2 pivot, Vector2 size, Vector2 position)

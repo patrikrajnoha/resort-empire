@@ -35,6 +35,7 @@ namespace ResortEmpire.Gameplay.Integration
             var owner = new GameObject("Firebase Initialization Service");
             DontDestroyOnLoad(owner);
             instance = owner.AddComponent<FirebaseInitializationService>();
+            owner.AddComponent<FirebaseTrackingService>();
         }
 
         private void Start() => TryStartInitialization();
