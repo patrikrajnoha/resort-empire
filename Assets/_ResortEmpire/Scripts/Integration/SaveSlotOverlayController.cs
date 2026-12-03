@@ -28,6 +28,17 @@ namespace ResortEmpire.Gameplay.Integration
         private GameObject confirmButton;
         private GameObject cancelConfirmationButton;
         private readonly TextMeshProUGUI[] slotLabels = new TextMeshProUGUI[SaveSlotStorage.SlotCount];
+        private readonly Image[] slotFaces = new Image[SaveSlotStorage.SlotCount];
+        private readonly TextMeshProUGUI[] slotStates = new TextMeshProUGUI[SaveSlotStorage.SlotCount];
+        private readonly TextMeshProUGUI[] slotMetrics = new TextMeshProUGUI[SaveSlotStorage.SlotCount];
+        private readonly TextMeshProUGUI[] slotValues = new TextMeshProUGUI[SaveSlotStorage.SlotCount];
+        private readonly TextMeshProUGUI[] slotDates = new TextMeshProUGUI[SaveSlotStorage.SlotCount];
+        private readonly GameObject[] slotCoinIcons = new GameObject[SaveSlotStorage.SlotCount];
+        private readonly GameObject[] slotValueIcons = new GameObject[SaveSlotStorage.SlotCount];
+        private Transform confirmationCard;
+        private TextMeshProUGUI confirmationTitle, confirmationMessage, confirmCaption;
+        private GameObject confirmationShade;
+        private RectTransform backAction;
         private ResortGameplayBootstrap bootstrap;
         private ProgressionConfig configuration;
         private Action onClosed;
@@ -178,7 +189,7 @@ namespace ResortEmpire.Gameplay.Integration
                 ? CreateElement("SaveSlotsBackdrop", transform, Vector2.zero, Vector2.one, Vector2.one * 0.5f, Vector2.zero)
                 : existingBackdrop.gameObject;
             if (!backdrop.TryGetComponent<Image>(out var blocker)) blocker = backdrop.AddComponent<Image>();
-            blocker.color = Color.clear;
+            if (existingBackdrop == null) blocker.color = Color.clear;
             blocker.raycastTarget = true;
             blocker.canvasRenderer.cullTransparentMesh = false;
             backdrop.transform.SetAsFirstSibling();
@@ -208,9 +219,24 @@ namespace ResortEmpire.Gameplay.Integration
                 var slot = index + 1;
                 var button = BindButton("Slot" + slot, () => SelectSlot(slot));
                 var labels = button.GetComponentsInChildren<TextMeshProUGUI>(true);
-                slotLabels[index] = labels[labels.Length - 1];
-                for (var label = 0; label < labels.Length - 1; label++)
-                    labels[label].gameObject.SetActive(false);
+                var face = button.transform.Find("Face");
+                if (face != null)
+                {
+                    slotFaces[index] = face.GetComponent<Image>();
+                    slotLabels[index] = face.Find("SlotTitle").GetComponent<TextMeshProUGUI>();
+                    slotStates[index] = face.Find("State").GetComponent<TextMeshProUGUI>();
+                    slotMetrics[index] = face.Find("WaveAndCoins").GetComponent<TextMeshProUGUI>();
+                    slotValues[index] = face.Find("Value").GetComponent<TextMeshProUGUI>();
+                    slotDates[index] = face.Find("SavedAt").GetComponent<TextMeshProUGUI>();
+                    slotCoinIcons[index] = face.Find("CoinsIcon").gameObject;
+                    slotValueIcons[index] = face.Find("ValueIcon").gameObject;
+                }
+                else
+                {
+                    slotLabels[index] = labels[labels.Length - 1];
+                    for (var label = 0; label < labels.Length - 1; label++)
+                        labels[label].gameObject.SetActive(false);
+                }
             }
 
             BindButton("CloseX", Close);
@@ -218,9 +244,17 @@ namespace ResortEmpire.Gameplay.Integration
             loadAction = BindButton("Load", LoadSelected);
             overlay.transform.Find("SaveActive").gameObject.SetActive(false);
             deleteAction = BindButton("Delete", RequestDelete);
-            BindButton("Back", Close);
+            backAction = (RectTransform)BindButton("Back", Close).transform;
             confirmButton = BindButton("Confirm", ConfirmPendingAction).gameObject;
             cancelConfirmationButton = BindButton("Cancel", CancelPendingAction).gameObject;
+            confirmationCard = overlay.transform.Find("ConfirmationCard");
+            if (confirmationCard != null)
+            {
+                confirmationShade = overlay.transform.Find("ConfirmationShade").gameObject;
+                confirmationTitle = confirmationCard.Find("DialogTitle").GetComponent<TextMeshProUGUI>();
+                confirmationMessage = confirmationCard.Find("DialogMessage").GetComponent<TextMeshProUGUI>();
+                confirmCaption = confirmButton.GetComponentInChildren<TextMeshProUGUI>(true);
+            }
         }
 
         private Button BindButton(string name, UnityAction action)
@@ -418,6 +452,11 @@ namespace ResortEmpire.Gameplay.Integration
             {
                 var metadata = GetMetadata(index + 1);
                 var status = metadata.Status == SaveSlotStatus.Empty ? "Empty Slot" : metadata.Status == SaveSlotStatus.Corrupted ? "Corrupted Save" : "Saved Game";
+                if (slotFaces[index] != null)
+                {
+                    RefreshSlotCard(index, metadata, status);
+                    continue;
+                }
                 var saved = metadata.Status == SaveSlotStatus.Occupied
                     ? $"\nWave {metadata.CurrentWave}   ·   {metadata.Coins} Coins   ·   Resort Value {metadata.ResortValue}\n"
                         + metadata.LastSavedUtc.ToLocalTime().ToString("g") : string.Empty;
@@ -427,7 +466,32 @@ namespace ResortEmpire.Gameplay.Integration
             }
             newGameAction.gameObject.SetActive(!pauseLoad);
             deleteAction.gameObject.SetActive(!pauseLoad);
+            if (confirmationCard != null)
+            {
+                var loadRect = (RectTransform)loadAction.transform;
+                loadRect.anchoredPosition = new Vector2(pauseLoad ? 155f : 153f, loadRect.anchoredPosition.y);
+                backAction.anchoredPosition = new Vector2(pauseLoad ? -155f : -459f, backAction.anchoredPosition.y);
+            }
             RefreshConfirmationButtons();
+        }
+
+        public static readonly Color UnselectedSlotColor = new Color(.94f, .89f, .76f);
+
+        private void RefreshSlotCard(int index, SaveSlotMetadata metadata, string status)
+        {
+            var selected = selectedSlot == index + 1;
+            var occupied = metadata.Status == SaveSlotStatus.Occupied;
+            slotFaces[index].color = selected ? new Color(.82f, .88f, .82f) : UnselectedSlotColor;
+            slotLabels[index].text = occupied ? $"SLOT {metadata.SlotNumber}  ·  WAVE {metadata.CurrentWave}" : $"SLOT {metadata.SlotNumber}";
+            slotStates[index].text = (metadata.IsActive ? "ACTIVE  ·  " : "")
+                + (selected ? "SELECTED  ·  " : "") + status;
+            slotStates[index].color = metadata.Status == SaveSlotStatus.Corrupted
+                ? new Color(.68f, .20f, .12f) : new Color(.22f, .31f, .27f);
+            slotMetrics[index].text = occupied ? $"{metadata.Coins:N0} Coins" : "";
+            slotValues[index].text = occupied ? $"Resort Value {metadata.ResortValue:N0}" : "";
+            slotDates[index].text = occupied ? metadata.LastSavedUtc.ToLocalTime().ToString("d MMM yyyy") + "\n" + metadata.LastSavedUtc.ToLocalTime().ToString("t") : "";
+            slotCoinIcons[index].SetActive(occupied);
+            slotValueIcons[index].SetActive(occupied);
         }
 
         private void RefreshConfirmationButtons()
@@ -435,6 +499,20 @@ namespace ResortEmpire.Gameplay.Integration
             var visible = pendingAction != PendingAction.None;
             if (confirmButton != null) confirmButton.SetActive(visible);
             if (cancelConfirmationButton != null) cancelConfirmationButton.SetActive(visible);
+            if (confirmationCard != null)
+            {
+                confirmationCard.gameObject.SetActive(visible);
+                confirmationShade.SetActive(visible);
+                message.gameObject.SetActive(!visible);
+                if (visible)
+                {
+                    confirmationMessage.text = message.text;
+                    confirmationTitle.text = pendingAction == PendingAction.Load ? "UNSAVED PROGRESS"
+                        : pendingAction == PendingAction.Delete ? "DELETE SAVE?" : "NEW GAME";
+                    confirmCaption.text = pendingAction == PendingAction.Load ? "SAVE & LOAD"
+                        : pendingAction == PendingAction.Delete ? "DELETE" : "START NEW";
+                }
+            }
             if (!isOpen) return;
             var selected = GetMetadata(selectedSlot);
             newGameAction.interactable = !visible;
