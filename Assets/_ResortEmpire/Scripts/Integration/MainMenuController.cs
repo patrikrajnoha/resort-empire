@@ -188,16 +188,11 @@ namespace ResortEmpire.Gameplay.Integration
 
         private void StartNewGame()
         {
-            if (!MainMenuSaves.TryCreateNewGame(ResortSaveLocation.Root, summary.NewGameSlot.SlotNumber, economy.CreateRuntimeConfig(), out var error))
+            if (!GameSessionNavigator.TryStartNewGame(ResortSaveLocation.Root, summary.NewGameSlot.SlotNumber,
+                economy.CreateRuntimeConfig(), out var error))
             {
                 Refresh();
                 Fail(error);
-                return;
-            }
-            if (!GameSessionNavigator.TryEnterGameplay())
-            {
-                Refresh();
-                Fail("The resort could not be opened. Please try again.");
                 return;
             }
             UpdateMessage();

@@ -420,9 +420,8 @@ namespace ResortEmpire.Gameplay.Integration
             if (!CanAct() || pauseLoad) return;
             try
             {
-                if (!GameSessionNavigator.CanEnterGameplay) { message.text = "The resort cannot be opened."; return; }
-                if (MainMenuSaves.TryCreateNewGame(ResortSaveLocation.Root, selectedSlot, configuration, out var error, false))
-                    EnterSelectedSlot();
+                if (GameSessionNavigator.TryStartNewGame(ResortSaveLocation.Root, selectedSlot, configuration, out var error))
+                    Close();
                 else message.text = error;
             }
             catch (Exception exception) when (IsFileOperationError(exception))
