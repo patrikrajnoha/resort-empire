@@ -83,7 +83,8 @@ namespace ResortEmpire.Gameplay.Integration
         /// Writes a fresh checkpoint into <paramref name="slotNumber"/> through the canonical runtime and makes it
         /// the active slot. Any previous content of that slot is replaced; callers confirm that with the player first.
         /// </summary>
-        public static bool TryCreateNewGame(string root, int slotNumber, ProgressionConfig configuration, out string error)
+        public static bool TryCreateNewGame(string root, int slotNumber, ProgressionConfig configuration, out string error,
+            bool makeActive = true)
         {
             if (configuration == null) throw new ArgumentNullException(nameof(configuration));
             try
@@ -91,7 +92,7 @@ namespace ResortEmpire.Gameplay.Integration
                 var slotFile = new JsonFileProgressionPersistence(SaveSlotStorage.GetSlotPath(root, slotNumber));
                 // The runtime saves the new game it creates, so the checkpoint has the normal schema and profile ID.
                 using (new ResortProgressionRuntime(configuration, new FreshGamePersistence(slotFile))) { }
-                SaveSlotStorage.SetActiveSlot(root, slotNumber);
+                if (makeActive) SaveSlotStorage.SetActiveSlot(root, slotNumber);
                 error = null;
                 return true;
             }

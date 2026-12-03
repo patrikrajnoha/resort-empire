@@ -30,21 +30,51 @@ namespace ResortEmpire.Gameplay.Integration
         private static string pendingMenuMessage;
 
         public static bool IsTransitioning { get; private set; }
+        public static bool CanEnterGameplay => !IsTransitioning && host.CanLoad(GameplayScene);
         public static bool CanReturnToMainMenu => !IsTransitioning && host.CanLoad(MainMenuScene);
 
         /// <summary>Sets <paramref name="slotNumber"/> active, then loads gameplay, which opens the active slot.</summary>
         public static bool TryContinue(string root, int slotNumber)
         {
-            if (IsTransitioning || !host.CanLoad(GameplayScene)) return false;
-            SaveSlotStorage.SetActiveSlot(root, slotNumber);
-            return TryEnterGameplay();
+            if (!CanEnterGameplay) return false;
+            var previousSlot = SaveSlotStorage.GetActiveSlot(root);
+            var previousTimeScale = Time.timeScale;
+            if (previousSlot != slotNumber) SaveSlotStorage.SetActiveSlot(root, slotNumber);
+            var loadStarted = false;
+            try
+            {
+                loadStarted = Begin(GameplayScene) && host.TryLoad(GameplayScene, () =>
+                {
+                    var failure = host.FindGameplayFailure();
+                    if (failure != null) RestorePreviousSlot();
+                    VerifyGameplay(failure);
+                });
+                return loadStarted;
+            }
+            finally
+            {
+                if (!loadStarted)
+                {
+                    IsTransitioning = false;
+                    Time.timeScale = previousTimeScale;
+                    RestorePreviousSlot();
+                }
+            }
+
+            void RestorePreviousSlot()
+            {
+                if (previousSlot == slotNumber) return;
+                try { SaveSlotStorage.SetActiveSlot(root, previousSlot); }
+                catch (System.IO.IOException exception) { Debug.LogWarning(exception.Message); }
+                catch (UnauthorizedAccessException exception) { Debug.LogWarning(exception.Message); }
+            }
         }
 
         /// <summary>Loads gameplay for the active slot.</summary>
         public static bool TryEnterGameplay()
         {
             if (!Begin(GameplayScene)) return false;
-            if (host.TryLoad(GameplayScene, VerifyGameplay)) return true;
+            if (host.TryLoad(GameplayScene, () => VerifyGameplay(host.FindGameplayFailure()))) return true;
             IsTransitioning = false;
             return false;
         }
@@ -86,9 +116,8 @@ namespace ResortEmpire.Gameplay.Integration
             return true;
         }
 
-        private static void VerifyGameplay()
+        private static void VerifyGameplay(string failure)
         {
-            var failure = host.FindGameplayFailure();
             IsTransitioning = false;
             if (failure == null) return;
             Debug.LogWarning("Returning to the Main Menu: " + failure);
