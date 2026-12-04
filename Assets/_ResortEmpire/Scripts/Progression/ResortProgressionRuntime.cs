@@ -107,11 +107,17 @@ namespace ResortEmpire.Gameplay.Progression
         public event Action<IReadOnlyList<BuildingStateSnapshot>> BuildingsChanged;
         public event Action<WaveResult> WaveResultReady;
 
-#if UNITY_EDITOR || DEVELOPMENT_BUILD || UNITY_ANDROID
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
         public bool TryDebugAddResources(int coins, int energy) => Execute(() =>
         {
             if (coins < 0 || energy < 0 || (coins == 0 && energy == 0)) return Reject("Amount must be positive.");
             if (!ResourceManager.TryCalculate(Resources, coins, energy, 0, out var next)) return Reject("Resource limit exceeded.");
+            // ClaimedWaves excludes the current reward until the claim is committed.
+            var reserved = calculator.MaximumRemainingRewards(TotalWaves - ClaimedWaves);
+            if (coins > 0 && next.Coins > int.MaxValue - reserved.Coins)
+                return Reject($"Reserve space for remaining wave rewards. Add at most {Math.Max(0, int.MaxValue - reserved.Coins - Resources.Coins)} Coins.");
+            if (energy > 0 && next.Energy > int.MaxValue - reserved.Energy)
+                return Reject($"Reserve space for remaining wave rewards. Add at most {Math.Max(0, int.MaxValue - reserved.Energy - Resources.Energy)} Energy.");
             resources.Apply(next);
             Publish(ResourcesChanged, next);
             return true;
@@ -497,7 +503,24 @@ namespace ResortEmpire.Gameplay.Progression
             return true;
         }
 
-#if UNITY_EDITOR || DEVELOPMENT_BUILD || UNITY_ANDROID
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+        public static ProgressionSaveData CreateDebugWavePreset(ProgressionConfig config, int wave)
+        {
+            if (wave < 1 || wave > config.BaseDemand.Length)
+                throw new ArgumentOutOfRangeException(nameof(wave));
+
+            var preset = CreateNewGame(config);
+            preset.Tutorial = TutorialMilestone.Skipped;
+            preset.ClaimedWaves = wave - 1;
+            // Close the reward ledger for skipped waves without crediting their rewards.
+            for (var skippedWave = 1; skippedWave < wave; skippedWave++)
+                preset.ClaimedRewardIds.Add(RewardId(preset.ProfileId, skippedWave));
+            if (wave > 1)
+                foreach (var building in preset.Buildings)
+                    if (building.Level > 0) building.LastBaseDemand = config.BaseDemand[wave - 2];
+            return preset;
+        }
+
         public bool TryDebugSetBuildingLevel(BuildingId? id, int level) => Execute(() =>
         {
             if (level < 1 || level > 3 || level > config.Capacities.Length)

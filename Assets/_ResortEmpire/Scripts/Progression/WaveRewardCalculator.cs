@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 
 namespace ResortEmpire.Gameplay.Progression
 {
@@ -125,8 +126,7 @@ namespace ResortEmpire.Gameplay.Progression
             }
             var satisfaction = perfect ? 100 : Math.Max(config.WaveFloor, Math.Min(100, weightedScore / weightTotal));
             var stars = CalculateStars(satisfaction);
-            // Decimal avoids a binary floating-point artifact reducing an exact integer coin award by one.
-            var coins = decimal.Floor((decimal)records.Count * config.CoinsPerUnit * (decimal)config.CoinMultipliers[stars - 1]);
+            var coins = CalculateCoinAward(records.Count, config.CoinMultipliers[stars - 1]);
             if (coins > int.MaxValue) throw new OverflowException("Wave reward exceeds the wallet range.");
             return new WaveResultData
             {
@@ -136,5 +136,17 @@ namespace ResortEmpire.Gameplay.Progression
                 Waiting = new List<BuildingWaitData>(waits.Values).ToArray()
             };
         }
+
+        // Decimal avoids a binary floating-point artifact reducing an exact integer coin award by one.
+        private decimal CalculateCoinAward(long servedUnits, double multiplier) =>
+            decimal.Floor((decimal)servedUnits * config.CoinsPerUnit * (decimal)multiplier);
+
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+        internal (long Coins, long Energy) MaximumRemainingRewards(int remainingWaves)
+        {
+            var maxCoins = (long)CalculateCoinAward(config.MaximumWaveDemand, config.CoinMultipliers.Max());
+            return (maxCoins * remainingWaves, (long)config.EnergyRewards.Max() * remainingWaves);
+        }
+#endif
     }
 }

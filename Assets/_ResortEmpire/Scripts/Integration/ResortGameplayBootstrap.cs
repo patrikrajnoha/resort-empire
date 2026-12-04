@@ -7,9 +7,6 @@ using ResortEmpire.Gameplay.Staff;
 using ResortEmpire.Gameplay.Waves;
 using ResortEmpire.Gameplay.Progression;
 using UnityEngine;
-#if UNITY_EDITOR || DEVELOPMENT_BUILD
-using UnityEngine.SceneManagement;
-#endif
 
 namespace ResortEmpire.Gameplay.Integration
 {
@@ -43,8 +40,8 @@ namespace ResortEmpire.Gameplay.Integration
         private bool runtimeInitialized;
         private ResortProgressionRuntime progression;
         private IProgressionPersistence progressionPersistence;
-#if UNITY_EDITOR || DEVELOPMENT_BUILD || UNITY_ANDROID
-        private bool restarting = false;
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+        private int debugPresetWave;
         private int debugSimulationSpeed = 1;
 #endif
         [Tooltip("Seconds between automatic progression checkpoints. Uses unscaled time.")]
@@ -189,26 +186,30 @@ namespace ResortEmpire.Gameplay.Integration
         private void Update()
         {
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
-            if (restarting) return;
             if (!DebugModalState.BlocksInput && (Keyboard.current?.rKey.wasPressedThisFrame == true))
             {
-                RestartGame();
+                var result = IsDebugSession ? TryDebugSelectWave(1, reset: true)
+                    : ResortGameplayCommandResult.Rejected("Open a QA wave preset before resetting.");
+                if (!result.Succeeded) Debug.LogWarning(result.Message, this);
                 return;
             }
 #endif
             RunPeriodicAutosave();
+            AdvanceFrame(Time.deltaTime);
+        }
 
+        private void AdvanceFrame(float deltaSeconds)
+        {
             if (!IsConfigured || !advanceSimulation || applicationSuspended)
                 return;
 
             if (CurrentPhase != GamePhase.WAVE_INCOMING && CurrentPhase != GamePhase.WAVE_ACTIVE)
                 return;
 
-            var deltaSeconds = Time.deltaTime;
             if (deltaSeconds <= 0f)
                 return;
 
-#if UNITY_EDITOR || DEVELOPMENT_BUILD || UNITY_ANDROID
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
             AdvanceSimulation((double)deltaSeconds * debugSimulationSpeed);
 #else
             AdvanceSimulation(deltaSeconds);
@@ -229,44 +230,6 @@ namespace ResortEmpire.Gameplay.Integration
                 Debug.LogWarning("[Wave Autosave] " + progression.LastCommandError, this);
             activeWaveAutosaveFailed = !saved;
         }
-
-#if UNITY_EDITOR || DEVELOPMENT_BUILD
-        private void RestartGame()
-        {
-            var scene = gameObject.scene;
-            if (!IsConfigured || progression == null || applicationSuspended || !scene.IsValid()
-                || scene.buildIndex < 0 || !Application.CanStreamedLevelBeLoaded(scene.buildIndex))
-            {
-                Debug.LogError("Cannot reset: gameplay is unavailable or the scene is not in Build Settings.", this);
-                return;
-            }
-
-            if (!(progressionPersistence is JsonFileProgressionPersistence slotPersistence))
-            {
-                Debug.LogError("Cannot reset: the active save slot cannot be verified.", this);
-                return;
-            }
-
-            var activeSlot = SaveSlotStorage.GetActiveSlot(ResortSaveLocation.Root);
-            var activePath = Path.GetFullPath(SaveSlotStorage.GetSlotPath(ResortSaveLocation.Root, activeSlot));
-            if (!string.Equals(slotPersistence.FilePath, activePath, StringComparison.OrdinalIgnoreCase))
-            {
-                Debug.LogError("Cannot reset: the loaded save does not match the active slot.", this);
-                return;
-            }
-
-            restarting = true;
-            if (!progression.TryPrepareNewGame())
-            {
-                restarting = false;
-                Debug.LogError(progression.LastCommandError ?? "Cannot save a fresh game.", this);
-                return;
-            }
-            advanceSimulation = false;
-            Time.timeScale = 1f;
-            SceneManager.LoadScene(scene.buildIndex);
-        }
-#endif
 
         private void RunPeriodicAutosave()
         {
@@ -313,9 +276,6 @@ namespace ResortEmpire.Gameplay.Integration
 
         private void OnApplicationPause(bool paused)
         {
-#if UNITY_EDITOR || DEVELOPMENT_BUILD
-            if (restarting) return;
-#endif
             if (applicationSuspended == paused) return;
             applicationSuspended = paused;
             if (!IsConfigured) return;
@@ -337,9 +297,6 @@ namespace ResortEmpire.Gameplay.Integration
 
         private void OnApplicationQuit()
         {
-#if UNITY_EDITOR || DEVELOPMENT_BUILD
-            if (restarting) return;
-#endif
             if (progression?.CanSaveActiveWave == true)
                 progression.TrySaveProgress();
             else if (HasPendingTutorialSave)
@@ -359,29 +316,7 @@ namespace ResortEmpire.Gameplay.Integration
             try
             {
                 var next = new ResortProgressionRuntime(config, persistence);
-                progressionPersistence = persistence;
-                progressionConfig = config.Copy();
-                progression = next;
-                gameState = next.State;
-                simulationClock = next.Clock;
-                nextActiveWaveAutosaveTime = simulationClock.CurrentTime + ActiveWaveAutosaveInterval;
-                activeWaveAutosaveFailed = false;
-                workerManager = next.Workers;
-                waveManager = next.Waves;
-                // A checkpoint can restore an active wave before the scene has
-                // registered any listeners. Wait for the player to resume it.
-                IsAwaitingWaveResume = gameState.CurrentState == GamePhase.WAVE_ACTIVE
-                    && waveManager.TryPauseWave();
-                runtimeInitialized = true;
-                configurationDiagnostic = null;
-                gameState.StateChanged += HandleStateChanged;
-                workerManager.AssignmentChanged += HandleWorkerAssignmentChanged;
-                waveManager.NeedCompleted += HandleNeedCompleted;
-                waveManager.WaveCompleted += HandleWaveCompleted;
-                progression.ResourcesChanged += HandleResourcesChanged;
-                progression.BuildingsChanged += HandleBuildingsChanged;
-                progression.WaveResultReady += HandleWaveResultReady;
-                progression.WorkerAssignmentChanged += HandleWorkerAssignmentChanged;
+                BindProgression(config, persistence, next);
                 return true;
             }
             catch (Exception exception) when (IsConfigurationFailure(exception))
@@ -389,6 +324,35 @@ namespace ResortEmpire.Gameplay.Integration
                 SetUnconfigured("Gameplay configuration failed: " + exception.Message);
                 return false;
             }
+        }
+
+        private void BindProgression(ProgressionConfig config, IProgressionPersistence persistence, ResortProgressionRuntime next)
+        {
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+            debugPresetWave = 0;
+            debugSimulationSpeed = 1;
+#endif
+            progressionPersistence = persistence;
+            progressionConfig = config.Copy();
+            progression = next;
+            gameState = next.State;
+            simulationClock = next.Clock;
+            nextActiveWaveAutosaveTime = simulationClock.CurrentTime + ActiveWaveAutosaveInterval;
+            activeWaveAutosaveFailed = false;
+            workerManager = next.Workers;
+            waveManager = next.Waves;
+            // A restored active checkpoint waits for the player to resume it.
+            IsAwaitingWaveResume = gameState.CurrentState == GamePhase.WAVE_ACTIVE && waveManager.TryPauseWave();
+            runtimeInitialized = true;
+            configurationDiagnostic = null;
+            gameState.StateChanged += HandleStateChanged;
+            workerManager.AssignmentChanged += HandleWorkerAssignmentChanged;
+            waveManager.NeedCompleted += HandleNeedCompleted;
+            waveManager.WaveCompleted += HandleWaveCompleted;
+            progression.ResourcesChanged += HandleResourcesChanged;
+            progression.BuildingsChanged += HandleBuildingsChanged;
+            progression.WaveResultReady += HandleWaveResultReady;
+            progression.WorkerAssignmentChanged += HandleWorkerAssignmentChanged;
         }
 
         /// <summary>Rebinds the canonical runtime to a selected persistence slot between gameplay sessions.</summary>
@@ -552,18 +516,76 @@ namespace ResortEmpire.Gameplay.Integration
         public ResortGameplayCommandResult TryMarkIslandTutorialTip(IslandTutorialTip tip) =>
             ProgressionCommand(() => progression.TryMarkIslandTutorialTip(tip));
 
-#if UNITY_EDITOR || DEVELOPMENT_BUILD || UNITY_ANDROID
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+        public bool IsDebugSession => progressionPersistence is DebugSessionPersistence;
+        public int DebugSimulationSpeed => debugSimulationSpeed;
         public bool DebugTutorialEnabled { get; internal set; } = true;
 
         public ResortGameplayCommandResult TryDebugAddResources(int coins, int energy) =>
-            ProgressionCommand(() => progression.TryDebugAddResources(coins, energy));
+            DebugProgressionCommand(() => progression.TryDebugAddResources(coins, energy));
 
         internal ResortGameplayCommandResult TryDebugSetBuildingLevel(BuildingId? building, int level) =>
-            ProgressionCommand(() => progression.TryDebugSetBuildingLevel(building, level));
+            DebugProgressionCommand(() => progression.TryDebugSetBuildingLevel(building, level));
         internal ResortGameplayCommandResult TryDebugUnlockAvailableBuildings() =>
-            ProgressionCommand(progression == null ? null : progression.TryDebugUnlockAvailableBuildings);
+            DebugProgressionCommand(() => progression.TryDebugUnlockAvailableBuildings());
         internal ResortGameplayCommandResult TryDebugResetWorkers() =>
-            ProgressionCommand(progression == null ? null : progression.TryDebugResetWorkers);
+            DebugProgressionCommand(() => progression.TryDebugResetWorkers());
+
+        private ResortGameplayCommandResult DebugProgressionCommand(Func<bool> command) =>
+            IsDebugSession ? ProgressionCommand(command) : DebugSessionRequired();
+
+        private static ResortGameplayCommandResult DebugSessionRequired() =>
+            ResortGameplayCommandResult.Rejected("Select a wave to start an isolated QA session.");
+
+        internal ResortGameplayCommandResult TryDebugSelectWave(int wave, bool reset = false)
+        {
+            if (!IsConfigured || progression == null)
+                return ResortGameplayCommandResult.Unavailable("No active gameplay session.");
+            if (wave < 1 || wave > TotalWaves)
+                return ResortGameplayCommandResult.Rejected($"Wave must be between 1 and {TotalWaves}.");
+            if (CurrentPhase != GamePhase.AWAITING_WAVE || applicationSuspended
+                || GameSessionNavigator.IsTransitioning || DebugModalState.SaveSlotsOpen)
+                return ResortGameplayCommandResult.Rejected("Select a wave while awaiting the next wave. Close Save Manager first.");
+            if (!IsDebugSession && progression.HasUnsavedProgress)
+                return ResortGameplayCommandResult.Rejected("Save the current resort before starting a QA session.");
+            if (!reset && IsDebugSession && debugPresetWave == wave && CompletedWaves == wave - 1)
+                return ResortGameplayCommandResult.Success($"QA Wave {wave} is already selected.");
+
+            var config = progressionConfig;
+            var preset = ResortProgressionRuntime.CreateDebugWavePreset(config, wave);
+            var persistence = new DebugSessionPersistence(preset);
+            var next = new ResortProgressionRuntime(config, persistence);
+            DisposeRuntimeSubscriptions();
+            BindProgression(config, persistence, next);
+            debugPresetWave = wave;
+            Notify(ResourcesChanged, Resources);
+            Notify(BuildingsChanged, Buildings);
+            return ResortGameplayCommandResult.Success(
+                $"QA Wave {wave} is ready. This temporary resort starts with the default buildings, Workers and balances. Skipped rewards were not paid.");
+        }
+
+        internal ResortGameplayCommandResult TryDebugStartNextWave()
+        {
+            if (!IsDebugSession) return DebugSessionRequired();
+            if (applicationSuspended || Time.timeScale <= 0f)
+                return ResortGameplayCommandResult.Rejected("Resume gameplay before starting the wave.");
+            if (CurrentPhase == GamePhase.UPGRADE)
+            {
+                var advance = TryContinueAfterResults();
+                if (!advance.Succeeded) return advance;
+            }
+            return TryStartWave();
+        }
+
+        private sealed class DebugSessionPersistence : IProgressionPersistence
+        {
+            private ProgressionSaveData checkpoint;
+
+            public DebugSessionPersistence(ProgressionSaveData preset) => Save(preset);
+            public ProgressionSaveData Load() => checkpoint.Copy();
+            public void Save(ProgressionSaveData data) => checkpoint = data.Copy();
+        }
+
         internal string DebugCheckpointStatus => progression?.DebugCheckpointStatus ?? "Unavailable";
         internal int? DebugActiveSlot
         {
@@ -579,6 +601,7 @@ namespace ResortEmpire.Gameplay.Integration
 
         internal ResortGameplayCommandResult TryDebugSetSimulationSpeed(int multiplier)
         {
+            if (!IsDebugSession) return DebugSessionRequired();
             if (multiplier < 1 || multiplier > 3)
                 return ResortGameplayCommandResult.Rejected("Speed must be 1, 2 or 3.");
             debugSimulationSpeed = multiplier;
@@ -587,7 +610,8 @@ namespace ResortEmpire.Gameplay.Integration
 
         internal ResortGameplayCommandResult TryDebugCompleteWave()
         {
-            if (progression == null || applicationSuspended || restarting
+            if (!IsDebugSession) return DebugSessionRequired();
+            if (applicationSuspended || Time.timeScale <= 0f
                 || (CurrentPhase != GamePhase.WAVE_INCOMING && CurrentPhase != GamePhase.WAVE_ACTIVE))
                 return ResortGameplayCommandResult.Rejected("Start or resume a wave first.");
             // Use the same deterministic arrival, service and completion path as normal play.

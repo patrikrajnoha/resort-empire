@@ -56,10 +56,7 @@ namespace ResortEmpire.Gameplay.UI
         private SaveSlotOverlayController saveManager;
         private Button saveGameButton, loadGameButton;
         private Vector2 warningPosition;
-        private static bool developerMode;
-
-        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
-        private static void ResetDeveloperMode() => developerMode = false;
+        private bool developerMode;
 
         private float previousTimeScale = 1f;
 
@@ -319,12 +316,6 @@ namespace ResortEmpire.Gameplay.UI
         {
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
             if (!isPaused || !settingsPanel.activeInHierarchy || saveManager?.IsOpen == true) return;
-            if (developerMode)
-            {
-                developerMode = false;
-                RefreshSaveActions();
-                return;
-            }
             var debugPanel = FindAnyObjectByType<DebugModePanel>();
 
             if (debugPanel == null)
@@ -345,7 +336,7 @@ namespace ResortEmpire.Gameplay.UI
         {
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
             return developerMode && isPaused && pausePanel.activeInHierarchy && !confirmingExit
-                && !GameSessionNavigator.IsTransitioning && gameplay != null && gameplay.IsConfigured;
+                && !GameSessionNavigator.IsTransitioning && gameplay != null && gameplay.IsConfigured && !gameplay.IsDebugSession;
 #else
             return false;
 #endif
@@ -413,6 +404,13 @@ namespace ResortEmpire.Gameplay.UI
                 return;
             }
 
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+            if (gameplay != null && gameplay.IsDebugSession)
+            {
+                ReturnToMainMenu();
+                return;
+            }
+#endif
             if (gameplay != null && gameplay.IsConfigured)
             {
                 var result = gameplay.TrySaveProgress();
@@ -448,15 +446,14 @@ namespace ResortEmpire.Gameplay.UI
 
         private void ReturnToMainMenu()
         {
-            if (!GameSessionNavigator.TryReturnToMainMenu())
-            {
-                // Keep the simulation frozen if navigation fails.
-                Time.timeScale = 0f;
+            if (GameSessionNavigator.TryReturnToMainMenu())
+                return;
 
-                titleText.text = "NAVIGATION FAILED";
+            // Keep the simulation frozen if navigation fails.
+            Time.timeScale = 0f;
+            titleText.text = "NAVIGATION FAILED";
 
-                ShowWarning("Could not open the Main Menu.");
-            }
+            ShowWarning("Could not open the Main Menu.");
         }
 
         private void ShowWarning(string message)

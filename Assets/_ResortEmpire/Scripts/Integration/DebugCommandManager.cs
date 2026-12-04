@@ -1,4 +1,4 @@
-#if UNITY_EDITOR || DEVELOPMENT_BUILD || UNITY_ANDROID
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -11,8 +11,8 @@ namespace ResortEmpire.Gameplay.Integration
     {
         private readonly ResortGameplayBootstrap game;
         private readonly ITestingPresetAdapter presets;
-        private readonly Dictionary<string, (string Syntax, string Description, Func<string[], string> Run)> commands =
-            new Dictionary<string, (string, string, Func<string[], string>)>(StringComparer.OrdinalIgnoreCase);
+        private readonly Dictionary<string, (string Syntax, string Description, Func<string[], ResortGameplayCommandResult> Run)> commands =
+            new Dictionary<string, (string, string, Func<string[], ResortGameplayCommandResult>)>(StringComparer.OrdinalIgnoreCase);
 
         public DebugCommandManager(ResortGameplayBootstrap game, ITestingPresetAdapter presets = null)
         {
@@ -24,64 +24,78 @@ namespace ResortEmpire.Gameplay.Integration
             Register("set_building_level", "<building_id> <1-3>", "Set one owned building level.", a => SetLevel(a, true));
             Register("unlock_all", "", "Construct currently eligible buildings.", a => InSession(() =>
                 Report(game.TryDebugUnlockAvailableBuildings(), "Eligible buildings constructed.")), 0);
-            Register("wave_status", "", "Show wave and checkpoint state.", _ => InSession(WaveStatus), 0);
-            Register("next_wave", "", "Start the next wave after claiming any prior reward.", _ => InSession(NextWave), 0);
-            Register("set_wave", "<number>", "Unavailable until validated wave presets exist.", _ =>
-                "set_wave is unavailable: no validated wave presets are configured.", 1);
+            Register("wave_status", "", "Show wave and checkpoint state.", _ =>
+                InSession(() => ResortGameplayCommandResult.Success(WaveStatus())), 0);
+            Register("next_wave", "", "Start the next QA wave after claiming any prior reward.", _ => InSession(() =>
+                Report(game.TryDebugStartNextWave(), "Next QA wave started.")), 0);
+            Register("set_wave", "<1-8>", "Open a temporary QA preset before the selected wave.", SetWave, 1);
             Register("complete_wave", "", "Simulate the current wave to its result.", _ => InSession(() =>
                 Report(game.TryDebugCompleteWave(), "Wave complete. Claim its reward normally.")), 0);
             Register("set_workers_max", "", "Check the current staffing limit.", _ => InSession(() =>
-                $"All {game.CurrentWorkerAssignments.Count} available workers are assigned. One owned building remains vacant."), 0);
+                ResortGameplayCommandResult.Success(
+                    $"All {game.CurrentWorkerAssignments.Count} available workers are assigned. One owned building remains vacant.")), 0);
             Register("reset_workers", "", "Restore default worker assignments.", _ => InSession(() =>
                 Report(game.TryDebugResetWorkers(), "Default worker assignments restored.")), 0);
             Register("game_speed", "<1-3>", "Set the wave simulation speed.", Speed);
-            Register("game_status", "", "Show the resort and active save slot.", _ => InSession(GameStatus), 0);
+            Register("game_status", "", "Show the resort and active save slot.", _ =>
+                InSession(() => ResortGameplayCommandResult.Success(GameStatus())), 0);
             Register("load_preset", "<name>", "Load a configured testing preset.", Preset);
             Register("help", "[page]", "List command syntax and descriptions.", Help);
         }
 
-        private void Register(string name, string parameters, string description, Func<string[], string> run, int? argumentCount = null)
+        private void Register(string name, string parameters, string description,
+            Func<string[], ResortGameplayCommandResult> run, int? argumentCount = null)
         {
             var syntax = string.IsNullOrEmpty(parameters) ? name : name + " " + parameters;
             commands.Add(name, (syntax, description, args =>
-                argumentCount.HasValue && args.Length != argumentCount.Value + 1 ? "Usage: " + syntax : run(args)));
+                argumentCount.HasValue && args.Length != argumentCount.Value + 1
+                    ? ResortGameplayCommandResult.Rejected("Usage: " + syntax) : run(args)));
         }
-        public string Execute(string line)
+
+        public string Execute(string line) => ExecuteResult(line).Message;
+
+        public ResortGameplayCommandResult ExecuteResult(string line)
         {
             try
             {
                 var args = (line ?? "").Split((char[])null, StringSplitOptions.RemoveEmptyEntries);
-                if (args.Length == 0 || !commands.TryGetValue(args[0], out var command)) return "Unknown command.";
+                if (args.Length == 0 || !commands.TryGetValue(args[0], out var command))
+                    return ResortGameplayCommandResult.Rejected("Unknown command.");
                 return command.Run(args);
             }
-            catch (Exception e) { return "Command failed: " + e.Message; }
-        }
-        private string Add(string[] args, bool coins)
-        {
-            if (args.Length != 2 || !int.TryParse(args[1], out var amount) || amount <= 0) return "Enter a positive integer amount.";
-            if (game == null || !game.IsConfigured || game.ProgressionConfiguration == null) return "No active gameplay session.";
-            var result = game.TryDebugAddResources(coins ? amount : 0, coins ? 0 : amount);
-            return result.Succeeded ? "Successfully added " + amount + (coins ? " Coins." : " Energy.") : result.Message;
-        }
-        private string InSession(Func<string> run)
-        {
-            return game == null || !game.IsConfigured || game.TotalWaves == 0 ? "No active gameplay session." : run();
+            catch (Exception e) { return ResortGameplayCommandResult.Unavailable("Command failed: " + e.Message); }
         }
 
-        private static string Report(ResortGameplayCommandResult result, string success) =>
-            result.Succeeded ? success : result.Message;
+        private ResortGameplayCommandResult Add(string[] args, bool coins)
+        {
+            if (args.Length != 2 || !int.TryParse(args[1], out var amount) || amount <= 0)
+                return ResortGameplayCommandResult.Rejected("Enter a positive integer amount.");
+            return InSession(() => Report(game.TryDebugAddResources(coins ? amount : 0, coins ? 0 : amount),
+                "Successfully added " + amount + (coins ? " Coins." : " Energy.")));
+        }
 
-        private string SetLevel(string[] args, bool single)
+        private ResortGameplayCommandResult InSession(Func<ResortGameplayCommandResult> run)
+        {
+            return game == null || !game.IsConfigured || game.TotalWaves == 0
+                ? ResortGameplayCommandResult.Unavailable("No active gameplay session.") : run();
+        }
+
+        private static ResortGameplayCommandResult Report(ResortGameplayCommandResult result, string success) =>
+            result.Succeeded ? ResortGameplayCommandResult.Success(success) : result;
+
+        private ResortGameplayCommandResult SetLevel(string[] args, bool single)
         {
             if (args.Length != (single ? 3 : 2) || !int.TryParse(args[args.Length - 1], out var level)
                 || level < 1 || level > 3)
-                return single ? "Usage: set_building_level <building_id> <1-3>" : "Usage: set_buildings_level <1-3>";
+                return ResortGameplayCommandResult.Rejected(single
+                    ? "Usage: set_building_level <building_id> <1-3>" : "Usage: set_buildings_level <1-3>");
             BuildingId? target = null;
             if (single)
             {
                 var name = Enum.GetNames(typeof(BuildingId)).FirstOrDefault(id =>
                     string.Equals(id, args[1], StringComparison.OrdinalIgnoreCase));
-                if (name == null) return "Unknown building. Use Reception, Restaurant, BeachBar, Pool or Bungalows.";
+                if (name == null)
+                    return ResortGameplayCommandResult.Rejected("Unknown building. Use Reception, Restaurant, BeachBar, Pool or Bungalows.");
                 target = (BuildingId)Enum.Parse(typeof(BuildingId), name);
             }
             return InSession(() => Report(game.TryDebugSetBuildingLevel(target, level),
@@ -93,23 +107,21 @@ namespace ResortEmpire.Gameplay.Integration
             var wave = game.CurrentWaveResult?.WaveId ?? (game.CurrentPhase == GamePhase.AWAITING_WAVE
                 ? game.NextWaveForecast.WaveId : game.CurrentWaveSnapshot?.WaveId ?? 0);
             var label = wave > 0 ? wave.ToString() : "None remaining";
-            return $"Wave: {label} ({game.CurrentPhase})\nClaimed: {game.CompletedWaves}/{game.TotalWaves}\nCheckpoint: {game.DebugCheckpointStatus}";
+            var progress = game.IsDebugSession ? "Prior waves accounted for" : "Claimed";
+            return $"Wave: {label} ({game.CurrentPhase})\n{progress}: {game.CompletedWaves}/{game.TotalWaves}\nCheckpoint: {game.DebugCheckpointStatus}";
         }
 
-        private string NextWave()
+        private ResortGameplayCommandResult SetWave(string[] args)
         {
-            if (game.CurrentPhase == GamePhase.UPGRADE)
-            {
-                var advance = game.TryContinueAfterResults();
-                if (!advance.Succeeded) return advance.Message;
-            }
-            return Report(game.TryStartWave(), "Next wave started.");
+            if (!int.TryParse(args[1], out var wave))
+                return ResortGameplayCommandResult.Rejected("Enter a whole wave number from 1 to 8.");
+            return InSession(() => game.TryDebugSelectWave(wave));
         }
 
-        private string Speed(string[] args)
+        private ResortGameplayCommandResult Speed(string[] args)
         {
             if (args.Length != 2 || !int.TryParse(args[1], out var speed) || speed < 1 || speed > 3)
-                return "Usage: game_speed <1-3>";
+                return ResortGameplayCommandResult.Rejected("Usage: game_speed <1-3>");
             return InSession(() => Report(game.TryDebugSetSimulationSpeed(speed), $"Wave simulation: {speed}x."));
         }
 
@@ -117,26 +129,35 @@ namespace ResortEmpire.Gameplay.Integration
         {
             var owned = string.Join(", ", game.Buildings.Where(b => b.IsOwned).Select(b => $"{b.BuildingId} Lv{b.Level}"));
             var workers = string.Join(", ", game.CurrentWorkerAssignments.Select(w => $"#{w.WorkerId}: {w.BuildingId}"));
-            return $"Coins: {game.Resources.Coins} | Energy: {game.Resources.Energy} | Slot: {game.DebugActiveSlot?.ToString() ?? "Unavailable"}"
+            var session = game.IsDebugSession ? "Temporary QA session" : $"Slot: {game.DebugActiveSlot?.ToString() ?? "Unavailable"}";
+            return $"Coins: {game.Resources.Coins} | Energy: {game.Resources.Energy} | {session} | {game.DebugSimulationSpeed}x"
                 + $"\n{WaveStatus()}\nBuildings: {owned}\nWorkers: {workers}";
         }
 
-        private string Help(string[] args)
+        private ResortGameplayCommandResult Help(string[] args)
         {
             const int perPage = 3;
             var pages = (commands.Count + perPage - 1) / perPage;
             var page = 1;
             if (args.Length > 2 || (args.Length == 2 && !int.TryParse(args[1], out page)) || page < 1 || page > pages)
-                return $"Usage: help <1-{pages}>";
+                return ResortGameplayCommandResult.Rejected($"Usage: help <1-{pages}>");
             var entries = commands.Values.Skip((page - 1) * perPage).Take(perPage);
-            return $"Help {page}/{pages} (type help <page>)\n"
-                + string.Join("\n", entries.Select(entry => entry.Syntax + " — " + entry.Description));
+            return ResortGameplayCommandResult.Success($"Help {page}/{pages} (type help <page>)\n"
+                + string.Join("\n", entries.Select(entry => entry.Syntax + " — " + entry.Description)));
         }
-        private string Preset(string[] args)
+
+        private ResortGameplayCommandResult Preset(string[] args)
         {
-            if (args.Length != 2) return "Usage: load_preset <name>";
-            if (presets == null) return "Testing preset system unavailable.";
-            presets.TryLoad(args[1], out var message); return message;
+            if (args.Length != 2) return ResortGameplayCommandResult.Rejected("Usage: load_preset <name>");
+            if (presets == null)
+                return ResortGameplayCommandResult.Unavailable("No named preset adapter is configured. Use set_wave <1-8>.");
+            return InSession(() =>
+            {
+                if (!game.IsDebugSession || game.CurrentPhase != GamePhase.AWAITING_WAVE)
+                    return ResortGameplayCommandResult.Rejected("Load named presets between waves in an isolated QA session.");
+                return presets.TryLoad(args[1], out var message)
+                    ? ResortGameplayCommandResult.Success(message) : ResortGameplayCommandResult.Rejected(message);
+            });
         }
     }
 }

@@ -1,15 +1,19 @@
-using UnityEngine.InputSystem;
-#if UNITY_EDITOR || DEVELOPMENT_BUILD || UNITY_ANDROID
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+using System;
 using TMPro;
-using UnityEngine;
-using UnityEngine.UI;
+using UnityEngine.InputSystem;
 using UnityEngine.SceneManagement;
+using UnityEngine.UI;
+#endif
+using UnityEngine;
 
 namespace ResortEmpire.Gameplay.Integration
 {
     [DefaultExecutionOrder(-1000)]
     public sealed class DebugModePanel : MonoBehaviour
     {
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+        public const bool IsAvailable = true;
         public GameObject panel;
         public GameObject modalOverlay;
         public TMP_InputField input;
@@ -19,6 +23,13 @@ namespace ResortEmpire.Gameplay.Integration
         private ResortGameplayBootstrap gameplay;
         private TextMeshProUGUI tutorialLabel;
         private DebugCommandManager commands;
+        private BuildingId? selectedBuilding = BuildingId.Reception;
+        private string resourceAmount;
+        public bool IsQaSession => gameplay != null && gameplay.IsDebugSession;
+        public int Coins => gameplay != null ? gameplay.Resources.Coins : 0;
+        public int Energy => gameplay != null ? gameplay.Resources.Energy : 0;
+        public event Action<ResortGameplayCommandResult> CommandFinished;
+
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.BeforeSceneLoad)]
         private static void RegisterInstaller()
         {
@@ -72,7 +83,7 @@ namespace ResortEmpire.Gameplay.Integration
             else if ((Keyboard.current?.f9Key.wasPressedThisFrame == true)) SetOpen(!panel.activeSelf);
             else if (panel.activeSelf && (Keyboard.current?.escapeKey.wasPressedThisFrame == true)) SetOpen(false);
         }
-        internal void Close() => SetOpen(false);
+        public void Close() => SetOpen(false);
 
         public void OpenFromSettings()
         {
@@ -80,12 +91,40 @@ namespace ResortEmpire.Gameplay.Integration
                 SetOpen(true);
         }
 
+        public void SelectWave(int wave) => Run($"set_wave {wave}");
+        public void SelectBuilding(int buildingId)
+        {
+            if (!Enum.IsDefined(typeof(BuildingId), buildingId))
+            {
+                selectedBuilding = null;
+                Publish(ResortGameplayCommandResult.Rejected("Choose a valid building."));
+                return;
+            }
+            selectedBuilding = (BuildingId)buildingId;
+        }
+
+        public void SetSelectedBuildingLevel(int level)
+        {
+            if (selectedBuilding.HasValue) Run($"set_building_level {selectedBuilding} {level}");
+            else Publish(ResortGameplayCommandResult.Rejected("Choose a valid building."));
+        }
+        public void SetAllOwnedBuildingLevels(int level) => Run($"set_buildings_level {level}");
+        public void SetSimulationSpeed(int speed) => Run($"game_speed {speed}");
+        public void SetResourceAmount(string amount) => resourceAmount = amount;
+        public void AddCoins() => Run($"add_coins {resourceAmount}");
+        public void AddEnergy() => Run($"add_energy {resourceAmount}");
+        public void ShowStatus() => Run("game_status");
+
         private void SetOpen(bool open)
         {
             DebugModalState.SetOpen(open);
             modalOverlay.SetActive(open);
             panel.SetActive(open);
-            if (open) RefreshTutorialLabel();
+            if (open)
+            {
+                RefreshTutorialLabel();
+                ShowStatus();
+            }
             if (!open && input != null) input.DeactivateInputField();
         }
 
@@ -106,7 +145,19 @@ namespace ResortEmpire.Gameplay.Integration
         }
 
         private void OnDisable() { DebugModalState.SetOpen(false); }
-        private void Run(string command) { output.text = commands.Execute(command); }
+        private void Run(string command)
+        {
+            if (commands != null) Publish(commands.ExecuteResult(command));
+        }
+
+        private void Publish(ResortGameplayCommandResult result)
+        {
+            output.text = result.Message;
+            CommandFinished?.Invoke(result);
+        }
+#else
+        public const bool IsAvailable = false;
+        private void OnEnable() => gameObject.SetActive(false);
+#endif
     }
 }
-#endif

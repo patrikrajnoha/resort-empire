@@ -18,6 +18,7 @@ namespace ResortEmpire.Gameplay.Integration
 
         public static event Action<int?> Changed;
 
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
         public static void SetLevel(int level)
         {
             level = Mathf.Clamp(level, 1, 3);
@@ -36,6 +37,7 @@ namespace ResortEmpire.Gameplay.Integration
             CurrentLevel = null;
             Changed?.Invoke(null);
         }
+#endif
     }
 
     [DisallowMultipleComponent]
