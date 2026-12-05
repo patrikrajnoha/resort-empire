@@ -11,13 +11,16 @@ namespace ResortEmpire.Gameplay.Integration
     {
         private readonly ResortGameplayBootstrap game;
         private readonly ITestingPresetAdapter presets;
+        private readonly Action<string> copyToClipboard;
         private readonly Dictionary<string, (string Syntax, string Description, Func<string[], ResortGameplayCommandResult> Run)> commands =
             new Dictionary<string, (string, string, Func<string[], ResortGameplayCommandResult>)>(StringComparer.OrdinalIgnoreCase);
 
-        public DebugCommandManager(ResortGameplayBootstrap game, ITestingPresetAdapter presets = null)
+        public DebugCommandManager(ResortGameplayBootstrap game, ITestingPresetAdapter presets = null,
+            Func<ResortGameplayCommandResult> togglePerformanceMetrics = null, Action<string> copyToClipboard = null)
         {
             this.game = game;
             this.presets = presets;
+            this.copyToClipboard = copyToClipboard;
             Register("add_coins", "<amount>", "Add Coins.", a => Add(a, true));
             Register("add_energy", "<amount>", "Add Energy.", a => Add(a, false));
             Register("set_buildings_level", "<1-3>", "Set all owned building levels.", a => SetLevel(a, false));
@@ -29,14 +32,16 @@ namespace ResortEmpire.Gameplay.Integration
             Register("next_wave", "", "Start the next QA wave after claiming any prior reward.", _ => InSession(() =>
                 Report(game.TryDebugStartNextWave(), "Next QA wave started.")), 0);
             Register("set_wave", "<1-8>", "Open a temporary QA preset before the selected wave.", SetWave, 1);
-            Register("complete_wave", "", "Simulate the current wave to its result.", _ => InSession(() =>
-                Report(game.TryDebugCompleteWave(), "Wave complete. Claim its reward normally.")), 0);
+            Register("complete_wave", "[on_resume]", "Simulate the current wave to its result.", CompleteWave);
+            Register("wave_report", "[copy]", "Show the last QA wave result or copy it as JSON.", WaveReport);
             Register("set_workers_max", "", "Check the current staffing limit.", _ => InSession(() =>
                 ResortGameplayCommandResult.Success(
                     $"All {game.CurrentWorkerAssignments.Count} available workers are assigned. One owned building remains vacant.")), 0);
             Register("reset_workers", "", "Restore default worker assignments.", _ => InSession(() =>
                 Report(game.TryDebugResetWorkers(), "Default worker assignments restored.")), 0);
             Register("game_speed", "<1-3>", "Set the wave simulation speed.", Speed);
+            Register("fps", "", "Toggle the live FPS and Android memory readout.", _ =>
+                togglePerformanceMetrics?.Invoke() ?? ResortGameplayCommandResult.Unavailable("Performance readout unavailable."), 0);
             Register("game_status", "", "Show the resort and active save slot.", _ =>
                 InSession(() => ResortGameplayCommandResult.Success(GameStatus())), 0);
             Register("load_preset", "<name>", "Load a configured testing preset.", Preset);
@@ -116,6 +121,45 @@ namespace ResortEmpire.Gameplay.Integration
             if (!int.TryParse(args[1], out var wave))
                 return ResortGameplayCommandResult.Rejected("Enter a whole wave number from 1 to 8.");
             return InSession(() => game.TryDebugSelectWave(wave));
+        }
+
+        private ResortGameplayCommandResult CompleteWave(string[] args)
+        {
+            if (args.Length == 1) return InSession(() => game.TryDebugCompleteWave());
+            if (args.Length == 2 && string.Equals(args[1], "on_resume", StringComparison.OrdinalIgnoreCase))
+                return InSession(() => game.TryDebugCompleteWave(onResume: true));
+            return ResortGameplayCommandResult.Rejected("Usage: complete_wave [on_resume]");
+        }
+
+        private ResortGameplayCommandResult WaveReport(string[] args)
+        {
+            var copy = args.Length == 2 && string.Equals(args[1], "copy", StringComparison.OrdinalIgnoreCase);
+            if (args.Length != 1 && !copy) return ResortGameplayCommandResult.Rejected("Usage: wave_report [copy]");
+            return InSession(() => ShowWaveReport(copy));
+        }
+
+        private ResortGameplayCommandResult ShowWaveReport(bool copy)
+        {
+            if (!game.IsDebugSession)
+                return ResortGameplayCommandResult.Rejected("Select a wave to start an isolated QA session.");
+            var report = game.DebugLastWaveReport;
+            if (report == null)
+                return ResortGameplayCommandResult.Rejected("Finish a wave in this QA session first.");
+            var result = report.Result;
+            if (copy)
+            {
+                if (copyToClipboard == null)
+                    return ResortGameplayCommandResult.Unavailable("Clipboard unavailable.");
+                copyToClipboard(report.ToJson());
+                return ResortGameplayCommandResult.Success($"Wave {result.WaveId} JSON copied.");
+            }
+
+            var header = FormattableString.Invariant(
+                $"Wave {result.WaveId} | {result.ServedUnits} served | {result.Satisfaction:F1}% | {result.Stars}/5 stars");
+            var rewards = $"Rewards: {result.Rewards.Coins} Coins, {result.Rewards.Energy} Energy, {result.Rewards.ResortValue} Resort Value";
+            var waits = result.Waiting.OrderByDescending(wait => wait.TotalWait).Select(wait => FormattableString.Invariant(
+                $"{wait.BuildingId}: {wait.ServedUnits} served · avg {wait.AverageWait:F1}s · max {wait.MaxWait:F1}s · capacity {wait.CapacityWait:F1}s · unstaffed {wait.UnstaffedWait:F1}s"));
+            return ResortGameplayCommandResult.Success($"{header}\n{rewards}\n{string.Join("\n", waits)}");
         }
 
         private ResortGameplayCommandResult Speed(string[] args)

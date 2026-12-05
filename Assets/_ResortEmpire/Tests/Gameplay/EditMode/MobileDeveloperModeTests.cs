@@ -3,6 +3,7 @@ using System.IO;
 using System.Linq;
 using System.Reflection;
 using Mono.Cecil;
+using Newtonsoft.Json.Linq;
 using NUnit.Framework;
 using ResortEmpire.Gameplay.Integration;
 using ResortEmpire.Gameplay.Progression;
@@ -167,6 +168,155 @@ namespace ResortEmpire.Gameplay.Tests
         }
 
         [Test]
+        public void WaveReportCopyKeepsTheCompletedWavesStartAndResultTogether()
+        {
+            Configure();
+            var clipboard = "existing clipboard";
+            commands = new DebugCommandManager(game, copyToClipboard: text => clipboard = text);
+            Assert.That(commands.ExecuteResult("wave_report copy").Succeeded, Is.False);
+            Assert.That(clipboard, Is.EqualTo("existing clipboard"));
+            Run("set_wave 4");
+            Assert.That(commands.ExecuteResult("wave_report copy").Message, Does.Contain("Finish a wave"));
+            Assert.That(commands.ExecuteResult("wave_report copy extra").Message, Is.EqualTo("Usage: wave_report [copy]"));
+            Assert.That(commands.ExecuteResult("wave_report invalid").Message, Is.EqualTo("Usage: wave_report [copy]"));
+            Assert.That(clipboard, Is.EqualTo("existing clipboard"));
+            Run("unlock_all");
+            Run("set_building_level Pool 3");
+            var buildings = game.Buildings.Where(building => building.IsOwned).ToArray();
+            var workers = game.CurrentWorkerAssignments.ToArray();
+            Run("next_wave");
+            game.AdvanceSimulation(8d);
+            Assert.That(game.TryReassignWorker(BuildingId.Reception, BuildingId.BeachBar).Succeeded, Is.True);
+            Assert.That(game.CurrentWorkerAssignments, Is.Not.EqualTo(workers));
+            Run("complete_wave");
+            var result = game.CurrentWaveResult;
+            Assert.That(commands.ExecuteResult("wave_report").Message, Does.Contain("Wave 4"));
+            Assert.That(clipboard, Is.EqualTo("existing clipboard"));
+            Assert.That(commands.ExecuteResult("wave_report copy").Message, Is.EqualTo("Wave 4 JSON copied."));
+            var exported = clipboard;
+            Assert.That(exported, Does.Contain("\n"));
+            var report = JObject.Parse(exported);
+            Assert.That(report.Value<int>("schemaVersion"), Is.EqualTo(1));
+            Assert.That(report.Value<int>("waveId"), Is.EqualTo(result.WaveId));
+
+            var start = report["start"];
+            var owned = start["ownedBuildings"].ToDictionary(item => item.Value<string>("buildingId"));
+            Assert.That(owned.Keys, Is.EquivalentTo(buildings.Select(building => building.BuildingId.ToString())));
+            foreach (var building in buildings)
+            {
+                var item = owned[building.BuildingId.ToString()];
+                Assert.That(item.Value<int>("level"), Is.EqualTo(building.Level));
+                Assert.That(item.Value<int>("capacity"), Is.EqualTo(building.Capacity));
+            }
+            Assert.That(start["workerAssignments"].Select(worker =>
+                (worker.Value<int>("workerId"), worker.Value<string>("buildingId"))),
+                Is.EquivalentTo(workers.Select(worker => (worker.WorkerId, worker.BuildingId.ToString()))));
+
+            var outcome = report["outcome"];
+            Assert.That(outcome.Value<int>("servedNeeds"), Is.EqualTo(result.ServedUnits));
+            Assert.That(outcome.Value<double>("satisfactionPercent"), Is.EqualTo(result.Satisfaction).Within(1e-8));
+            Assert.That(outcome.Value<int>("stars"), Is.EqualTo(result.Stars));
+            Assert.That(outcome.Value<bool>("perfect"), Is.EqualTo(result.Perfect));
+            Assert.That(outcome["perfect"].Type, Is.EqualTo(JTokenType.Boolean));
+            Assert.That(outcome["satisfactionPercent"].Type, Is.EqualTo(JTokenType.Float).Or.EqualTo(JTokenType.Integer));
+            var rewards = report["rewards"];
+            Assert.That(rewards.Value<int>("coins"), Is.EqualTo(result.Rewards.Coins));
+            Assert.That(rewards.Value<int>("energy"), Is.EqualTo(result.Rewards.Energy));
+            Assert.That(rewards.Value<int>("resortValue"), Is.EqualTo(result.Rewards.ResortValue));
+            var waits = report["buildingWaits"].ToDictionary(wait => wait.Value<string>("buildingId"));
+            Assert.That(waits.Keys, Is.EquivalentTo(result.Waiting.Select(wait => wait.BuildingId.ToString())));
+            foreach (var wait in result.Waiting)
+            {
+                var item = waits[wait.BuildingId.ToString()];
+                Assert.That(item.Value<int>("servedNeeds"), Is.EqualTo(wait.ServedUnits));
+                Assert.That(item.Value<double>("averageWaitSeconds"), Is.EqualTo(wait.AverageWait).Within(1e-8));
+                Assert.That(item.Value<double>("maxWaitSeconds"), Is.EqualTo(wait.MaxWait).Within(1e-8));
+                Assert.That(item.Value<double>("totalWaitNeedSeconds"), Is.EqualTo(wait.TotalWait).Within(1e-8));
+                Assert.That(item.Value<double>("staffedWaitNeedSeconds"), Is.EqualTo(wait.CapacityWait).Within(1e-8));
+                Assert.That(item.Value<double>("unstaffedWaitNeedSeconds"), Is.EqualTo(wait.UnstaffedWait).Within(1e-8));
+            }
+
+            Assert.That(game.TryClaimWaveReward(result.RewardId).Succeeded, Is.True);
+            Assert.That(game.TryContinueAfterResults().Succeeded, Is.True);
+            clipboard = "after continue";
+            Run("wave_report copy");
+            Assert.That(clipboard, Is.EqualTo(exported));
+            Run("set_building_level Pool 1");
+            Run("next_wave");
+            Assert.That(game.CurrentWaveId, Is.EqualTo(5));
+            clipboard = "next wave running";
+            Run("wave_report copy");
+            Assert.That(clipboard, Is.EqualTo(exported));
+            Run("complete_wave");
+            Run("wave_report copy");
+            Assert.That(JObject.Parse(clipboard).Value<int>("waveId"), Is.EqualTo(5));
+            Assert.That(game.TryClaimWaveReward(game.CurrentWaveResult.RewardId).Succeeded, Is.True);
+            Assert.That(game.TryContinueAfterResults().Succeeded, Is.True);
+            Run("set_wave 1");
+            clipboard = "after preset";
+            Assert.That(commands.ExecuteResult("wave_report copy").Succeeded, Is.False);
+            Assert.That(clipboard, Is.EqualTo("after preset"));
+        }
+
+        [Test]
+        public void WaveReportKeepsTheLastQaResultThroughClaimAndContinue()
+        {
+            Configure();
+            Assert.That(commands.ExecuteResult("wave_report").Succeeded, Is.False);
+            Run("set_wave 2");
+            Assert.That(commands.ExecuteResult("wave_report").Succeeded, Is.False);
+            Run("next_wave");
+            Run("complete_wave");
+            var result = game.CurrentWaveResult;
+            var report = commands.ExecuteResult("wave_report");
+            Assert.That(report.Succeeded, Is.True);
+            Assert.That(report.Message, Does.Contain($"Wave 2 | {result.ServedUnits} served"));
+            Assert.That(report.Message, Does.Contain($"{result.Stars}/5 stars"));
+            Assert.That(report.Message, Does.Contain($"{result.Rewards.Coins} Coins"));
+            foreach (var wait in result.Waiting)
+                Assert.That(report.Message, Does.Contain(FormattableString.Invariant(
+                    $"{wait.BuildingId}: {wait.ServedUnits} served · avg {wait.AverageWait:F1}s · max {wait.MaxWait:F1}s · capacity {wait.CapacityWait:F1}s · unstaffed {wait.UnstaffedWait:F1}s")));
+            Assert.That(game.CurrentWaveResult.Claimed, Is.False);
+            Assert.That(game.TryClaimWaveReward(result.RewardId).Succeeded, Is.True);
+            Assert.That(game.TryContinueAfterResults().Succeeded, Is.True);
+            Assert.That(commands.ExecuteResult("wave_report").Message, Is.EqualTo(report.Message));
+            Run("set_wave 2");
+            Assert.That(commands.ExecuteResult("wave_report").Succeeded, Is.False);
+        }
+
+        [TestCase(true)]
+        [TestCase(false)]
+        public void PendingCompletionFinishesOnlyOnResume(bool pauseActiveWave)
+        {
+            Configure();
+            Assert.That(commands.ExecuteResult("complete_wave on_resume").Succeeded, Is.False);
+            Run("set_wave 2");
+            Assert.That(commands.ExecuteResult("complete_wave on_resume").Succeeded, Is.False);
+            Run("next_wave");
+            if (pauseActiveWave)
+            {
+                game.AdvanceSimulation(5d);
+                Assert.That(game.TryPauseWave().Succeeded, Is.True);
+            }
+            Time.timeScale = 0f;
+            var frozenTime = game.SimulationTime;
+            Assert.That(commands.ExecuteResult("complete_wave").Succeeded, Is.False);
+            Run("complete_wave on_resume");
+            Run("complete_wave on_resume");
+            Invoke("AdvanceFrame", 0f);
+            Assert.That(game.SimulationTime, Is.EqualTo(frozenTime));
+            Assert.That(game.CurrentWaveResult, Is.Null);
+
+            if (pauseActiveWave) Assert.That(game.TryResumeWave().Succeeded, Is.True);
+            Time.timeScale = 1f;
+            Invoke("AdvanceFrame", 0.1f);
+            Assert.That(game.CurrentPhase, Is.EqualTo(GamePhase.WAVE_COMPLETE));
+            Assert.That(game.CurrentWaveResult.Claimed, Is.False);
+            Assert.That(game.Resources.Coins, Is.Zero);
+            Assert.That(commands.ExecuteResult("complete_wave on_resume").Succeeded, Is.False);
+        }
+
+        [Test]
         public void DebugCoinCreditsLeaveRoomForAFullRewardClaim()
         {
             Configure();
@@ -304,8 +454,9 @@ namespace ResortEmpire.Gameplay.Tests
             Assert.That(typeof(ResortGameplayBootstrap).GetMethod(nameof(ResortGameplayBootstrap.TryDebugAddResources)), Is.Not.Null);
         }
 
-        [Test]
-        public void AndroidReleaseScriptsExcludePrivilegedCommandsAndPanelEntryPoints()
+        [TestCase(false)]
+        [TestCase(true)]
+        public void AndroidPlayerScriptsGateDeveloperModeByBuildConfiguration(bool developmentBuild)
         {
             if (EditorUserBuildSettings.activeBuildTarget != BuildTarget.Android)
                 Assert.Ignore("Run with Android selected in Build Profiles or pass -buildTarget Android in batch mode.");
@@ -318,7 +469,7 @@ namespace ResortEmpire.Gameplay.Tests
                 {
                     group = BuildTargetGroup.Android,
                     target = BuildTarget.Android,
-                    options = ScriptCompilationOptions.None
+                    options = developmentBuild ? ScriptCompilationOptions.DevelopmentBuild : ScriptCompilationOptions.None
                 }, output);
                 Assert.That(result.assemblies, Is.Not.Empty);
                 using var integration = ReadPlayerAssembly(output, typeof(DebugModePanel));
@@ -328,10 +479,22 @@ namespace ResortEmpire.Gameplay.Tests
                 var bootstrap = integration.GetType(typeof(ResortGameplayBootstrap).FullName);
                 var runtime = progression.GetType(typeof(ResortProgressionRuntime).FullName);
                 var pauseMenu = ui.GetType("ResortEmpire.Gameplay.UI.PauseMenuController");
+                if (developmentBuild)
+                {
+                    Assert.That(integration.GetType(typeof(DebugCommandManager).FullName), Is.Not.Null);
+                    Assert.That(panel.Methods.Any(method => method.Name == nameof(DebugModePanel.TogglePerformanceMetrics)), Is.True);
+                    Assert.That(panel.Methods.Any(method => method.Name == "ReadAndroidMemory"), Is.True);
+                    return;
+                }
                 Assert.That(integration.GetType(typeof(DebugCommandManager).FullName), Is.Null);
+                Assert.That(integration.GetType("ResortEmpire.Gameplay.Integration.DebugWaveReport"), Is.Null);
                 Assert.That(panel.Fields.Single(field => field.Name == nameof(DebugModePanel.IsAvailable)).Constant, Is.False);
                 Assert.That(panel.Methods.Any(method => method.Name == nameof(DebugModePanel.OpenFromSettings)
-                    || method.Name == "RegisterInstaller" || method.Name == nameof(DebugModePanel.SelectWave)), Is.False);
+                    || method.Name == "RegisterInstaller" || method.Name == nameof(DebugModePanel.SelectWave)
+                    || method.Name == nameof(DebugModePanel.TogglePerformanceMetrics)
+                    || method.Name == nameof(DebugModePanel.CompleteWave)
+                    || method.Name == nameof(DebugModePanel.ShowWaveReport)
+                    || method.Name == nameof(DebugModePanel.CopyWaveReport)), Is.False);
                 var enable = panel.Methods.Single(method => method.Name == "OnEnable");
                 Assert.That(enable.Body.Instructions.Any(instruction => instruction.Operand is MethodReference method
                     && method.DeclaringType.FullName == "UnityEngine.GameObject" && method.Name == "SetActive"), Is.True);

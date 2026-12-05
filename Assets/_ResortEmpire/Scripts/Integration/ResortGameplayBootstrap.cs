@@ -43,6 +43,9 @@ namespace ResortEmpire.Gameplay.Integration
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
         private int debugPresetWave;
         private int debugSimulationSpeed = 1;
+        private bool debugCompleteOnResume;
+        private DebugWaveReport.StartSnapshot debugWaveStart;
+        internal DebugWaveReport DebugLastWaveReport { get; private set; }
 #endif
         [Tooltip("Seconds between automatic progression checkpoints. Uses unscaled time.")]
         [SerializeField, Min(1f)] private float autosaveIntervalSeconds = 60f;
@@ -210,6 +213,13 @@ namespace ResortEmpire.Gameplay.Integration
                 return;
 
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
+            if (debugCompleteOnResume)
+            {
+                if (GameSessionNavigator.IsTransitioning || Time.timeScale <= 0f) return;
+                var result = TryDebugCompleteWave();
+                if (!result.Succeeded) Debug.LogWarning(result.Message, this);
+                return;
+            }
             AdvanceSimulation((double)deltaSeconds * debugSimulationSpeed);
 #else
             AdvanceSimulation(deltaSeconds);
@@ -331,6 +341,9 @@ namespace ResortEmpire.Gameplay.Integration
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
             debugPresetWave = 0;
             debugSimulationSpeed = 1;
+            debugCompleteOnResume = false;
+            debugWaveStart = null;
+            DebugLastWaveReport = null;
 #endif
             progressionPersistence = persistence;
             progressionConfig = config.Copy();
@@ -519,6 +532,9 @@ namespace ResortEmpire.Gameplay.Integration
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
         public bool IsDebugSession => progressionPersistence is DebugSessionPersistence;
         public int DebugSimulationSpeed => debugSimulationSpeed;
+        internal bool DebugWaveFinishQueued => debugCompleteOnResume;
+        internal bool DebugPresetWouldReplace(int wave) =>
+            IsDebugSession && (debugPresetWave != wave || CompletedWaves != wave - 1);
         public bool DebugTutorialEnabled { get; internal set; } = true;
 
         public ResortGameplayCommandResult TryDebugAddResources(int coins, int energy) =>
@@ -548,7 +564,7 @@ namespace ResortEmpire.Gameplay.Integration
                 return ResortGameplayCommandResult.Rejected("Select a wave while awaiting the next wave. Close Save Manager first.");
             if (!IsDebugSession && progression.HasUnsavedProgress)
                 return ResortGameplayCommandResult.Rejected("Save the current resort before starting a QA session.");
-            if (!reset && IsDebugSession && debugPresetWave == wave && CompletedWaves == wave - 1)
+            if (!reset && IsDebugSession && !DebugPresetWouldReplace(wave))
                 return ResortGameplayCommandResult.Success($"QA Wave {wave} is already selected.");
 
             var config = progressionConfig;
@@ -608,18 +624,29 @@ namespace ResortEmpire.Gameplay.Integration
             return ResortGameplayCommandResult.Success();
         }
 
-        internal ResortGameplayCommandResult TryDebugCompleteWave()
+        internal ResortGameplayCommandResult TryDebugCompleteWave(bool onResume = false)
         {
             if (!IsDebugSession) return DebugSessionRequired();
-            if (applicationSuspended || Time.timeScale <= 0f
-                || (CurrentPhase != GamePhase.WAVE_INCOMING && CurrentPhase != GamePhase.WAVE_ACTIVE))
+            var waveRunning = CurrentPhase == GamePhase.WAVE_INCOMING || CurrentPhase == GamePhase.WAVE_ACTIVE;
+            if (applicationSuspended || (!waveRunning && CurrentPhase != GamePhase.WAVE_PAUSED))
                 return ResortGameplayCommandResult.Rejected("Start or resume a wave first.");
+            if (!waveRunning || Time.timeScale <= 0f)
+            {
+                if (!onResume) return ResortGameplayCommandResult.Rejected("Start or resume a wave first.");
+                if (!advanceSimulation)
+                    return ResortGameplayCommandResult.Rejected("Automatic simulation is disabled.");
+                debugCompleteOnResume = true;
+                return ResortGameplayCommandResult.Success("Wave finish queued. Close Developer Mode and tap Resume.");
+            }
+
+            debugCompleteOnResume = false;
             // Use the same deterministic arrival, service and completion path as normal play.
             AdvanceSimulation(10000d);
             if (CurrentPhase != GamePhase.WAVE_COMPLETE)
                 return ResortGameplayCommandResult.Rejected(waveManager.ConfigurationDiagnostic
                     ?? "The wave did not finish within the simulation step.");
-            return progression.PersistenceDiagnostic == null ? ResortGameplayCommandResult.Success()
+            return progression.PersistenceDiagnostic == null
+                ? ResortGameplayCommandResult.Success("Wave complete. Claim its reward normally.")
                 : ResortGameplayCommandResult.Unavailable(progression.PersistenceDiagnostic);
         }
 #endif
@@ -716,6 +743,10 @@ namespace ResortEmpire.Gameplay.Integration
 
         private void HandleStateChanged(GamePhase previousState, GamePhase nextState)
         {
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+            if (IsDebugSession && nextState == GamePhase.WAVE_INCOMING)
+                debugWaveStart = new DebugWaveReport.StartSnapshot(CurrentWaveId, Buildings, CurrentWorkerAssignments);
+#endif
             if (nextState != GamePhase.WAVE_PAUSED)
                 IsAwaitingWaveResume = false;
             if (previousState == GamePhase.WAVE_INCOMING && nextState == GamePhase.WAVE_ACTIVE)
@@ -747,7 +778,21 @@ namespace ResortEmpire.Gameplay.Integration
 
         private void HandleResourcesChanged(ResourceSnapshot snapshot) => Notify(ResourcesChanged, snapshot);
         private void HandleBuildingsChanged(IReadOnlyList<BuildingStateSnapshot> snapshot) => Notify(BuildingsChanged, snapshot);
-        private void HandleWaveResultReady(WaveResult result) => Notify(WaveResultReady, result);
+        private void HandleWaveResultReady(WaveResult result)
+        {
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+            if (IsDebugSession && result != null)
+            {
+                debugCompleteOnResume = false;
+                if (!result.Claimed && debugWaveStart?.WaveId == result.WaveId)
+                {
+                    DebugLastWaveReport = new DebugWaveReport(debugWaveStart, result);
+                    debugWaveStart = null;
+                }
+            }
+#endif
+            Notify(WaveResultReady, result);
+        }
         private static void Notify<T>(Action<T> handlers, T value)
         {
             if (handlers == null) return;
