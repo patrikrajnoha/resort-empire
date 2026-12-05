@@ -745,6 +745,7 @@ namespace ResortEmpire
 #endif
             if (Mathf.Abs(scroll) > 0.001f && !IsPointerBlocked(position, -1))
             {
+                buildingSelection?.CancelPendingTap();
                 float scrollSteps = Mathf.Abs(scroll) > 10f ? scroll / 120f : scroll;
                 float ratio = Mathf.Pow(1.15f, scrollSteps * mouseScrollSensitivity);
                 ZoomAroundScreenPoint(ratio, position);

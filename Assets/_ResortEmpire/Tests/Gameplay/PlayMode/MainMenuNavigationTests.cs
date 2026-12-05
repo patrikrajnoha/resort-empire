@@ -1390,14 +1390,78 @@ namespace ResortEmpire.Gameplay.Tests
                     .Any(label => label.text == buildingName));
         }
 
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
         [UnityTest]
-        public IEnumerator PurchasedAreaWorkersMoveThroughTheLiveWorkerSheet()
+        public IEnumerator F8EnablesBuildingDoubleTapDuringAnActiveWave()
         {
             var config = Economy();
             Assert.That(MainMenuSaves.TryCreateNewGame(root, 1, config, out var error), Is.True, error);
             var slot = new JsonFileProgressionPersistence(SaveSlotStorage.GetSlotPath(root, 1));
+            using (var seed = new ResortProgressionRuntime(config, slot))
+                Assert.That(seed.TryAdvanceTutorial(TutorialMilestone.Skipped), Is.True);
+
+            yield return LoadMainMenu();
+            Tap(Menu().ContinueButton);
+            yield return WaitForGameplay();
+            var game = Gameplay();
+            var navigation = UnityEngine.Object.FindAnyObjectByType<ResortUiStateCoordinator>();
+            Assert.That(game.TryStartWave().Succeeded, Is.True);
+            game.AdvanceSimulation(2d);
+            yield return null;
+            Assert.That(game.CurrentPhase, Is.EqualTo(GamePhase.WAVE_ACTIVE));
+
+            var coins = game.Resources.Coins;
+            using var input = new SimulatedTouchscreen();
+            var keyboard = InputSystem.AddDevice<Keyboard>();
+            try
+            {
+                InputSystem.QueueStateEvent(keyboard, new KeyboardState(Key.F8));
+                yield return null;
+                InputSystem.QueueStateEvent(keyboard, new KeyboardState());
+                yield return null;
+                Assert.That(GameObject.Find("BuildingInfoPanel"), Is.Null, "F8 only enables the gesture.");
+
+                yield return Touch(input.Device, BuildingPoint(BuildingId.Reception));
+                Assert.That(navigation.IsWorkerAllocationOpen, Is.False);
+                Assert.That(GameObject.Find("BuildingInfoPanel"), Is.Null);
+                yield return Touch(input.Device, BuildingPoint(BuildingId.Reception));
+                yield return WaitUntil(() => GameObject.Find("BuildingInfoPanel")?.GetComponent<CanvasGroup>().interactable == true,
+                    "the reception upgrade window from a double tap during the wave");
+                Assert.That(SceneComponent<TextMeshProUGUI>("Building Name").text, Is.EqualTo("Reception"));
+                Assert.That(SceneComponent<Button>("UpgradeButton").IsInteractable(), Is.False);
+
+                var close = SceneComponent<Button>("CancelButton");
+                yield return Touch(input.Device, close);
+                yield return Touch(input.Device, BuildingPoint(BuildingId.Restaurant));
+                yield return Touch(input.Device, BuildingPoint(BuildingId.Restaurant));
+                yield return WaitUntil(() => GameObject.Find("BuildingInfoPanel")?.GetComponent<CanvasGroup>().interactable == true,
+                    "the restaurant upgrade window from a double tap during the wave");
+                Assert.That(SceneComponent<TextMeshProUGUI>("Building Name").text, Is.EqualTo("Restaurant"));
+
+                InputSystem.QueueStateEvent(keyboard, new KeyboardState(Key.F8));
+                yield return WaitUntil(() => GameObject.Find("BuildingInfoPanel") == null, "F8 to turn off inspection");
+                yield return Touch(input.Device, BuildingPoint(BuildingId.Reception));
+                yield return WaitUntil(() => navigation.IsWorkerAllocationOpen, "the Worker sheet from a normal wave tap");
+                Assert.That(game.CurrentPhase, Is.EqualTo(GamePhase.WAVE_ACTIVE));
+                Assert.That(game.Resources.Coins, Is.EqualTo(coins));
+            }
+            finally
+            {
+                InputSystem.RemoveDevice(keyboard);
+            }
+        }
+#endif
+
+        [UnityTest]
+        public IEnumerator PurchasedPoolAndBungalowsSupportPopupUpgradesAndWorkerMoves()
+        {
+            var config = Economy();
+            config.InitialCoins = 3000;
+            Assert.That(MainMenuSaves.TryCreateNewGame(root, 1, config, out var error), Is.True, error);
+            var slot = new JsonFileProgressionPersistence(SaveSlotStorage.GetSlotPath(root, 1));
             using (var seeded = new ResortProgressionRuntime(config, slot))
             {
+                Assert.That(seeded.TryAdvanceTutorial(TutorialMilestone.Skipped), Is.True);
                 FinishUntilPoolIsOffered(seeded, config);
                 Assert.That(seeded.TryPurchaseBuilding(BuildingId.Pool), Is.True);
                 for (var wave = config.UnlockWaves[(int)BuildingId.Pool];
@@ -1416,6 +1480,62 @@ namespace ResortEmpire.Gameplay.Tests
             yield return WaitForGameplay();
             var game = Gameplay();
             var navigation = UnityEngine.Object.FindAnyObjectByType<ResortUiStateCoordinator>();
+            using (var input = new SimulatedTouchscreen())
+            {
+                var point = BuildingPoint(BuildingId.Pool, out var artwork);
+                yield return Touch(input.Device, point);
+                yield return Touch(input.Device, point);
+                yield return WaitUntil(() => GameObject.Find("BuildingInfoPanel")?.GetComponent<CanvasGroup>().interactable == true,
+                    "the owned Pool to open its upgrade popup");
+                var popup = SceneComponent<CanvasGroup>("BuildingInfoPanel");
+
+                foreach (var building in new[] { BuildingId.Pool, BuildingId.Bungalows })
+                {
+                    if (building == BuildingId.Bungalows)
+                    {
+                        point = BuildingPoint(building, out artwork);
+                        yield return Touch(input.Device, point);
+                    }
+
+                    var name = building == BuildingId.Pool ? "Pool" : "Bungalows";
+                    var spritePrefix = name.ToLowerInvariant() + "-level-";
+                    Assert.That(SceneComponent<CanvasGroup>("BuildingInfoPanel"), Is.SameAs(popup));
+                    Assert.That(SceneComponent<TextMeshProUGUI>("Building Name").text, Is.EqualTo(name));
+                    Assert.That(SceneComponent<TextMeshProUGUI>("Worker Count").text, Is.EqualTo("1 / 1"));
+                    Assert.That(SceneComponent<Image>("Next Level Sprite").sprite.name, Does.StartWith(spritePrefix + "02"));
+                    yield return WaitUntil(() => popup.interactable, "the " + name + " upgrade to receive taps");
+                    var before = game.Buildings.Single(state => state.BuildingId == building);
+                    var coins = game.Resources.Coins;
+                    yield return Touch(input.Device, SceneComponent<Button>("UpgradeButton"));
+                    var after = game.Buildings.Single(state => state.BuildingId == building);
+                    Assert.That(after.Level, Is.EqualTo(2));
+                    Assert.That(after.Capacity, Is.EqualTo(before.NextCapacity));
+                    Assert.That(game.Resources.Coins, Is.EqualTo(coins - before.UpgradeCost));
+                    if (building == BuildingId.Pool)
+                    {
+                        var effect = GameObject.Find("Coin Spend Effect");
+                        Assert.That(effect, Is.Not.Null,
+                            "A successful upgrade animates coins leaving the HUD.");
+                        var coin = effect.transform.GetChild(0);
+                        var start = coin.position;
+                        yield return new WaitForSecondsRealtime(.15f);
+                        Assert.That(Vector3.Distance(coin.position, start), Is.GreaterThan(5f));
+                        yield return new WaitForSecondsRealtime(.3f);
+                        Assert.That(coin.position.y, Is.LessThan(start.y - 20f),
+                            "Coins should visibly fall away from the HUD.");
+                        Assert.That(coin.GetComponent<Image>().color.a, Is.GreaterThan(.9f),
+                            "Coins stay visible during most of their fall.");
+                        yield return WaitUntil(() => effect == null, "the spend effect to clean itself up");
+                    }
+                    Assert.That(SceneComponent<Image>("Next Level Sprite").sprite.name, Does.StartWith(spritePrefix + "03"));
+
+                    yield return WaitUntil(() => artwork.GetComponent<Image>().sprite.name.StartsWith(spritePrefix + "02"),
+                        "the upgraded " + name + " artwork on the island");
+                }
+
+                yield return Touch(input.Device, SceneComponent<Button>("CancelButton"));
+            }
+
             foreach (var source in new[] { BuildingId.Pool, BuildingId.Bungalows })
             {
                 Assert.That(navigation.OpenWorkerAllocation(source), Is.True);
@@ -1617,7 +1737,8 @@ namespace ResortEmpire.Gameplay.Tests
         {
             Tap(Menu().NewGameButton);
             yield return WaitForGameplay();
-            yield return FinishSummerIntroduction();
+            Assert.That(Gameplay().TryAdvanceTutorial(TutorialMilestone.Skipped).Succeeded, Is.True);
+            yield return null;
             var building = BuildingId.Reception;
             var navigation = UnityEngine.Object.FindAnyObjectByType<ResortUiStateCoordinator>();
             using (var input = new SimulatedTouchscreen())
@@ -1633,18 +1754,55 @@ namespace ResortEmpire.Gameplay.Tests
                 yield return WaitUntil(() => TopHandler(Centre(close)) == close.gameObject, "the Worker sheet close button");
                 Tap(close);
                 yield return null;
-                buildingPoint = BuildingPoint(building);
+                buildingPoint = BuildingPoint(building, out var receptionArtwork);
                 var zoomBefore = Camera.main.orthographicSize;
                 yield return Touch(input.Device, buildingPoint);
                 Assert.That(navigation.IsWorkerAllocationOpen, Is.False);
                 yield return Touch(input.Device, buildingPoint);
                 yield return WaitUntil(() => GameObject.Find("UpgradeButton") != null, "the upgrade window from a world double-tap");
+                Assert.That(GameObject.Find("StartWaveButton"), Is.Null,
+                    "Start Wave is hidden while building details are open.");
                 Assert.That(navigation.IsWorkerAllocationOpen, Is.False);
                 Assert.That(Camera.main.orthographicSize, Is.EqualTo(zoomBefore).Within(.01f));
+
+                var popup = SceneComponent<CanvasGroup>("BuildingInfoPanel");
+                var original = SceneComponent<TextMeshProUGUI>("Building Name").text;
+                var previousPreview = SceneComponent<Image>("Next Level Sprite").sprite;
+                var restaurantPoint = BuildingPoint(BuildingId.Restaurant, out var restaurantArtwork);
+                yield return Touch(input.Device, restaurantPoint);
+                Assert.That(SceneComponent<CanvasGroup>("BuildingInfoPanel"), Is.SameAs(popup));
+                Assert.That(SceneComponent<TextMeshProUGUI>("Building Name").text, Is.EqualTo("Restaurant").And.Not.EqualTo(original));
+                Assert.That(SceneComponent<Image>("Next Level Sprite").sprite, Is.Not.Null.And.Not.SameAs(previousPreview));
+                yield return WaitUntil(() => popup.interactable, "the popup to finish moving");
+                Assert.That(restaurantArtwork.GetComponent<Outline>()?.isActiveAndEnabled ?? false,
+                    Is.False, "Selecting a building must not draw offset copies of its artwork.");
+                Assert.That(receptionArtwork.GetComponent<Outline>()?.isActiveAndEnabled ?? false, Is.False);
+                var art = SceneComponent<Image>("Next Level Sprite");
+                yield return Touch(input.Device, ScreenRect(art.rectTransform, null).center);
+                Assert.That(popup.gameObject.activeSelf, Is.True, "Tapping preview art does not click through to the island.");
+
+                var closePopup = SceneComponent<Button>("CancelButton");
+                yield return Touch(input.Device, closePopup);
+                Assert.That(popup.gameObject.activeSelf, Is.False);
+                Assert.That(GameObject.Find("StartWaveButton"), Is.Not.Null,
+                    "Start Wave returns as soon as the upgrade window closes.");
+                yield return Touch(input.Device, BuildingPoint(building));
+                yield return Touch(input.Device, BuildingPoint(building));
+                yield return WaitUntil(() => popup.interactable, "the popup to reopen");
+                yield return Touch(input.Device, Screen.safeArea.min + new Vector2(30f, 30f));
+                Assert.That(popup.gameObject.activeSelf, Is.False, "An empty island tap closes the popup.");
+
+                yield return Touch(input.Device, BuildingPoint(building));
+                yield return Touch(input.Device, BuildingPoint(building));
+                yield return WaitUntil(() => popup.interactable, "the popup before the next wave");
+                Assert.That(Gameplay().TryStartWave().Succeeded, Is.True);
+                Assert.That(popup.gameObject.activeSelf, Is.False, "An incoming wave closes the popup.");
             }
         }
 
-        private static Vector2 BuildingPoint(BuildingId building)
+        private static Vector2 BuildingPoint(BuildingId building) => BuildingPoint(building, out _);
+
+        private static Vector2 BuildingPoint(BuildingId building, out RectTransform image)
         {
             var behaviour = UnityEngine.Object.FindObjectsByType<MonoBehaviour>(FindObjectsSortMode.None)
                 .Single(item => item.GetType().Name == "BuildingSelectionController");
@@ -1652,7 +1810,7 @@ namespace ResortEmpire.Gameplay.Tests
             var method = behaviour.GetType().GetMethod("TryGetTutorialTarget",
                 System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
             Assert.That(method.Invoke(behaviour, arguments), Is.True, "Find a visible point on the building itself.");
-            var image = (RectTransform)arguments[1];
+            image = (RectTransform)arguments[1];
             return RectTransformUtility.WorldToScreenPoint(Camera.main, image.TransformPoint((Vector2)arguments[2]));
         }
 
@@ -1663,7 +1821,8 @@ namespace ResortEmpire.Gameplay.Tests
             yield return null;
             Assert.That(GameObject.Find("AssignStaffRestaurant"), Is.Null);
             Tap(marker);
-            yield return null;
+            yield return WaitUntil(() => GameObject.Find("BuildingInfoPanel")?.GetComponent<CanvasGroup>().interactable == true,
+                "the contextual popup entrance");
         }
 
         private static void AssertHudHelp(string expected)
@@ -1686,6 +1845,12 @@ namespace ResortEmpire.Gameplay.Tests
             Assert.That(GameObject.Find("Wave Needs Hint"), Is.Null);
             Assert.That(GameObject.Find("Tutorial Live Tablet Hand"), Is.Null);
             Assert.That(game.Tutorial, Is.EqualTo(TutorialMilestone.Welcome));
+            var lesson = game.GetComponents<MonoBehaviour>()
+                .Single(component => component.GetType().Name == "TutorialController");
+            var canDoubleTap = lesson.GetType().GetMethod("AllowsBuildingDoubleTap",
+                System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+            Assert.That(canDoubleTap.Invoke(lesson, new object[] { BuildingId.Reception }), Is.False,
+                "Double-tap stays unavailable before its tutorial lesson.");
 
             var staffed = game.CurrentWorkerAssignments.Select(worker => worker.BuildingId).ToArray();
             var vacant = new[] { BuildingId.Reception, BuildingId.Restaurant, BuildingId.BeachBar }
@@ -1786,11 +1951,19 @@ namespace ResortEmpire.Gameplay.Tests
             Assert.That(GameObject.Find("WaveComplete"), Is.Null);
             Assert.That(GameObject.Find("UpgradeSuggestionPanel"), Is.Null);
             var taughtBuilding = GuidedBuilding("guidedUpgradeBuilding").Value;
+            var tutorialController = game.GetComponents<MonoBehaviour>()
+                .Single(component => component.GetType().Name == "TutorialController");
+            var allowsDoubleTap = tutorialController.GetType().GetMethod("AllowsBuildingDoubleTap",
+                System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+            Assert.That(allowsDoubleTap.Invoke(tutorialController, new object[] { taughtBuilding }), Is.True);
+            Assert.That(allowsDoubleTap.Invoke(tutorialController, new object[] { BuildingId.Pool }), Is.False,
+                "Only the building in the double-tap lesson may open upgrade details.");
             var marker = taughtBuilding == BuildingId.Reception ? "HotelButton"
                 : taughtBuilding == BuildingId.Restaurant ? "RestaurantButton" : "BarButton";
             var balance = game.Resources.Coins;
             var building = game.Buildings.Single(x => x.BuildingId == taughtBuilding);
             yield return DoubleTapBuildingMarker(marker);
+            Assert.That(GameObject.Find("StartWaveButton"), Is.Null);
             Assert.That(SceneComponent<Button>("UpgradeButton").IsInteractable(), Is.EqualTo(balance >= building.UpgradeCost.Value));
             Assert.That(game.SeenIslandTutorialTips.HasFlag(IslandTutorialTip.UpgradeLocation), Is.True);
             Assert.That(SaveSlotStorage.CreateActivePersistence(root).Load().SeenIslandTutorialTips
@@ -1799,6 +1972,7 @@ namespace ResortEmpire.Gameplay.Tests
             var tutorial = game.GetComponents<MonoBehaviour>().Single(component => component.GetType().Name == "TutorialController");
             var details = PrivateField<MonoBehaviour>(tutorial, "buildingInfo");
             Tap(details.GetComponentsInChildren<Button>().Single(button => button.name == "CancelButton"));
+            Assert.That(GameObject.Find("StartWaveButton"), Is.Not.Null);
             Assert.That(game.Resources.Coins, Is.EqualTo(balance));
             yield return GuideRoundTrip();
             Tap(SceneComponent<TextMeshProUGUI>("ReadyForGuestsText").GetComponentInParent<Button>());
@@ -1836,6 +2010,10 @@ namespace ResortEmpire.Gameplay.Tests
             Assert.That(Gameplay().Resources.Coins, Is.EqualTo(70));
             yield return DoubleTapBuildingMarker(marker);
             Assert.That(SceneComponent<Button>("UpgradeButton").IsInteractable(), Is.False);
+            Assert.That(SceneComponent<Image>("UpgradeButton").overrideSprite.name, Does.StartWith("upgrade-disabled"));
+            Assert.That(SceneComponent<TextMeshProUGUI>("Upgrade Label").text, Is.EqualTo("Not enough coins"));
+            Assert.That(SceneComponent<TextMeshProUGUI>("Upgrade Price").color.r,
+                Is.GreaterThan(SceneComponent<TextMeshProUGUI>("Upgrade Price").color.g));
             Assert.That(GameObject.Find("Summer Upgrade Advice"), Is.Null);
             Assert.That(slot.Load().SeenIslandTutorialTips.HasFlag(IslandTutorialTip.UpgradeLocation), Is.True);
             var tutorial = Gameplay().GetComponents<MonoBehaviour>().Single(component => component.GetType().Name == "TutorialController");
@@ -1917,7 +2095,7 @@ namespace ResortEmpire.Gameplay.Tests
         public IEnumerator AStaffedQueueTeachesTheSameBuildingAndUpgradeRevealsItsNewSprite()
         {
             var config = Economy();
-            config.InitialCoins = 500;
+            config.InitialCoins = 1000;
             config.InitialWorkers = new[] { BuildingId.Reception, BuildingId.BeachBar };
             config.ServiceDurations = new[] { 1d, 1d, 40d, 12d, 12d };
             Assert.That(MainMenuSaves.TryCreateNewGame(root, 1, config, out var error), Is.True, error);
@@ -1964,22 +2142,58 @@ namespace ResortEmpire.Gameplay.Tests
             Assert.That(GameObject.Find("Tutorial Upgrade Hand"), Is.Null);
             Assert.That(GameObject.Find("Summer Upgrade Advice"), Is.Null);
             Assert.That(slot.Load().SeenIslandTutorialTips.HasFlag(IslandTutorialTip.UpgradeLocation), Is.True);
-            var current = SceneComponent<Image>("Current Level Sprite").sprite;
+            var current = islandImage.sprite;
             var next = SceneComponent<Image>("Next Level Sprite").sprite;
-            Assert.That(islandImage.sprite, Is.SameAs(current));
             Assert.That(next, Is.Not.Null.And.Not.SameAs(current));
 
             var before = game.Buildings.Single(item => item.BuildingId == BuildingId.BeachBar);
             var coins = game.Resources.Coins;
-            Tap(upgrade);
+            using (var input = new SimulatedTouchscreen())
+            {
+                var press = Centre(upgrade);
+                InputSystem.QueueStateEvent(input.Device, new TouchState
+                    { touchId = 1, phase = UnityEngine.InputSystem.TouchPhase.Began, position = press });
+                yield return null;
+                InputSystem.QueueStateEvent(input.Device, new TouchState
+                    { touchId = 1, phase = UnityEngine.InputSystem.TouchPhase.Moved, position = press + Vector2.right * 30f });
+                yield return null;
+                InputSystem.QueueStateEvent(input.Device, new TouchState
+                    { touchId = 1, phase = UnityEngine.InputSystem.TouchPhase.Ended, position = press + Vector2.right * 30f });
+                yield return null;
+                Assert.That(game.Resources.Coins, Is.EqualTo(coins), "Dragging across Upgrade must not purchase it.");
+                yield return Touch(input.Device, upgrade);
+                yield return Touch(input.Device, upgrade);
+            }
             Assert.That(GameObject.Find("Tutorial Upgrade Hand"), Is.Null);
             Assert.That(game.Buildings.Single(item => item.BuildingId == BuildingId.BeachBar).Capacity,
                 Is.EqualTo(before.NextCapacity.Value));
             Assert.That(game.Resources.Coins, Is.EqualTo(coins - before.UpgradeCost.Value));
             Assert.That(GameObject.Find("Upgrade Progress"), Is.Not.Null);
+            Assert.That(SceneComponent<RectTransform>("Upgrade Progress")
+                .GetComponent<Image>().sprite.name, Does.StartWith("progress-bar-container"));
+            Assert.That(SceneComponent<RectTransform>("Upgrade Progress Fill")
+                .GetComponent<Image>().sprite.name, Does.StartWith("progress-fill"));
             Assert.That(GameObject.Find("Smoke Puff"), Is.Not.Null);
+            yield return new WaitForSecondsRealtime(.8f);
+            Assert.That(islandImage.sprite, Is.SameAs(current),
+                "The old building stays covered while the upgrade is in progress.");
+            Assert.That(GameObject.Find("Upgrade Progress"), Is.Not.Null);
+            Assert.That(GameObject.Find("Smoke Puff"), Is.Not.Null,
+                "Fresh smoke remains over the building while construction continues.");
+            Assert.That(SceneComponent<Image>("Upgrade Hammer").sprite.name, Is.EqualTo("upgrade-hammer"));
             yield return WaitUntil(() => islandImage.sprite == next && GameObject.Find("Upgrade Progress") == null,
                 "the upgraded sprite and completed animation");
+            Assert.That(GameObject.Find("Upgrade Hammer"), Is.Null);
+            Assert.That(GameObject.Find("Upgrade Completion Glow"), Is.Not.Null);
+            Assert.That(SceneComponent<Image>("Next Level Sprite").sprite, Is.Not.SameAs(next));
+            yield return WaitUntil(() => upgrade.IsInteractable(), "the next upgrade after feedback");
+            using (var input = new SimulatedTouchscreen())
+                yield return Touch(input.Device, upgrade);
+            Assert.That(upgrade.IsInteractable(), Is.False);
+            Assert.That(SceneComponent<TextMeshProUGUI>("Upgrade Label").text, Is.EqualTo("Fully upgraded"));
+            Assert.That(GameObject.Find("CapacityGainBadge"), Is.Null);
+            Assert.That(GameObject.Find("UpgradePriceGroup"), Is.Null);
+            Assert.That(SceneComponent<Image>("Next Level Sprite").sprite, Is.Not.Null);
             Tap(panelPresenter.GetComponentsInChildren<Button>().Single(button => button.name == "CancelButton"));
             yield return null;
             Assert.That(slot.Load().SeenIslandTutorialTips.HasFlag(IslandTutorialTip.UpgradeLocation), Is.True);

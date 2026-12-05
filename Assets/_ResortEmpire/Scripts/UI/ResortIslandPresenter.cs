@@ -29,18 +29,30 @@ namespace ResortEmpire.UI
             [NonSerialized] public Coroutine UpgradeEffect;
             [NonSerialized] public TouristEntranceSmoke Smoke;
             [NonSerialized] public RectTransform Progress;
+            [NonSerialized] public RectTransform ProgressShadow;
             [NonSerialized] public RectTransform ProgressFill;
+            [NonSerialized] public Image Hammer;
+            [NonSerialized] public Image ImpactSpark;
+            [NonSerialized] public Image CompletionGlow;
+            [NonSerialized] public Image CompletionSpark;
             [NonSerialized] public Vector3 RestScale;
         }
 
         [SerializeField] private ResortGameplayBootstrap gameplay;
         [SerializeField] private BuildingVisual[] buildings;
         [SerializeField] private Sprite upgradeSmokeSprite;
+        [SerializeField] private Sprite upgradeProgressTrackSprite;
+        [SerializeField] private Sprite upgradeProgressFillSprite;
+        [SerializeField] private Sprite upgradeHammerSprite;
+        [SerializeField] private Sprite upgradeSparkSprite;
         [SerializeField] private ResponsiveEdgePanel tablet;
 
         private string renderedProfile;
-        private const float RevealTime = .32f;
-        private const float EffectTime = .88f;
+        private static Sprite glowSprite;
+        private const float RevealTime = 1.75f;
+        private const float EffectTime = 2.2f;
+        private const float SmokeInterval = .27f;
+        private const float HammerInterval = .38f;
 
         private void OnEnable()
         {
@@ -122,33 +134,99 @@ namespace ResortEmpire.UI
                 BuildUpgradeEffect(visual, image);
             visual.RestScale = image.localScale;
             visual.Progress.gameObject.SetActive(true);
-            visual.ProgressFill.anchorMax = new Vector2(0f, 1f);
+            visual.ProgressShadow.gameObject.SetActive(true);
+            visual.ProgressFill.sizeDelta = new Vector2(0f, visual.ProgressFill.sizeDelta.y);
+            visual.Hammer.gameObject.SetActive(upgradeHammerSprite != null);
+            visual.ImpactSpark.gameObject.SetActive(false);
+            visual.CompletionGlow.gameObject.SetActive(false);
+            visual.CompletionSpark.gameObject.SetActive(false);
 
             var rect = image.rect;
             var size = Mathf.Min(rect.width, rect.height) / 42f;
             var origin = image.TransformPoint(rect.center);
             visual.Smoke.PlayAt(origin, size, 1.4f);
+            visual.Smoke.PlayAt(image.TransformPoint(rect.center + Vector2.down * rect.height * .28f),
+                size * 1.15f, 1.8f);
             visual.Progress.SetAsLastSibling();
             var revealed = false;
             var elapsed = 0f;
+            var nextSmoke = SmokeInterval;
+            var nextHammerHit = .3f;
+            var lastHammerHit = float.NegativeInfinity;
 
             while (elapsed < EffectTime)
             {
                 yield return null;
                 elapsed += Time.unscaledDeltaTime;
                 visual.Smoke.Advance(Time.unscaledDeltaTime);
-                visual.ProgressFill.anchorMax = new Vector2(Mathf.Clamp01(elapsed / RevealTime), 1f);
+                visual.ProgressFill.sizeDelta = new Vector2(
+                    (visual.Progress.rect.width - 8f) * Mathf.Clamp01(elapsed / RevealTime),
+                    visual.ProgressFill.sizeDelta.y);
+                if (elapsed < RevealTime && visual.Hammer.gameObject.activeSelf)
+                {
+                    var swing = Mathf.Repeat(elapsed - .1f, HammerInterval) / HammerInterval;
+                    var angle = swing < .53f
+                        ? Mathf.Lerp(18f, -28f, Mathf.SmoothStep(0f, 1f, swing / .53f))
+                        : Mathf.Lerp(-28f, 18f, Mathf.SmoothStep(0f, 1f, (swing - .53f) / .47f));
+                    visual.Hammer.rectTransform.localRotation = Quaternion.Euler(0f, 0f, angle);
+                    visual.Hammer.transform.SetAsLastSibling();
+                    if (elapsed >= nextHammerHit)
+                    {
+                        lastHammerHit = elapsed;
+                        nextHammerHit += HammerInterval;
+                        visual.ImpactSpark.gameObject.SetActive(upgradeSparkSprite != null);
+                    }
+                    if (visual.ImpactSpark.gameObject.activeSelf)
+                    {
+                        var impact = Mathf.Clamp01((elapsed - lastHammerHit) / .22f);
+                        visual.ImpactSpark.color = new Color(1f, 1f, 1f, Mathf.Sin(impact * Mathf.PI));
+                        visual.ImpactSpark.rectTransform.localScale = Vector3.one * Mathf.Lerp(.55f, 1.3f, impact);
+                        visual.ImpactSpark.transform.SetAsLastSibling();
+                        if (impact >= 1f) visual.ImpactSpark.gameObject.SetActive(false);
+                    }
+                }
+                if (elapsed < RevealTime && elapsed >= nextSmoke)
+                {
+                    var side = Mathf.RoundToInt(nextSmoke / SmokeInterval) % 2 == 0 ? -1f : 1f;
+                    var smokeOrigin = image.TransformPoint(rect.center + new Vector2(side * rect.width * .2f,
+                        rect.height * (side > 0f ? .08f : -.06f)));
+                    visual.Smoke.PlayAt(smokeOrigin, size * 1.1f, 2f);
+                    if (side < 0f)
+                        visual.Smoke.PlayAt(image.TransformPoint(rect.center + Vector2.down * rect.height * .28f),
+                            size * 1.15f, 2f);
+                    visual.Progress.SetAsLastSibling();
+                    nextSmoke += SmokeInterval;
+                }
                 if (elapsed < RevealTime) continue;
 
                 if (!revealed)
                 {
                     ApplySprite(visual, upgradedSprite);
-                    visual.Smoke.PlayAt(origin + image.TransformVector(Vector3.up * rect.height * .08f), size * .65f);
+                    visual.Smoke.Clear();
+                    visual.Hammer.gameObject.SetActive(false);
+                    visual.ImpactSpark.gameObject.SetActive(false);
+                    visual.CompletionGlow.gameObject.SetActive(true);
+                    visual.CompletionSpark.gameObject.SetActive(upgradeSparkSprite != null);
                     revealed = true;
                 }
                 var revealProgress = Mathf.Clamp01((elapsed - RevealTime) / (EffectTime - RevealTime));
                 image.localScale = visual.RestScale * (1f + .12f * Mathf.Sin(revealProgress * Mathf.PI));
-                if (elapsed >= RevealTime + .12f) visual.Progress.gameObject.SetActive(false);
+                visual.CompletionGlow.color = new Color(1f, .82f, .36f,
+                    .82f * Mathf.Sin(revealProgress * Mathf.PI));
+                visual.CompletionGlow.rectTransform.localScale = Vector3.one * Mathf.Lerp(.65f, 1.3f, revealProgress);
+                visual.CompletionGlow.transform.SetAsLastSibling();
+                if (visual.CompletionSpark.gameObject.activeSelf)
+                {
+                    visual.CompletionSpark.color = new Color(1f, 1f, 1f,
+                        .9f * Mathf.Sin(revealProgress * Mathf.PI));
+                    visual.CompletionSpark.rectTransform.localScale = Vector3.one * Mathf.Lerp(.65f, 1.5f, revealProgress);
+                    visual.CompletionSpark.transform.SetAsLastSibling();
+                }
+                if (elapsed >= RevealTime + .12f)
+                {
+                    visual.Progress.gameObject.SetActive(false);
+                    visual.ProgressShadow.gameObject.SetActive(false);
+                }
             }
 
             ClearUpgradeEffect(visual);
@@ -161,21 +239,78 @@ namespace ResortEmpire.UI
             visual.Smoke = effect.gameObject.AddComponent<TouristEntranceSmoke>();
             visual.Smoke.SetSprite(upgradeSmokeSprite);
 
+            var barWidth = image.rect.width * .58f;
+            var barHeight = Mathf.Max(20f, image.rect.height * .075f);
+            var shadow = LearningUi.Rect(effect, "Upgrade Progress Shadow");
+            LearningUi.Place(shadow, new Vector2(.5f, .9f), Vector2.one * .5f,
+                0f, -3f, barWidth, barHeight);
+            var shadowImage = shadow.gameObject.AddComponent<Image>();
+            shadowImage.sprite = upgradeProgressTrackSprite;
+            shadowImage.color = new Color32(79, 45, 25, 90);
+            shadowImage.raycastTarget = false;
+            visual.ProgressShadow = shadow;
+
             var track = LearningUi.Rect(effect, "Upgrade Progress");
-            LearningUi.Place(track, new Vector2(.5f, .9f), Vector2.one * .5f, 0f, 0f,
-                image.rect.width * .56f, Mathf.Max(4f, image.rect.height * .034f));
-            AddEffectImage(track, new Color32(28, 58, 45, 220));
+            LearningUi.Place(track, new Vector2(.5f, .9f), Vector2.one * .5f,
+                0f, 0f, barWidth, barHeight);
+            var trackImage = track.gameObject.AddComponent<Image>();
+            trackImage.sprite = upgradeProgressTrackSprite;
+            trackImage.raycastTarget = false;
             visual.Progress = track;
             visual.ProgressFill = LearningUi.Rect(track, "Upgrade Progress Fill");
-            LearningUi.Fill(visual.ProgressFill, 1f, 1f, 1f, 1f);
-            AddEffectImage(visual.ProgressFill, new Color32(255, 219, 136, 255));
+            LearningUi.Place(visual.ProgressFill, new Vector2(0f, .5f), new Vector2(0f, .5f),
+                4f, 0f, 0f, barHeight - 8f);
+            var fillImage = visual.ProgressFill.gameObject.AddComponent<Image>();
+            fillImage.sprite = upgradeProgressFillSprite;
+            fillImage.raycastTarget = false;
+
+            visual.Hammer = EffectImage(effect, "Upgrade Hammer", upgradeHammerSprite,
+                new Vector2(.31f, .57f), new Vector2(.27f, .18f),
+                image.rect.width * .28f, image.rect.width * .19f);
+            visual.ImpactSpark = EffectImage(effect, "Upgrade Hammer Spark", upgradeSparkSprite,
+                new Vector2(.48f, .58f), Vector2.one * .5f,
+                image.rect.width * .12f, image.rect.width * .12f);
+            visual.CompletionGlow = EffectImage(effect, "Upgrade Completion Glow", GlowSprite(),
+                Vector2.one * .5f, Vector2.one * .5f,
+                image.rect.width * .95f, image.rect.height * .95f);
+            visual.CompletionSpark = EffectImage(effect, "Upgrade Completion Spark", upgradeSparkSprite,
+                new Vector2(.69f, .67f), Vector2.one * .5f,
+                image.rect.width * .18f, image.rect.width * .18f);
         }
 
-        private static void AddEffectImage(RectTransform rect, Color color)
+        private static Image EffectImage(RectTransform parent, string name, Sprite sprite,
+            Vector2 anchor, Vector2 pivot, float width, float height)
         {
+            var rect = LearningUi.Rect(parent, name);
+            LearningUi.Place(rect, anchor, pivot, 0f, 0f, width, height);
             var image = rect.gameObject.AddComponent<Image>();
-            image.color = color;
+            image.sprite = sprite;
             image.raycastTarget = false;
+            rect.gameObject.SetActive(false);
+            return image;
+        }
+
+        private static Sprite GlowSprite()
+        {
+            if (glowSprite != null) return glowSprite;
+            const int diameter = 64;
+            var texture = new Texture2D(diameter, diameter, TextureFormat.RGBA32, false)
+                { name = "Upgrade Soft Glow", hideFlags = HideFlags.DontSave, filterMode = FilterMode.Bilinear };
+            var pixels = new Color32[diameter * diameter];
+            for (var y = 0; y < diameter; y++)
+            for (var x = 0; x < diameter; x++)
+            {
+                var radius = new Vector2((x + .5f) / diameter * 2f - 1f,
+                    (y + .5f) / diameter * 2f - 1f).magnitude;
+                var alpha = Mathf.Pow(Mathf.Clamp01(1f - radius), 1.4f);
+                pixels[y * diameter + x] = new Color32(255, 242, 170, (byte)(alpha * 255f));
+            }
+            texture.SetPixels32(pixels);
+            texture.Apply();
+            glowSprite = Sprite.Create(texture, new Rect(0f, 0f, diameter, diameter), Vector2.one * .5f, diameter);
+            glowSprite.name = "Upgrade Soft Glow";
+            glowSprite.hideFlags = HideFlags.DontSave;
+            return glowSprite;
         }
 
         private void StopUpgradeEffect(BuildingVisual visual)
@@ -190,6 +325,11 @@ namespace ResortEmpire.UI
             visual.UpgradeEffect = null;
             visual.Images[0].rectTransform.localScale = visual.RestScale;
             visual.Progress.gameObject.SetActive(false);
+            visual.ProgressShadow.gameObject.SetActive(false);
+            visual.Hammer.gameObject.SetActive(false);
+            visual.ImpactSpark.gameObject.SetActive(false);
+            visual.CompletionGlow.gameObject.SetActive(false);
+            visual.CompletionSpark.gameObject.SetActive(false);
             visual.Smoke.Clear();
         }
 

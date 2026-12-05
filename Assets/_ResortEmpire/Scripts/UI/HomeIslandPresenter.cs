@@ -26,6 +26,7 @@ namespace ResortEmpire.UI
 
         [SerializeField] private ResortGameplayBootstrap gameplay;
         [SerializeField] private ResortUiStateCoordinator navigation;
+        [SerializeField] private BuildingInfoPanelPresenter buildingInfo;
         [SerializeField] private TextMeshProUGUI coinsText;
         [SerializeField] private TextMeshProUGUI energyText;
         [SerializeField] private TextMeshProUGUI resortValueText;
@@ -71,6 +72,8 @@ namespace ResortEmpire.UI
         private bool StartWaveLocked => tutorial != null && tutorial.HoldsStartWave;
 
         public RectTransform TabletTarget => statusText == null ? null : statusText.rectTransform.parent as RectTransform;
+        internal RectTransform CoinsIconTarget => coinsText == null ? null
+            : coinsText.transform.parent?.Find("CoinStackIcon") as RectTransform;
         public RectTransform StartWaveTarget => startWaveButton == null ? null : (RectTransform)startWaveButton.transform;
         internal Vector3 StartWaveRestScale => waveButtonPulseAt >= 0f || waveButtonEntranceAt >= 0f
             ? waveButtonRestScale : StartWaveTarget != null ? StartWaveTarget.localScale : Vector3.one;
@@ -90,6 +93,7 @@ namespace ResortEmpire.UI
         {
             if (gameplay == null) gameplay = FindAnyObjectByType<ResortGameplayBootstrap>();
             if (navigation == null) navigation = FindAnyObjectByType<ResortUiStateCoordinator>();
+            if (buildingInfo == null) buildingInfo = FindAnyObjectByType<BuildingInfoPanelPresenter>(FindObjectsInactive.Include);
             boatArrival = FindAnyObjectByType<BoatArrivalSignal>(FindObjectsInactive.Include);
             liveTablet = FindAnyObjectByType<ResponsiveEdgePanel>(FindObjectsInactive.Include);
             pauseMenu = FindAnyObjectByType<PauseMenuController>(FindObjectsInactive.Include);
@@ -104,6 +108,11 @@ namespace ResortEmpire.UI
             gameplay.ResourcesChanged += HandleResourcesChanged;
             gameplay.BuildingsChanged += HandleBuildingsChanged;
             gameplay.WaveResultReady += HandleWaveResultReady;
+            if (buildingInfo != null)
+            {
+                buildingInfo.Opened += HandleBuildingInfoOpened;
+                buildingInfo.Closed += RefreshStartWaveVisibility;
+            }
             if (startWaveButton != null) startWaveButton.onClick.AddListener(StartWave);
             if (unlockAreaButton != null) unlockAreaButton.onClick.AddListener(OpenAreaUnlock);
             BindBuildingMarker(WorkerMarker(BuildingId.Reception)?.GetComponent<Button>(), BuildingId.Reception);
@@ -135,6 +144,11 @@ namespace ResortEmpire.UI
             gameplay.ResourcesChanged -= HandleResourcesChanged;
             gameplay.BuildingsChanged -= HandleBuildingsChanged;
             gameplay.WaveResultReady -= HandleWaveResultReady;
+            if (buildingInfo != null)
+            {
+                buildingInfo.Opened -= HandleBuildingInfoOpened;
+                buildingInfo.Closed -= RefreshStartWaveVisibility;
+            }
             if (startWaveButton != null) startWaveButton.onClick.RemoveListener(StartWave);
             if (unlockAreaButton != null) unlockAreaButton.onClick.RemoveListener(OpenAreaUnlock);
             foreach (var binding in buildingMarkerBindings)
@@ -150,6 +164,7 @@ namespace ResortEmpire.UI
         private void HandleResourcesChanged(ResourceSnapshot resources) => Refresh();
         private void HandleBuildingsChanged(IReadOnlyList<BuildingStateSnapshot> buildings) => Refresh();
         private void HandleWaveResultReady(WaveResult result) => Refresh();
+        private void HandleBuildingInfoOpened(BuildingId _) => RefreshStartWaveVisibility();
 
         private void Refresh()
         {
@@ -277,7 +292,8 @@ namespace ResortEmpire.UI
         private void StartWave()
         {
             // Also guard programmatic onClick invocations while the modal owns input.
-            if (StartWaveLocked || (navigation != null && (navigation.IsAreaUnlockOpen || navigation.IsWaveForecastOpen))) return;
+            if (StartWaveLocked || buildingInfo != null && buildingInfo.isActiveAndEnabled
+                || navigation != null && (navigation.IsAreaUnlockOpen || navigation.IsWaveForecastOpen)) return;
             var command = gameplay.IsAwaitingWaveResume ? gameplay.TryResumeWave() : gameplay.TryStartWave();
             if (command.Succeeded) return;
             Debug.LogWarning(command.Message);
@@ -294,7 +310,7 @@ namespace ResortEmpire.UI
         internal void RefreshStartWaveVisibility()
         {
             if (startWaveButton == null) return;
-            var show = hasWaveAction && !StartWaveLocked;
+            var show = hasWaveAction && !StartWaveLocked && (buildingInfo == null || !buildingInfo.isActiveAndEnabled);
             if (!show)
             {
                 SetTutorialStartWavePulse(false);
