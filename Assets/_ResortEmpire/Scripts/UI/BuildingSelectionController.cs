@@ -27,20 +27,22 @@ namespace ResortEmpire.UI
         [SerializeField] private BuildingTarget[] targets;
 
         private readonly List<RaycastResult> raycasts = new List<RaycastResult>();
-        private BuildingTarget highlighted;
         private const float DoubleTapWindow = .3f;
         private BuildingId? pendingBuilding;
         private float pendingUntil;
         private TutorialController tutorial;
         private ResortUiStateCoordinator navigation;
         private PauseMenuController pauseMenu;
+        private bool inspectLiveWaveBuildings;
+
+        internal IReadOnlyList<BuildingTarget> Targets => targets ?? Array.Empty<BuildingTarget>();
 
         public void Configure(ResortGameplayBootstrap runtime, BuildingInfoPanelPresenter panel, BuildingTarget[] configuredTargets)
         {
             gameplay = runtime;
             informationPanel = panel;
             targets = configuredTargets;
-            PrepareOutlines();
+            PrepareTargets();
         }
 
         private static readonly Vector2[] TutorialSamplePoints =
@@ -79,7 +81,7 @@ namespace ResortEmpire.UI
             return false;
         }
 
-        private void Awake() => PrepareOutlines();
+        private void Awake() => PrepareTargets();
 
         private void OnEnable()
         {
@@ -93,75 +95,108 @@ namespace ResortEmpire.UI
         private void OnDisable()
         {
             if (gameplay != null) gameplay.StateChanged -= HandleStateChanged;
-            pendingBuilding = null;
-            SetHighlighted(null);
+            CancelPendingTap();
+            if (informationPanel != null) informationPanel.Close();
         }
 
         private void HandleStateChanged(GamePhase _, GamePhase next)
         {
             pendingBuilding = null;
-            if (next == GamePhase.AWAITING_WAVE) return;
-            SetHighlighted(null);
-            informationPanel?.Close();
+            if (BuildingInfoPanelPresenter.AllowsUpgrades(next)) return;
+            if (informationPanel != null
+                && !(informationPanel.IsInspectingLiveWave && BuildingInfoPanelPresenter.IsLiveWave(next)))
+                informationPanel.Close();
         }
 
         private void Update()
         {
-            if (InputBlocked() || DetailIsOpen)
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+            if (Keyboard.current?.f8Key.wasPressedThisFrame == true)
             {
-                pendingBuilding = null;
-                SetHighlighted(null);
+                inspectLiveWaveBuildings = !inspectLiveWaveBuildings;
+                CancelPendingTap();
+                if (!inspectLiveWaveBuildings && informationPanel != null && informationPanel.IsInspectingLiveWave)
+                    informationPanel.Close();
+            }
+#endif
+
+            if (InputBlocked())
+            {
+                CancelPendingTap();
+                if (DetailIsOpen) informationPanel.Close();
                 return;
             }
 
-            if (pendingBuilding.HasValue && Time.unscaledTime > pendingUntil)
+            if (DetailIsOpen) return;
+
+            var touch = Touchscreen.current?.primaryTouch;
+            var pointerHeld = touch?.press.isPressed == true || Mouse.current?.leftButton.isPressed == true;
+            if (pendingBuilding.HasValue && Time.unscaledTime > pendingUntil && !pointerHeld)
             {
                 var building = pendingBuilding.Value;
                 pendingBuilding = null;
-                navigation?.OpenWorkerAllocationForService(building);
+                if (gameplay.CurrentPhase == GamePhase.AWAITING_WAVE
+                    || BuildingInfoPanelPresenter.IsLiveWave(gameplay.CurrentPhase))
+                    navigation?.OpenWorkerAllocationForService(building);
             }
 
-            var touch = Touchscreen.current?.primaryTouch;
-            var position = touch != null && touch.press.isPressed ? touch.position.ReadValue()
-                : Mouse.current?.position.ReadValue();
-            SetHighlighted(gameplay != null && gameplay.CurrentPhase == GamePhase.AWAITING_WAVE
-                && position.HasValue ? TargetAt(position.Value, out _) : null);
         }
 
-        internal void CancelPendingTap() => pendingBuilding = null;
+        internal void CancelPendingTap()
+        {
+            pendingBuilding = null;
+            if (DetailIsOpen) informationPanel.CancelUpgradePress();
+        }
 
         internal bool TryTapAt(Vector2 start, Vector2 end)
         {
-            var hit = TargetAt(end, out _);
-            return hit != null && hit == TargetAt(start, out _) && TapBuilding(hit.Building);
+            var hit = TargetAt(end, out var endOverUi);
+            var origin = TargetAt(start, out var startOverUi);
+            if (startOverUi || endOverUi || InputBlocked()) return false;
+            if (hit != null && hit == origin) return TapBuilding(hit.Building);
+            if (hit == null && origin == null)
+            {
+                CancelPendingTap();
+                if (DetailIsOpen)
+                {
+                    informationPanel.Close();
+                    return true;
+                }
+            }
+            return false;
         }
 
         internal bool TapBuilding(BuildingId building)
         {
             if (!isActiveAndEnabled || gameplay == null || navigation == null || InputBlocked()
-                || DetailIsOpen || gameplay.IsAwaitingWaveResume || !IsOwned(building))
+                || gameplay.IsAwaitingWaveResume || !IsOwned(building))
                 return false;
 
-            switch (gameplay.CurrentPhase)
+            if (DetailIsOpen && informationPanel.CanOpen)
             {
-                case GamePhase.WAVE_INCOMING:
-                case GamePhase.WAVE_ACTIVE:
-                    return navigation.OpenWorkerAllocationForService(building);
-                case GamePhase.AWAITING_WAVE:
-                    if (informationPanel == null)
-                        return navigation.OpenWorkerAllocationForService(building);
-                    if (pendingBuilding == building && Time.unscaledTime <= pendingUntil)
-                    {
-                        pendingBuilding = null;
-                        informationPanel.Open(building);
-                        return true;
-                    }
-                    pendingBuilding = building;
-                    pendingUntil = Time.unscaledTime + DoubleTapWindow;
-                    return true;
-                default:
-                    return false;
+                pendingBuilding = null;
+                informationPanel.Open(building);
+                return true;
             }
+
+            var phase = gameplay.CurrentPhase;
+            var liveWave = BuildingInfoPanelPresenter.IsLiveWave(phase);
+            if (!liveWave && !BuildingInfoPanelPresenter.AllowsUpgrades(phase)) return false;
+            if (informationPanel == null || tutorial != null && !tutorial.AllowsBuildingDoubleTap(building)
+                || liveWave && !inspectLiveWaveBuildings)
+                return navigation.OpenWorkerAllocationForService(building);
+
+            if (pendingBuilding == building && Time.unscaledTime <= pendingUntil)
+            {
+                pendingBuilding = null;
+                if (liveWave) informationPanel.OpenForWaveInspection(building);
+                else informationPanel.Open(building);
+                return true;
+            }
+
+            pendingBuilding = building;
+            pendingUntil = Time.unscaledTime + DoubleTapWindow;
+            return true;
         }
 
         private bool DetailIsOpen => informationPanel != null && informationPanel.gameObject.activeInHierarchy;
@@ -169,7 +204,7 @@ namespace ResortEmpire.UI
         private bool InputBlocked() => DebugModalState.BlocksInput
             || (tutorial != null && tutorial.FocusesIntroduction) || (pauseMenu != null && pauseMenu.IsPaused)
             || (navigation != null && (navigation.IsPreviewOverrideActive || navigation.IsAreaUnlockOpen
-                || navigation.IsWorkerAllocationOpen || navigation.IsWaveForecastOpen));
+                || navigation.IsWorkerAllocationOpen || navigation.IsWaveForecastOpen || navigation.IsUpgradeSuggestionOpen));
 
         private BuildingTarget TargetAt(Vector2 screenPosition, out bool pointerOverBlockingUi)
         {
@@ -197,6 +232,7 @@ namespace ResortEmpire.UI
         private bool IsBlockingUi(GameObject gameObject)
         {
             if (gameObject == null) return false;
+            if (DetailIsOpen && gameObject.transform.IsChildOf(informationPanel.transform)) return true;
             if (gameObject.transform.IsChildOf(transform)) return false;
             return gameObject.GetComponentInParent<Selectable>() != null;
         }
@@ -209,7 +245,7 @@ namespace ResortEmpire.UI
             return false;
         }
 
-        private void PrepareOutlines()
+        private void PrepareTargets()
         {
             if (targets == null) return;
             foreach (var target in targets)
@@ -222,46 +258,25 @@ namespace ResortEmpire.UI
                     // Keep selection limited to the visible building silhouette Image.
                     image.raycastTarget = true;
                     var outline = image.GetComponent<Outline>();
-                    if (outline == null) outline = image.gameObject.AddComponent<Outline>();
-                    outline.effectColor = Color.white;
-                    outline.effectDistance = new Vector2(2f, -2f);
-                    outline.useGraphicAlpha = true;
-                    outline.enabled = false;
+                    if (outline != null) outline.enabled = false;
                 }
             }
         }
 
-        private void SetHighlighted(BuildingTarget target)
-        {
-            if (ReferenceEquals(highlighted, target)) return;
-            var previous = highlighted;
-            highlighted = target;
-            RefreshOutline(previous);
-            RefreshOutline(highlighted);
-        }
-
         internal Image IntroductionBuildingVisual(BuildingId id)
         {
-            if (targets == null) return null;
-            foreach (var target in targets)
-            {
-                if (target == null || target.Building != id || target.OutlineImages == null) continue;
-                foreach (var image in target.OutlineImages)
-                    if (image != null && image.isActiveAndEnabled && image.sprite != null) return image;
-            }
+            var target = FindTarget(id);
+            if (target?.OutlineImages == null) return null;
+            foreach (var image in target.OutlineImages)
+                if (image != null && image.isActiveAndEnabled && image.sprite != null) return image;
             return null;
         }
 
-        private void RefreshOutline(BuildingTarget target)
+        private BuildingTarget FindTarget(BuildingId? building)
         {
-            if (target == null || target.OutlineImages == null) return;
-            foreach (var image in target.OutlineImages)
-            {
-                if (image == null) continue;
-                var outline = image.GetComponent<Outline>();
-                if (outline == null) continue;
-                outline.enabled = ReferenceEquals(highlighted, target);
-            }
+            foreach (var target in Targets)
+                if (target != null && target.Building == building) return target;
+            return null;
         }
     }
 }

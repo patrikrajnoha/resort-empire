@@ -31,6 +31,8 @@ namespace ResortEmpire.UI
         private bool pointingToStart;
         private bool showingTap;
         private bool showingDoubleTap;
+        internal bool ShowsBuildingDoubleTap => showingDoubleTap && hand != null
+            && hand.gameObject.activeInHierarchy && hand.name == "Tutorial Building Hand";
         private bool tapFromBelow;
         private Vector2 tapPoint;
         private bool reducedMotion;

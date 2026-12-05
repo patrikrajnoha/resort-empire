@@ -60,6 +60,7 @@ namespace ResortEmpire.Gameplay.Integration
         public BuildingId? WorkerAllocationFocus { get; private set; }
         /// <summary>True while S3 is showing; S2 stays active underneath and is visible again once S3 closes.</summary>
         public bool IsWorkerAllocationOpen => workerAllocationWindow != null && workerAllocationWindow.activeInHierarchy;
+        public bool IsUpgradeSuggestionOpen => upgradeSuggestionWindow != null && upgradeSuggestionWindow.activeInHierarchy;
         public event System.Action WorkerAllocationContextChanged;
 
         [Header("Wave Needs Collapse")]

@@ -25,6 +25,17 @@ namespace ResortEmpire.UI
             || (navigation != null && (navigation.IsAreaUnlockOpen
                 || (navigation.IsWaveForecastOpen && !navigation.IsWorkerAllocationOpen)));
 
+        internal bool AllowsBuildingDoubleTap(BuildingId building)
+        {
+            if (gameplay == null || !isActiveAndEnabled || !gameplay.DebugTutorialEnabled
+                || gameplay.Tutorial == TutorialMilestone.Skipped
+                || HasSeenTip(IslandTutorialTip.UpgradeLocation) || gameplay.CompletedWaves > 1)
+                return true;
+
+            return gameplay.CurrentPhase == GamePhase.AWAITING_WAVE && guidedUpgradeBuilding == building
+                && overlay != null && overlay.ShowsBuildingDoubleTap;
+        }
+
         private bool UpdateWorkerGuide(float now, RectTransform startTarget)
         {
             if (GuidedLessonsObscured || (buildingInfo != null && buildingInfo.isActiveAndEnabled))
