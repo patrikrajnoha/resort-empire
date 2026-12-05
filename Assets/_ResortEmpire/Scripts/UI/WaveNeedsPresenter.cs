@@ -81,6 +81,7 @@ namespace ResortEmpire.UI
 
         private readonly HashSet<NeedType> bottleneckNeeds = new HashSet<NeedType>();
         private int alertWaveId = -1;
+        private string observedProfileId;
         private float nextAlertTime;
 
         [Header("Feedback toast")]
@@ -109,7 +110,7 @@ namespace ResortEmpire.UI
         {
             get
             {
-#if UNITY_EDITOR || DEVELOPMENT_BUILD || UNITY_ANDROID
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
                 if (gameplay == null || !gameplay.DebugTutorialEnabled) return false;
 #endif
                 return IsLive && gameplay != null && (gameplay.CurrentPhase == GamePhase.WAVE_INCOMING
@@ -226,6 +227,19 @@ namespace ResortEmpire.UI
         private void Refresh()
         {
             nextRefresh = Time.unscaledTime + refreshInterval;
+            var profileId = gameplay != null ? gameplay.ProfileId : null;
+            if (observedProfileId != profileId)
+            {
+                // A preset can replay the same wave number on a fresh progression profile.
+                observedProfileId = profileId;
+                tracker?.Reset();
+                bottleneckNeeds.Clear();
+                alertWaveId = -1;
+                nextAlertTime = 0f;
+                serviceLesson = null;
+                foreach (var card in cards) card.BoostFailure = null;
+                HideFeedback();
+            }
             if (!IsLive)
             {
                 if (gameplay != null && gameplay.CurrentPhase == GamePhase.AWAITING_WAVE)

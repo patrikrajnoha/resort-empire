@@ -101,6 +101,9 @@ namespace ResortEmpire.Gameplay.Integration
         public void OpenFromPause(ResortGameplayBootstrap game, Func<bool> allowed)
         {
             if (isOpen || GameSessionNavigator.IsTransitioning || game == null || !allowed()) return;
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+            if (game.IsDebugSession) return;
+#endif
             bootstrap = game;
             configuration = game.ProgressionConfiguration;
             canLoadFromPause = allowed;
@@ -151,7 +154,7 @@ namespace ResortEmpire.Gameplay.Integration
             if (overlay == null || !isActiveAndEnabled || configuration == null) return;
             if (!isOpen)
             {
-#if UNITY_EDITOR || DEVELOPMENT_BUILD || UNITY_ANDROID
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
                 FindAnyObjectByType<DebugModePanel>()?.Close();
 #endif
                 var events = EventSystem.current;

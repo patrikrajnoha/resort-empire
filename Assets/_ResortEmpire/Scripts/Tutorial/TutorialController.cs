@@ -286,7 +286,7 @@ namespace ResortEmpire.UI
         private bool CanShowIntroduction()
         {
             if (!isActiveAndEnabled || gameplay == null || overlay == null || gameplay.ProfileId == null) return false;
-#if UNITY_EDITOR || DEVELOPMENT_BUILD || UNITY_ANDROID
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
             if (!gameplay.DebugTutorialEnabled) return false;
 #endif
             return gameplay.CurrentPhase == GamePhase.AWAITING_WAVE && gameplay.CompletedWaves == 0
@@ -570,7 +570,7 @@ namespace ResortEmpire.UI
 
         private bool UpgradeLessonEnabled()
         {
-#if UNITY_EDITOR || DEVELOPMENT_BUILD || UNITY_ANDROID
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
             if (!gameplay.DebugTutorialEnabled) return false;
 #endif
             return gameplay.Tutorial != TutorialMilestone.Skipped

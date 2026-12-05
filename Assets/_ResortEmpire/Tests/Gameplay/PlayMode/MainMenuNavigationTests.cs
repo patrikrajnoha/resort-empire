@@ -26,11 +26,38 @@ namespace ResortEmpire.Gameplay.Tests
         // Known Linux-Editor-only error: the ocean video does not import there (the static fallback shows).
         private const string AllowedError = "Ocean background video could not be prepared or played";
         private const float LoadTimeout = 30f;
+        private const string LocalTestRunFlag = "RESORT_EMPIRE_LOCAL_PLAYMODE_TESTS";
 
         private string root;
         private IDisposable saveScope;
+        private FirebaseTrackingService tracking;
+        private bool trackingWasEnabled;
         private readonly List<string> errors = new List<string>();
         private int gameplayLoads;
+
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
+        private static void KeepBatchNavigationTestsOffline()
+        {
+            if (!Application.isBatchMode || Environment.GetEnvironmentVariable(LocalTestRunFlag) != "1") return;
+            var service = UnityEngine.Object.FindAnyObjectByType<FirebaseInitializationService>();
+            if (service != null) service.gameObject.SetActive(false);
+        }
+
+        [OneTimeSetUp]
+        public void DisableCloudTracking()
+        {
+            tracking = UnityEngine.Object.FindAnyObjectByType<FirebaseTrackingService>();
+            if (Application.isBatchMode && Environment.GetEnvironmentVariable(LocalTestRunFlag) == "1")
+                Assert.That(tracking, Is.Null, "The Firebase service must be disabled before starting the local navigation tests.");
+            trackingWasEnabled = tracking != null && tracking.enabled;
+            if (trackingWasEnabled) tracking.enabled = false;
+        }
+
+        [OneTimeTearDown]
+        public void RestoreCloudTracking()
+        {
+            if (trackingWasEnabled && tracking != null) tracking.enabled = true;
+        }
 
         [UnitySetUp]
         public IEnumerator SetUp()
@@ -335,10 +362,6 @@ namespace ResortEmpire.Gameplay.Tests
                 "the restored scene's Pause button to receive taps");
             Tap(restoredPause);
             yield return null;
-            Tap(SceneComponent<Button>("SettingsButton"));
-            yield return null;
-            Tap(SceneComponent<Button>("DeveloperModeButton"));
-            Tap(SceneComponent<Button>("BackButton"));
             Assert.That(GameObject.Find("SaveGameButton"), Is.Null);
             Assert.That(GameObject.Find("LoadGameButton"), Is.Null);
         }
@@ -376,6 +399,280 @@ namespace ResortEmpire.Gameplay.Tests
         }
 
         [UnityTest]
+        public IEnumerator DeveloperFinishWaveButtonWaitsForResume()
+        {
+            Tap(Menu().NewGameButton);
+            yield return WaitForGameplay();
+            var game = Gameplay();
+            Assert.That(game.TryAdvanceTutorial(TutorialMilestone.Skipped).Succeeded, Is.True);
+            var commands = new DebugCommandManager(game);
+            Assert.That(commands.ExecuteResult("set_wave 2").Succeeded, Is.True);
+            Assert.That(game.TryStartWave().Succeeded, Is.True);
+            game.AdvanceSimulation(3d);
+            yield return null;
+
+            Tap(SceneComponent<Button>("PauseButton"));
+            yield return null;
+            Tap(SceneComponent<Button>("SettingsButton"));
+            yield return null;
+            Tap(SceneComponent<Button>("DeveloperModeButton"));
+            yield return null;
+            var panel = UnityEngine.Object.FindAnyObjectByType<DebugModePanel>();
+            Tap(SceneComponent<Button>("FinishOnResume"));
+            Assert.That(panel.output.text, Does.Contain("Wave finish queued"));
+            var frozenTime = game.SimulationTime;
+            yield return null;
+            Assert.That(game.CurrentPhase, Is.EqualTo(GamePhase.WAVE_PAUSED));
+            Assert.That(game.SimulationTime, Is.EqualTo(frozenTime));
+            Tap(panel.closeButton);
+            Tap(SceneComponent<Button>("BackButton"));
+            yield return null;
+            Tap(SceneComponent<Button>("ResumeButton"));
+            yield return WaitUntil(() => game.CurrentPhase == GamePhase.WAVE_COMPLETE, "the wave result after Resume");
+            Assert.That(game.CurrentWaveResult.Claimed, Is.False);
+            panel.ShowWaveReport();
+            Assert.That(panel.output.text, Does.Contain("Wave 2"));
+
+            var previousClipboard = GUIUtility.systemCopyBuffer;
+            try
+            {
+                panel.OpenFromSettings();
+                yield return null;
+                Tap(SceneComponent<Button>("TabResults"));
+                yield return null;
+                Tap(SceneComponent<Button>("CopyJson"));
+                var json = JsonUtility.FromJson<ClipboardWaveReport>(GUIUtility.systemCopyBuffer);
+                Assert.That(json.waveId, Is.EqualTo(game.CurrentWaveResult.WaveId));
+                Assert.That(json.outcome.servedNeeds, Is.EqualTo(game.CurrentWaveResult.ServedUnits));
+                Assert.That(panel.output.text, Is.EqualTo("Wave 2 JSON copied."));
+            }
+            finally { GUIUtility.systemCopyBuffer = previousClipboard; }
+        }
+
+        [Serializable]
+        private sealed class ClipboardWaveReport
+        {
+            public int waveId;
+            public ClipboardWaveOutcome outcome;
+        }
+
+        [Serializable]
+        private sealed class ClipboardWaveOutcome
+        {
+            public int servedNeeds;
+        }
+
+        [UnityTest]
+        public IEnumerator DeveloperPerformanceReadoutCanBeToggledAndStaysVisibleAfterClosing()
+        {
+            Tap(Menu().NewGameButton);
+            yield return WaitForGameplay();
+            Assert.That(Gameplay().TryAdvanceTutorial(TutorialMilestone.Skipped).Succeeded, Is.True);
+            yield return null;
+            Tap(SceneComponent<Button>("PauseButton"));
+            yield return null;
+            Tap(SceneComponent<Button>("SettingsButton"));
+            yield return null;
+            Tap(SceneComponent<Button>("DeveloperModeButton"));
+            yield return null;
+
+            var panel = UnityEngine.Object.FindAnyObjectByType<DebugModePanel>();
+            Assert.That(panel.transform.Find("PerformanceReadout"), Is.Null);
+            Tap(SceneComponent<Button>("TabDiagnostics"));
+            yield return null;
+            Tap(SceneComponent<Button>("FpsRam"));
+            var readout = panel.transform.Find("PerformanceReadout").GetComponent<TextMeshProUGUI>();
+            Assert.That(readout.gameObject.activeInHierarchy, Is.True);
+            Assert.That(readout.raycastTarget, Is.False);
+            Assert.That(Time.timeScale, Is.Zero);
+            yield return WaitUntil(() => int.TryParse(readout.text.Substring("FPS: ".Length), out var fps) && fps > 0,
+                "an FPS sample while gameplay is paused");
+            Tap(panel.closeButton);
+            Assert.That(readout.gameObject.activeInHierarchy, Is.True);
+            panel.TogglePerformanceMetrics();
+            Assert.That(readout.gameObject.activeInHierarchy, Is.False);
+            Assert.That(panel.IsQaSession, Is.False);
+        }
+
+        [UnityTest]
+        public IEnumerator DeveloperPanelReopensByTouchAndQaExitPreservesTheSave()
+        {
+            Tap(Menu().NewGameButton);
+            yield return WaitForGameplay();
+            var game = Gameplay();
+            Assert.That(game.TryAdvanceTutorial(TutorialMilestone.Skipped).Succeeded, Is.True);
+            var slot = SaveSlotStorage.GetSlotPath(root, 1);
+            var original = File.ReadAllBytes(slot);
+            var profile = game.ProfileId;
+            yield return null;
+
+            Tap(SceneComponent<Button>("PauseButton"));
+            yield return null;
+            Tap(SceneComponent<Button>("SettingsButton"));
+            yield return null;
+            var entry = SceneComponent<Button>("DeveloperModeButton");
+            Tap(entry);
+            yield return null;
+            var panel = UnityEngine.Object.FindAnyObjectByType<DebugModePanel>();
+            Assert.That(panel.panel.activeInHierarchy, Is.True);
+            Tap(panel.closeButton);
+            yield return null;
+            Tap(entry);
+            Assert.That(panel.panel.activeInHierarchy, Is.True, "One tap reopens the panel before a preset is selected.");
+            yield return null;
+            Assert.That(panel.IsQaSession, Is.False);
+            Assert.That(game.ProfileId, Is.EqualTo(profile));
+            Assert.That(File.ReadAllBytes(slot), Is.EqualTo(original));
+
+            Tap(SceneComponent<Button>("Wave7"));
+            Assert.That(panel.IsQaSession, Is.False, "Selecting a tile does not load it.");
+            Tap(SceneComponent<Button>("LoadPreset"));
+            Assert.That(panel.IsQaSession, Is.True);
+            Assert.That(panel.output.text, Does.Contain("QA Wave 7"));
+            Tap(panel.closeButton);
+            yield return null;
+            Tap(entry);
+            Assert.That(panel.panel.activeInHierarchy, Is.True);
+            yield return null;
+
+            Tap(SceneComponent<Button>("TabResort"));
+            yield return null;
+            ScrollDeveloperControl("Level3");
+            Tap(SceneComponent<Button>("Level3"));
+            SceneComponent<TMPro.TMP_InputField>("ResourceAmount").text = "25";
+            ScrollDeveloperControl("CustomCoins");
+            Tap(SceneComponent<Button>("CustomCoins"));
+            Assert.That(panel.output.text, Does.Contain("25 Coins"));
+            Tap(SceneComponent<Button>("TabWave"));
+            yield return null;
+            Tap(SceneComponent<Button>("Speed3"));
+            Assert.That(panel.Coins, Is.EqualTo(25));
+            Assert.That(game.Buildings[0].Level, Is.EqualTo(3));
+            Assert.That(game.DebugSimulationSpeed, Is.EqualTo(3));
+            Assert.That(Time.timeScale, Is.Zero);
+
+            Tap(panel.closeButton);
+            Tap(SceneComponent<Button>("BackButton"));
+            yield return null;
+            Tap(SceneComponent<Button>("ResumeButton"));
+            yield return null;
+            Tap(SceneComponent<Button>("StartWaveButton"));
+            yield return null;
+            Tap(SceneComponent<Button>("PauseButton"));
+            yield return null;
+            Tap(SceneComponent<Button>("SettingsButton"));
+            yield return null;
+            Tap(entry);
+            yield return null;
+            Tap(SceneComponent<Button>("FinishOnResume"));
+            var frozenTime = game.SimulationTime;
+            Tap(panel.closeButton);
+            Tap(entry);
+            yield return null;
+            Assert.That(SceneComponent<TMPro.TMP_Text>("FinishState").text, Is.EqualTo("Wave finish queued"));
+            Assert.That(game.SimulationTime, Is.EqualTo(frozenTime));
+            Tap(panel.closeButton);
+            Tap(SceneComponent<Button>("BackButton"));
+            yield return null;
+            Tap(SceneComponent<Button>("ResumeButton"));
+            yield return WaitUntil(() => game.CurrentPhase == GamePhase.WAVE_COMPLETE, "the Wave 7 result");
+            yield return WaitUntil(() => CanTapNamed("ClaimRewardsButton"), "the Claim button to finish opening");
+            Tap(SceneComponent<Button>("ClaimRewardsButton"));
+            yield return WaitUntil(() => game.CurrentPhase == GamePhase.AWAITING_WAVE || CanTapNamed("LaterButton"),
+                "Continue or the automatic return to the island");
+            if (game.CurrentPhase == GamePhase.UPGRADE && CanTapNamed("LaterButton"))
+            {
+                Tap(SceneComponent<Button>("LaterButton"));
+                yield return WaitUntil(() => game.CurrentPhase == GamePhase.AWAITING_WAVE, "the island after Continue");
+            }
+            yield return WaitUntil(() => CanTapNamed("PauseButton") || CanTapNamed("LaterButton"),
+                "the island or the area unlock prompt");
+            if (!CanTapNamed("PauseButton"))
+                Tap(SceneComponent<Button>("LaterButton"));
+            yield return WaitUntil(() => CanTapNamed("PauseButton"), "the Pause button");
+            Tap(SceneComponent<Button>("PauseButton"));
+            yield return null;
+            Tap(SceneComponent<Button>("SettingsButton"));
+            yield return null;
+            Tap(entry);
+            yield return null;
+            Tap(SceneComponent<Button>("TabResults"));
+            Assert.That(SceneComponent<TMPro.TMP_Text>("ReportSummary").text, Does.StartWith("Wave 7"));
+            Tap(panel.closeButton);
+            Tap(SceneComponent<Button>("BackButton"));
+            yield return null;
+            Assert.That(GameObject.Find("SaveGameButton"), Is.Null);
+            Assert.That(GameObject.Find("LoadGameButton"), Is.Null);
+            var pausePanel = GameObject.Find("PausePanel");
+            Tap(pausePanel.GetComponentsInChildren<Button>().Single(button => button.name == "MainMenuButton"));
+            yield return WaitForMainMenu();
+            Assert.That(File.ReadAllBytes(slot), Is.EqualTo(original));
+            Tap(Menu().ContinueButton);
+            yield return WaitForGameplay();
+            Assert.That(Gameplay().ProfileId, Is.EqualTo(profile));
+            Assert.That(Gameplay().IsDebugSession, Is.False);
+            Assert.That(Gameplay().DebugSimulationSpeed, Is.EqualTo(1));
+        }
+
+        private static void ScrollDeveloperControl(string name)
+        {
+            var scroll = SceneComponent<ScrollRect>("Pages");
+            var target = SceneComponent<RectTransform>(name);
+            Canvas.ForceUpdateCanvases();
+            var range = scroll.content.rect.height - scroll.viewport.rect.height;
+            if (range <= 0f) return;
+            var center = scroll.content.InverseTransformPoint(target.TransformPoint(target.rect.center));
+            scroll.verticalNormalizedPosition = 1f - Mathf.Clamp01((-center.y - scroll.viewport.rect.height / 2f) / range);
+            Canvas.ForceUpdateCanvases();
+        }
+
+        private static bool CanTapNamed(string name)
+        {
+            var target = GameObject.Find(name);
+            var button = target != null ? target.GetComponent<Button>() : null;
+            return button != null && button.IsInteractable() && TopHandler(Centre(button)) == target;
+        }
+
+        [UnityTest]
+        public IEnumerator ReplayingTheSameQaWaveResetsTabletProgressAndWarnings()
+        {
+            Tap(Menu().NewGameButton);
+            yield return WaitForGameplay();
+            var game = Gameplay();
+            var commands = new DebugCommandManager(game);
+            Assert.That(game.TryAdvanceTutorial(TutorialMilestone.Skipped).Succeeded, Is.True);
+            Assert.That(commands.ExecuteResult("set_wave 2").Succeeded, Is.True);
+            Assert.That(commands.ExecuteResult("next_wave").Succeeded, Is.True);
+            game.AdvanceSimulation(2d);
+            yield return null;
+            var tablet = SceneComponent<ResortEmpire.UI.ResponsiveEdgePanel>("WaveNeedsPanel");
+            Tap(TabletButton());
+            yield return WaitUntil(() => tablet.IsFullyOpen, "the first QA wave tablet");
+            game.AdvanceSimulation(113d);
+            yield return WaitUntil(() => TabletShows(tablet, "COMPLETE"), "a completed need on the first attempt");
+            Assert.That(game.CurrentPhase, Is.EqualTo(GamePhase.WAVE_ACTIVE));
+
+            Assert.That(commands.ExecuteResult("complete_wave").Succeeded, Is.True);
+            Assert.That(game.TryClaimWaveReward(game.CurrentWaveResult.RewardId).Succeeded, Is.True);
+            Assert.That(game.TryContinueAfterResults().Succeeded, Is.True);
+            Assert.That(commands.ExecuteResult("set_wave 2").Succeeded, Is.True);
+            Assert.That(commands.ExecuteResult("next_wave").Succeeded, Is.True);
+            game.AdvanceSimulation(2d);
+            yield return null;
+            if (!tablet.IsOpen) Tap(TabletButton());
+            yield return WaitUntil(() => tablet.IsFullyOpen, "the replayed QA wave tablet");
+            Assert.That(TabletShows(tablet, "SERVED 0/45"), Is.True);
+            Assert.That(TabletShows(tablet, "COMPLETE"), Is.False);
+
+            for (var step = 0; step < 43 && !TabletShows(tablet, "BOTTLENECK"); step++)
+            {
+                game.AdvanceSimulation(2d);
+                yield return new WaitForSecondsRealtime(0.11f);
+            }
+            Assert.That(TabletShows(tablet, "BOTTLENECK"), Is.True, "The replay must show fresh queue warnings.");
+        }
+
+        [UnityTest]
         public IEnumerator ContinueReopensTheMostRecentSavedResort()
         {
             IgnoreKnownErrors();
@@ -383,7 +680,11 @@ namespace ResortEmpire.Gameplay.Tests
             yield return WaitForGameplay();
             var game = Gameplay();
             var profile = Profile(1);
-            Assert.That(game.TryDebugAddResources(300, 0).Succeeded, Is.True);
+            var persistence = SaveSlotStorage.CreatePersistence(root, 1);
+            var checkpoint = persistence.Load();
+            checkpoint.Coins = 300;
+            persistence.Save(checkpoint);
+            Assert.That(game.TryReloadProgression(persistence), Is.True);
             Assert.That(game.TryUpgradeBuilding(BuildingId.Reception).Succeeded, Is.True, "Upgrades save their checkpoint.");
 
             yield return FinishSummerIntroduction();

@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using ResortEmpire.Gameplay.Waves;
 
 namespace ResortEmpire.Gameplay.Progression
@@ -41,6 +42,8 @@ namespace ResortEmpire.Gameplay.Progression
 
         public WaveSimulationConfig SimulationConfig =>
             new WaveSimulationConfig(IncomingDuration, UtilizationStaffed, UtilizationEmpty);
+
+        internal long MaximumWaveDemand => (long)BaseDemand.Max() * 5 + RushUnits;
 
         public ProgressionConfig Copy()
         {
@@ -88,12 +91,8 @@ namespace ResortEmpire.Gameplay.Progression
                 Require(Finite(CoinMultipliers[i]) && CoinMultipliers[i] >= 0 && EnergyRewards[i] >= 0 && ResortValueRewards[i] >= 0,
                     "Invalid rating rewards.");
             }
-            var largestDemand = 0;
             foreach (var demand in BaseDemand)
-            {
                 Require(demand > 0, "Wave demand must be positive.");
-                largestDemand = Math.Max(largestDemand, demand);
-            }
             Require(Finite(ArrivalDuration) && ArrivalDuration > 0, "Invalid arrival duration.");
             Require(Finite(PatienceGrace) && PatienceGrace >= 0 && Finite(PatienceLimit) && PatienceLimit > PatienceGrace, "Invalid patience range.");
             Require(Finite(UnitFloor) && Finite(WaveFloor) && UnitFloor >= 0 && UnitFloor < WaveFloor
@@ -103,7 +102,7 @@ namespace ResortEmpire.Gameplay.Progression
             var simulation = SimulationConfig;
             new ScheduledDemandEvent("sudden-rush", ScheduledDemandEventKind.SuddenRush, RushStart, RushDuration, RushUnits);
             Require(RushStart + RushDuration <= ArrivalDuration, "Rush must fit inside arrivals.");
-            var maximumUnits = (long)largestDemand * 5 + RushUnits;
+            var maximumUnits = MaximumWaveDemand;
             Require(maximumUnits <= int.MaxValue, "Wave demand exceeds the supported count.");
             foreach (var multiplier in CoinMultipliers)
                 Require(maximumUnits * (double)CoinsPerUnit * multiplier <= int.MaxValue, "A configured wave reward exceeds the wallet range.");
