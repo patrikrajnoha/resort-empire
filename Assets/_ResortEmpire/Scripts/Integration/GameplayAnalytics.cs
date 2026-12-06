@@ -29,6 +29,9 @@ namespace ResortEmpire.Gameplay.Integration
             nextSampleAt = progression.Clock.CurrentTime;
             progression.State.StateChanged += OnStateChanged;
             waves.WaveCompleted += OnWaveCompleted;
+            progression.Workers.AssignmentChanged += OnWorkerMoved;
+            progression.WorkerAssignmentChanged += OnWorkerMoved;
+            progression.TransactionCommitted += OnTransaction;
 
             if (progression.State.CurrentState == GamePhase.WAVE_PAUSED && waves.CurrentWaveId > 0)
                 RecordWave("wave_restored", includeSetup: true);
@@ -63,7 +66,11 @@ namespace ResortEmpire.Gameplay.Integration
             try
             {
                 snapshot ??= waves.CaptureSnapshot(includeCompletionRecords: false);
-                WaveEvent record = result == null ? new WaveEvent() : new CompletedWaveEvent { result = new ResultSample(result) };
+                WaveEvent record = new WaveEvent();
+                if (includeSetup)
+                    record = new WaveSetupEvent { buildings = CaptureBuildings(), resources = new BalanceSample(progression.Resources) };
+                else if (result != null)
+                    record = new CompletedWaveEvent { result = new ResultSample(result) };
                 record.arrivalsClosed = snapshot.ArrivalsClosed;
                 record.previousPhase = previous?.ToString();
                 record.demand = snapshot.DemandTotal;
@@ -76,7 +83,6 @@ namespace ResortEmpire.Gameplay.Integration
                     var wait = waves.GetQueueWait(service.BuildingId);
                     record.services[index] = new ServiceSample(service, wait);
                 }
-                if (includeSetup) record.buildings = CaptureBuildings();
                 Write(record, kind, snapshot.WaveId);
             }
             catch (Exception exception) when (exception is ArgumentException || exception is InvalidOperationException)
@@ -92,9 +98,50 @@ namespace ResortEmpire.Gameplay.Integration
             for (var index = 0; index < setup.Length; index++)
             {
                 var building = buildings[index];
-                setup[index] = new BuildingSample(building, progression.Workers.Assignments);
+                setup[index] = CaptureBuilding(building, includeBoost: true);
             }
             return setup;
+        }
+
+        private BuildingSample CaptureBuilding(BuildingStateSnapshot building, bool includeBoost)
+        {
+            var sample = new BuildingSample(building, progression.Workers.Assignments);
+            if (includeBoost)
+            {
+                sample.boostUsed = waves.HasUsedServiceBoost(building.BuildingId);
+                sample.boostRemainingSeconds = waves.ServiceBoostRemaining(building.BuildingId);
+            }
+            return sample;
+        }
+
+        private void OnWorkerMoved(WorkerAssignmentChange change)
+        {
+            var waveId = progression.State.CurrentState == GamePhase.WAVE_ACTIVE
+                ? waves.CurrentWaveId : progression.CurrentWaveResult?.WaveId ?? progression.NextRegularWaveId;
+            Write(new WorkerEvent
+            {
+                workerId = change.WorkerId,
+                fromBuilding = change.SourceBuildingId.ToString(),
+                toBuilding = change.DestinationBuildingId.ToString(),
+            }, "worker_moved", waveId);
+        }
+
+        private void OnTransaction(ProgressionTransaction transaction)
+        {
+            var record = new TransactionEvent
+            {
+                action = transaction.Kind.ToString(),
+                coinsDelta = transaction.After.Coins - transaction.Before.Coins,
+                energyDelta = transaction.After.Energy - transaction.Before.Energy,
+                resortValueDelta = transaction.After.ResortValue - transaction.Before.ResortValue,
+                resources = new BalanceSample(transaction.After),
+            };
+            if (transaction.BuildingId.HasValue)
+            {
+                var building = progression.Buildings.States[(int)transaction.BuildingId.Value];
+                record.building = new[] { CaptureBuilding(building, transaction.Kind == ProgressionTransactionKind.EnergyBoostUsed) };
+            }
+            Write(record, "resource_transaction", transaction.WaveId);
         }
 
         private void Write(AnalyticsEvent record, string kind, int waveId)
@@ -113,7 +160,9 @@ namespace ResortEmpire.Gameplay.Integration
             record.phase = progression.State.CurrentState.ToString();
             record.simulationSeconds = progression.Clock.CurrentTime;
             record.waveSeconds = waves.CurrentWaveId == waveId ? waves.ElapsedSinceWaveStart : 0d;
-            journal.Append(JsonUtility.ToJson(record));
+            try { journal.Append(JsonUtility.ToJson(record)); }
+            catch (Exception exception) when (exception is ArgumentException || exception is InvalidOperationException)
+            { ReportError(exception.Message); }
         }
 
         private void ReportError(string message)
@@ -127,6 +176,9 @@ namespace ResortEmpire.Gameplay.Integration
         {
             progression.State.StateChanged -= OnStateChanged;
             waves.WaveCompleted -= OnWaveCompleted;
+            progression.Workers.AssignmentChanged -= OnWorkerMoved;
+            progression.WorkerAssignmentChanged -= OnWorkerMoved;
+            progression.TransactionCommitted -= OnTransaction;
         }
 
         [Serializable]
@@ -153,7 +205,47 @@ namespace ResortEmpire.Gameplay.Integration
             public int arrived;
             public int served;
             public ServiceSample[] services;
+        }
+
+        [Serializable]
+        private sealed class WaveSetupEvent : WaveEvent
+        {
             public BuildingSample[] buildings;
+            public BalanceSample resources;
+        }
+
+        [Serializable]
+        private sealed class WorkerEvent : AnalyticsEvent
+        {
+            public int workerId;
+            public string fromBuilding;
+            public string toBuilding;
+        }
+
+        [Serializable]
+        private sealed class TransactionEvent : AnalyticsEvent
+        {
+            public string action;
+            public int coinsDelta;
+            public int energyDelta;
+            public int resortValueDelta;
+            public BalanceSample resources;
+            public BuildingSample[] building;
+        }
+
+        [Serializable]
+        private struct BalanceSample
+        {
+            public int coins;
+            public int energy;
+            public int resortValue;
+
+            public BalanceSample(ResourceSnapshot resources)
+            {
+                coins = resources.Coins;
+                energy = resources.Energy;
+                resortValue = resources.ResortValue;
+            }
         }
 
         [Serializable]
@@ -197,12 +289,16 @@ namespace ResortEmpire.Gameplay.Integration
             public string buildingId;
             public int level;
             public int workerId;
+            public bool boostUsed;
+            public double boostRemainingSeconds;
 
             public BuildingSample(BuildingStateSnapshot building, IReadOnlyList<WorkerAssignmentSnapshot> assignments)
             {
                 buildingId = building.BuildingId.ToString();
                 level = building.Level;
                 workerId = 0;
+                boostUsed = false;
+                boostRemainingSeconds = 0d;
                 foreach (var assignment in assignments)
                     if (assignment.BuildingId == building.BuildingId)
                         workerId = assignment.WorkerId;
