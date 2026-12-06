@@ -97,7 +97,11 @@ namespace ResortEmpire.UI
             boatArrival = FindAnyObjectByType<BoatArrivalSignal>(FindObjectsInactive.Include);
             liveTablet = FindAnyObjectByType<ResponsiveEdgePanel>(FindObjectsInactive.Include);
             pauseMenu = FindAnyObjectByType<PauseMenuController>(FindObjectsInactive.Include);
-            if (TabletTarget != null) liveButtonRestScale = TabletTarget.localScale;
+            if (TabletTarget != null)
+            {
+                liveButtonRestScale = TabletTarget.localScale;
+                liveTablet?.ReserveHudIndicator(TabletTarget);
+            }
             if (boatArrival != null) boatArrival.Arrived += OnBoatArrived;
             if (liveTablet != null) liveTablet.Opening += OnLiveTabletOpening;
             if (vipEntry != null) vipEntry.SetActive(false);

@@ -298,7 +298,11 @@ namespace ResortEmpire.Gameplay.Integration
             if (waveNeedsPanel == null)
                 waveNeedsPanel = FindSceneObject("GameUI/SafeArea/HomeIslandViewCanvas/WaveNeedsPanel");
             if (waveNeedsEdgePanel == null && waveNeedsPanel != null)
+            {
                 waveNeedsEdgePanel = waveNeedsPanel.GetComponent<ResponsiveEdgePanel>();
+                if (waveNeedsEdgePanel != null)
+                    waveNeedsEdgePanel.CanOpenCollapsed = () => CanInteractWithWaveTablet && CanShowLiveTablet(CurrentPhase);
+            }
             if (upgradeSuggestionWindow == null)
                 upgradeSuggestionWindow = FindSceneObject("GameUI/SafeArea/HomeIslandViewCanvas/UpgradeSuggestionPanel");
             if (areaUnlockWindow == null)
