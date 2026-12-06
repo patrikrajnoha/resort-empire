@@ -154,6 +154,7 @@ namespace ResortEmpire.Gameplay.Waves
         public GamePhase CurrentPhase => gameState.CurrentState;
         public double ArrivalWindowElapsed => incomingElapsed;
         public double ArrivalElapsed => waveElapsed;
+        public double ElapsedSinceWaveStart => CurrentWaveId == 0 ? 0d : clock.CurrentTime - waveStartTime;
         public bool ArrivalsClosed => arrivalsClosed;
         public bool HasConfigurationMismatch => configurationDiagnostic != null;
         public string ConfigurationDiagnostic => configurationDiagnostic;
@@ -307,7 +308,9 @@ namespace ResortEmpire.Gameplay.Waves
             }
         }
 
-        public WaveSnapshot CaptureSnapshot()
+        public WaveSnapshot CaptureSnapshot() => CaptureSnapshot(includeCompletionRecords: true);
+
+        public WaveSnapshot CaptureSnapshot(bool includeCompletionRecords)
         {
             var needSnapshots = new List<NeedFlowSnapshot>();
             var demandTotal = 0;
@@ -337,7 +340,9 @@ namespace ResortEmpire.Gameplay.Waves
             }
 
             var assignments = new List<WorkerAssignmentSnapshot>(workerProvider.Assignments ?? Array.Empty<WorkerAssignmentSnapshot>());
-            var records = new List<NeedCompletionRecord>(completionRecords);
+            IReadOnlyList<NeedCompletionRecord> records = includeCompletionRecords
+                ? new ReadOnlyCollection<NeedCompletionRecord>(new List<NeedCompletionRecord>(completionRecords))
+                : Array.Empty<NeedCompletionRecord>();
             return new WaveSnapshot(
                 CurrentWaveId,
                 gameState.CurrentState,
@@ -351,7 +356,7 @@ namespace ResortEmpire.Gameplay.Waves
                 activeServiceCount,
                 new ReadOnlyCollection<NeedFlowSnapshot>(needSnapshots),
                 new ReadOnlyCollection<WorkerAssignmentSnapshot>(assignments),
-                new ReadOnlyCollection<NeedCompletionRecord>(records));
+                records);
         }
 
         private void ResetRuntime(WaveDefinition waveDefinition)
