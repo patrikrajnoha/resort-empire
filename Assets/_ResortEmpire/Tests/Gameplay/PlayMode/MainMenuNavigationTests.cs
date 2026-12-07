@@ -2391,6 +2391,46 @@ namespace ResortEmpire.Gameplay.Tests
             Assert.That(GameObject.Find("Rio Plot Advice"), Is.Null, "Reopening the same plot does not repeat the tip.");
         }
 
+        [UnityTest]
+        public IEnumerator NewGameAndReloadShowNonInteractiveLockedPlotBubbles()
+        {
+            Tap(Menu().NewGameButton);
+            yield return WaitForGameplay();
+            AssertLockedPlotBubbles();
+
+            Assert.That(Gameplay().TryAdvanceTutorial(TutorialMilestone.Skipped).Succeeded, Is.True);
+            var menuButton = MenuButton();
+            yield return WaitUntil(() => menuButton.interactable && TopHandler(Centre(menuButton)) == menuButton.gameObject,
+                "the Main Menu button to accept taps after leaving the tutorial");
+            Tap(menuButton);
+            yield return WaitForMainMenu();
+            Tap(Menu().ContinueButton);
+            yield return WaitForGameplay();
+            AssertLockedPlotBubbles();
+        }
+
+        private static void AssertLockedPlotBubbles()
+        {
+            foreach (var (plot, wave) in new[] { ("PoolLockedSprite", 3), ("BungalowsLockedSprite", 6) })
+            {
+                var art = SceneComponent<Image>(plot);
+                var decorations = art.transform.Find("Locked Plot Decorations");
+                Assert.That(decorations, Is.Not.Null);
+                Assert.That(decorations.childCount, Is.EqualTo(1));
+                var thought = decorations.Find("Locked Plot Thought Cloud");
+                Assert.That(thought, Is.Not.Null);
+                var face = thought.Find("White Thought Cloud");
+                Assert.That(face.GetComponent<Image>().color, Is.EqualTo(Color.white));
+                Assert.That(decorations.GetComponentsInChildren<TextMeshProUGUI>(), Has.Length.EqualTo(1));
+                var number = face.Find("Closed Lock/Lock Body/Unlock Number").GetComponent<TextMeshProUGUI>();
+                Assert.That(number.text, Is.EqualTo(wave.ToString()));
+                Assert.That(decorations.GetComponent<CanvasGroup>().blocksRaycasts, Is.False);
+                Assert.That(decorations.GetComponentsInChildren<Graphic>().All(graphic => !graphic.raycastTarget), Is.True);
+            }
+            Assert.That(GameObject.Find("Pool Purchase Marker"), Is.Null);
+            Assert.That(GameObject.Find("Bungalows Purchase Marker"), Is.Null);
+        }
+
         private static void FinishUntilPoolIsOffered(ResortProgressionRuntime game, ProgressionConfig config)
         {
             for (var wave = 0; wave < config.UnlockWaves[(int)BuildingId.Pool]; wave++)

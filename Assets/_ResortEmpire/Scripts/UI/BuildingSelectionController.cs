@@ -215,7 +215,8 @@ namespace ResortEmpire.UI
             foreach (var raycast in raycasts)
             {
                 foreach (var target in targets)
-                    if (target != null && target.Root != null && raycast.gameObject.transform.IsChildOf(target.Root))
+                    if (target != null && target.Root != null && IsOwned(target.Building)
+                        && raycast.gameObject.transform.IsChildOf(target.Root))
                         return target;
 
                 // HUD buttons route themselves (including the building markers).

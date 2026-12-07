@@ -9,7 +9,8 @@ namespace ResortEmpire.Gameplay.Progression
         {
             BuildingId = state.BuildingId;
             Level = state.Level;
-            IsEligible = completedWaves >= config.UnlockWaves[(int)BuildingId];
+            UnlockWave = config.UnlockWaves[(int)BuildingId];
+            IsEligible = completedWaves >= UnlockWave;
             Capacity = config.Capacities[Math.Max(0, Level - 1)];
             ServiceDuration = config.ServiceDurations[(int)BuildingId];
             PurchaseCost = config.PurchaseCosts[(int)BuildingId];
@@ -21,6 +22,7 @@ namespace ResortEmpire.Gameplay.Progression
         public int Level { get; }
         public bool IsOwned => Level > 0;
         public bool IsEligible { get; }
+        public int UnlockWave { get; }
         public int Capacity { get; }
         public int WorkerSlotCount => 1;
         public double ServiceDuration { get; }
