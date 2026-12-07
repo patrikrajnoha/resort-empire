@@ -18167,6 +18167,11 @@ MonoBehaviour:
   barTalkingSwayWidth: 0.7
   barTalkingBounceHeight: 0.45
   barTalkingSpeed: 1.6
+  synchronizeWithService: 1
+  synchronizedTouristLimit: 12
+  hiddenOccupantLimit: 2
+  synchronizationInterval: 0.25
+  minimumVisitSeconds: 1.2
 --- !u!1 &3100000010
 GameObject:
   m_ObjectHideFlags: 0

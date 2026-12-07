@@ -86,6 +86,12 @@ namespace ResortEmpire.Gameplay.Integration
                 seat.Advance(deltaTime);
         }
 
+        /// <summary>Visible dining seats for the restaurant art currently shown (0 without a matching layout).</summary>
+        internal int DiningSeatCount =>
+            diningSeatTemplate != null && TryGetLayout(out var route, out _) && route.DiningTables != null
+                ? route.DiningTables.Length
+                : 0;
+
         internal void ReleaseDiner(GameObject tourist)
         {
             foreach (var seat in diningSeats)
