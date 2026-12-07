@@ -21,6 +21,7 @@ namespace ResortEmpire.Gameplay.Progression
         private ProgressionSaveData pendingCompletion;
         private TutorialMilestone? pendingTutorial;
         private IslandTutorialTip pendingIslandTips;
+        private bool pendingTutorialTabletStarted;
         private bool practicedDuringWave;
         private WaveDefinition activeDefinition;
         private bool executing;
@@ -94,9 +95,11 @@ namespace ResortEmpire.Gameplay.Progression
         public int ClaimedWaves => checkpoint.ClaimedWaves;
         public string ProfileId => checkpoint.ProfileId;
         public TutorialMilestone Tutorial => pendingTutorial ?? checkpoint.Tutorial;
+        public bool TutorialTabletStarted => checkpoint.TutorialTabletStarted || pendingTutorialTabletStarted;
         public bool TutorialWorkerPracticed => checkpoint.TutorialWorkerPracticed || practicedDuringWave;
         public IslandTutorialTip SeenIslandTutorialTips => checkpoint.SeenIslandTutorialTips | pendingIslandTips;
-        public bool HasPendingTutorialSave => pendingTutorial.HasValue || pendingIslandTips != IslandTutorialTip.None;
+        public bool HasPendingTutorialSave => pendingTutorial.HasValue || pendingTutorialTabletStarted
+            || pendingIslandTips != IslandTutorialTip.None;
         public int TotalWaves => config.BaseDemand.Length;
         public int NextRegularWaveId => ClaimedWaves < TotalWaves ? ClaimedWaves + 1 : 0;
         public int EnergyBoostCost => config.EnergyBoostCost;
@@ -262,6 +265,14 @@ namespace ResortEmpire.Gameplay.Progression
             return FlushTutorial();
         });
 
+        public bool TryMarkTutorialTabletStarted() => Execute(() =>
+        {
+            if (Tutorial != TutorialMilestone.Forecast || State.CurrentState != GamePhase.AWAITING_WAVE)
+                return Reject("The tablet startup is only available during the Forecast lesson.");
+            if (!checkpoint.TutorialTabletStarted) pendingTutorialTabletStarted = true;
+            return FlushTutorial();
+        });
+
         public bool TryMarkIslandTutorialTip(IslandTutorialTip tip) => Execute(() =>
         {
             if (tip == IslandTutorialTip.None || !Enum.IsDefined(typeof(IslandTutorialTip), tip))
@@ -279,6 +290,7 @@ namespace ResortEmpire.Gameplay.Progression
             if (!HasPendingTutorialSave) return true;
             var next = checkpoint.Copy();
             next.Tutorial = Tutorial;
+            next.TutorialTabletStarted = TutorialTabletStarted;
             next.TutorialWorkerPracticed = TutorialWorkerPracticed;
             next.SeenIslandTutorialTips = SeenIslandTutorialTips;
             if (!WriteCheckpoint(next)) return false;
@@ -286,9 +298,11 @@ namespace ResortEmpire.Gameplay.Progression
             if (pendingCompletion != null)
             {
                 pendingCompletion.Tutorial = next.Tutorial;
+                pendingCompletion.TutorialTabletStarted = next.TutorialTabletStarted;
                 pendingCompletion.SeenIslandTutorialTips = next.SeenIslandTutorialTips;
             }
             pendingTutorial = null;
+            pendingTutorialTabletStarted = false;
             pendingIslandTips = IslandTutorialTip.None;
             return true;
         }
@@ -473,6 +487,7 @@ namespace ResortEmpire.Gameplay.Progression
         {
             var next = (pendingCompletion ?? checkpoint).Copy();
             next.Tutorial = Tutorial;
+            next.TutorialTabletStarted = TutorialTabletStarted;
             next.TutorialWorkerPracticed = TutorialWorkerPracticed;
             next.SeenIslandTutorialTips = SeenIslandTutorialTips;
             next.ActiveWave = null;
@@ -500,6 +515,7 @@ namespace ResortEmpire.Gameplay.Progression
             if (persist)
             {
                 pendingTutorial = null;
+                pendingTutorialTabletStarted = false;
                 pendingIslandTips = IslandTutorialTip.None;
             }
             pendingCompletion = null;

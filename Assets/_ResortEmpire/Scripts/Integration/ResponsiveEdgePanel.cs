@@ -28,7 +28,6 @@ namespace ResortEmpire.UI
         [SerializeField] private float minimumHeight = 460f;
         [SerializeField] private float maximumHeight = 860f;
         [SerializeField] private float panelAspect = 0.75f;
-        [SerializeField] private float verticalOffset = -108f;
         [SerializeField] private float horizontalPadding = 16f;
         [SerializeField] private float verticalPadding = 16f;
 
@@ -52,10 +51,10 @@ namespace ResortEmpire.UI
         private GestureTarget panelGesture;
         private ContentGestureRelay contentGesture;
         private RectTransform hudIndicator;
-        private Vector2 dockedOpenPosition;
         private Vector2 openPosition;
         private DockEdge dockEdge;
         private Rect openPositionBounds;
+        private Vector2? hudClearance;
         private Vector2? placedPosition;
         private Vector2 lastRootSize;
         private Rect lastSafeArea;
@@ -441,18 +440,27 @@ namespace ResortEmpire.UI
             var preferredWidth = Mathf.Clamp(rootSize.x * preferredWidthRatio, minimumWidth, maximumWidth);
             var preferredHeight = Mathf.Min(availableHeight,
                 Mathf.Clamp(availableHeight * heightRatio, minimumHeight, maximumHeight));
-            var safeCenterY = (safeMin.y + safeMax.y) * 0.5f;
+            var aspect = Mathf.Max(0.01f, panelAspect);
+            var anchor = new Vector2(rootRect.rect.xMax, rootRect.rect.center.y);
+            var usableWidth = Mathf.Min(preferredWidth, availableWidth);
+            hudClearance = null;
             if (hudIndicator != null && hudIndicator.gameObject.activeInHierarchy)
             {
-                // Keep the HUD toggle reachable even when the player drags the open tablet upward.
-                var buttonBottom = hudIndicator.TransformPoint(new Vector2(hudIndicator.rect.center.x, hudIndicator.rect.yMin));
-                var indicatorY = rootRect.InverseTransformPoint(buttonBottom).y;
-                var tabletTop = Mathf.Clamp(indicatorY, safeMin.y + padding.y * 2f + 1f, safeMax.y);
-                preferredHeight = Mathf.Min(preferredHeight, tabletTop - safeMin.y - padding.y * 2f);
-                safeMax.y = tabletTop;
+                // The dock can use the full height on the right of the top-left HUD toggle.
+                var buttonCorner = rootRect.InverseTransformPoint(hudIndicator.TransformPoint(
+                    new Vector2(hudIndicator.rect.xMax, hudIndicator.rect.yMin)));
+                if (buttonCorner.x + padding.x * 2f + Mathf.Min(usableWidth, preferredHeight * aspect) > safeMax.x)
+                {
+                    safeMax.y = Mathf.Clamp(buttonCorner.y, safeMin.y + padding.y * 2f + 1f, safeMax.y);
+                    preferredHeight = Mathf.Min(preferredHeight, safeMax.y - safeMin.y - padding.y * 2f);
+                }
+                else
+                {
+                    hudClearance = new Vector2(buttonCorner.x + padding.x - anchor.x,
+                        buttonCorner.y - padding.y - anchor.y);
+                }
             }
-            var aspect = Mathf.Max(0.01f, panelAspect);
-            panelWidth = Mathf.Min(Mathf.Min(preferredWidth, availableWidth), preferredHeight * aspect);
+            panelWidth = Mathf.Min(usableWidth, preferredHeight * aspect);
             var panelHeight = panelWidth / aspect;
 
             panel.anchorMin = new Vector2(1f, 0.5f);
@@ -460,14 +468,11 @@ namespace ResortEmpire.UI
             panel.pivot = new Vector2(1f, 0.5f);
             panel.sizeDelta = new Vector2(panelWidth, panelHeight);
 
-            var anchor = new Vector2(rootRect.rect.xMax, rootRect.rect.center.y);
             var min = safeMin + padding - anchor + new Vector2(panelWidth, panelHeight * 0.5f);
             var max = safeMax - padding - anchor - new Vector2(0f, panelHeight * 0.5f);
             max = Vector2.Max(max, min);
             openPositionBounds = Rect.MinMaxRect(min.x, min.y, max.x, max.y);
-            var centerY = safeCenterY - anchor.y;
-            dockedOpenPosition = ClampOpenPosition(new Vector2(max.x, centerY + verticalOffset));
-            openPosition = ClampOpenPosition(placedPosition ?? dockedOpenPosition);
+            openPosition = ClampOpenPosition(placedPosition ?? max);
 
             layoutReady = true;
             ApplyPosition(isOpen ? openPosition : ClosedPosition(dockEdge));
@@ -658,9 +663,22 @@ namespace ResortEmpire.UI
             lastPointerPosition = eventData.position;
         }
 
-        private Vector2 ClampOpenPosition(Vector2 position) => new Vector2(
-            Mathf.Clamp(position.x, openPositionBounds.xMin, openPositionBounds.xMax),
-            Mathf.Clamp(position.y, openPositionBounds.yMin, openPositionBounds.yMax));
+        private Vector2 ClampOpenPosition(Vector2 position)
+        {
+            position.x = Mathf.Clamp(position.x, openPositionBounds.xMin, openPositionBounds.xMax);
+            position.y = Mathf.Clamp(position.y, openPositionBounds.yMin, openPositionBounds.yMax);
+            if (!hudClearance.HasValue) return position;
+
+            var rightOfToggle = hudClearance.Value.x + panel.rect.width;
+            var belowToggle = hudClearance.Value.y - panel.rect.height * 0.5f;
+            if (position.x >= rightOfToggle || position.y <= belowToggle) return position;
+
+            if (belowToggle >= openPositionBounds.yMin && position.y - belowToggle < rightOfToggle - position.x)
+                position.y = belowToggle;
+            else
+                position.x = rightOfToggle;
+            return position;
+        }
 
         private bool IsInteractiveControl(GameObject target)
         {

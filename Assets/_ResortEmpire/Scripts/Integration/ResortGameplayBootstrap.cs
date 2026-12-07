@@ -81,6 +81,7 @@ namespace ResortEmpire.Gameplay.Integration
         public int CompletedWaves => progression?.ClaimedWaves ?? 0;
         public string ProfileId => progression?.ProfileId;
         public TutorialMilestone Tutorial => progression?.Tutorial ?? TutorialMilestone.Welcome;
+        public bool TutorialTabletStarted => progression?.TutorialTabletStarted == true;
         public bool TutorialWorkerPracticed => progression?.TutorialWorkerPracticed == true;
         public IslandTutorialTip SeenIslandTutorialTips => progression?.SeenIslandTutorialTips ?? IslandTutorialTip.None;
         public bool HasPendingTutorialSave => progression?.HasPendingTutorialSave == true;
@@ -535,6 +536,8 @@ namespace ResortEmpire.Gameplay.Integration
         public ResortGameplayCommandResult TrySaveProgress() => ProgressionCommand(() => progression.TrySaveProgress());
         public ResortGameplayCommandResult TryAdvanceTutorial(TutorialMilestone milestone) =>
             ProgressionCommand(() => progression.TryAdvanceTutorial(milestone));
+        public ResortGameplayCommandResult TryMarkTutorialTabletStarted() =>
+            ProgressionCommand(() => progression.TryMarkTutorialTabletStarted());
         public ResortGameplayCommandResult TryMarkIslandTutorialTip(IslandTutorialTip tip) =>
             ProgressionCommand(() => progression.TryMarkIslandTutorialTip(tip));
 

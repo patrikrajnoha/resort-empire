@@ -42,9 +42,8 @@ namespace ResortEmpire.UI
             [NonSerialized] public string BoostFailure;
             [NonSerialized] public Image Background;
             [NonSerialized] public Color BackgroundColor;
-            [NonSerialized] public LayoutElement CardSize;
-            [NonSerialized] public LayoutElement DetailSize;
-            [NonSerialized] public Transform LiveDetails;
+            [NonSerialized] public GameObject StatusRow;
+            [NonSerialized] public GameObject ActionSlot;
         }
 
         [SerializeField] private ResortGameplayBootstrap gameplay;
@@ -54,7 +53,6 @@ namespace ResortEmpire.UI
         [SerializeField] private TextMeshProUGUI waveStatus;
         [SerializeField] private TextMeshProUGUI guests;
         [SerializeField] private Image guestProgressFill;
-        [SerializeField] private GameObject activeWaveBadge;
         [SerializeField] private RectTransform guestQuote;
         [SerializeField] private TextMeshProUGUI guestQuoteText;
         [SerializeField] private NeedCard[] cards;
@@ -65,9 +63,9 @@ namespace ResortEmpire.UI
         [SerializeField] private Color waitingColor = new Color32(151, 79, 16, 255);
         [SerializeField] private Color bottleneckColor = new Color32(165, 48, 56, 255);
         [SerializeField] private Color activeColor = new Color32(19, 101, 132, 255);
-        [SerializeField] private Color forecastBarColor = new Color32(192, 106, 34, 255);
-        [SerializeField] private Color waitingCardTint = new Color32(255, 222, 174, 255);
-        [SerializeField] private Color bottleneckCardTint = new Color32(255, 191, 183, 255);
+        [SerializeField] private Color forecastBarColor = new Color32(19, 101, 132, 255);
+        [SerializeField] private Color waitingCardTint = new Color32(255, 246, 224, 255);
+        [SerializeField] private Color bottleneckCardTint = new Color32(255, 233, 229, 255);
 
         [Header("Bottleneck detection")]
         [SerializeField] private WaveNeedStatusSettings statusSettings = new WaveNeedStatusSettings();
@@ -98,6 +96,7 @@ namespace ResortEmpire.UI
         [SerializeField] private TextMeshProUGUI rushTitle;
         [SerializeField] private TextMeshProUGUI rushDescription;
         [SerializeField] private TextMeshProUGUI rushFeedback;
+        [SerializeField] private TextMeshProUGUI rushBoostLabel;
         [SerializeField] private UnityEngine.UI.Button moveWorkerButton;
         [SerializeField] private UnityEngine.UI.Button energyBoostButton;
         [SerializeField] private UnityEngine.UI.Button ignoreRushButton;
@@ -150,12 +149,7 @@ namespace ResortEmpire.UI
             if (navigation == null) navigation = FindAnyObjectByType<ResortUiStateCoordinator>();
             foreach (var card in cards)
             {
-                if (card.Root != null)
-                {
-                    card.CardSize = card.Root.GetComponent<LayoutElement>();
-                    card.LiveDetails = card.Root.Find("DetailsAndAction");
-                }
-                if (card.Detail != null) card.DetailSize = card.Detail.GetComponent<LayoutElement>();
+                if (card.Status != null) card.StatusRow = card.Status.transform.parent.gameObject;
                 if (card.Background == null && card.Root != null && card.Root.TryGetComponent<Image>(out var background))
                 {
                     card.Background = background;
@@ -167,6 +161,7 @@ namespace ResortEmpire.UI
                     card.Button.onClick.AddListener(card.Open);
                 }
                 if (card.SpeedUpButton == null) continue;
+                card.ActionSlot = card.SpeedUpButton.transform.parent.gameObject;
                 card.BoostFailure = null;
                 card.SpeedUp = () => UseEnergyForCard(card);
                 card.SpeedUpButton.onClick.AddListener(card.SpeedUp);
@@ -276,7 +271,7 @@ namespace ResortEmpire.UI
 
                 var need = status.Value;
                 var color = ColorFor(need);
-                SetLiveCardVisibility(card, true);
+                if (card.StatusRow != null) card.StatusRow.SetActive(true);
                 if (card.Background != null)
                 {
                     var tint = need.Status == NeedServiceStatus.BOTTLENECK && need.Waiting > 0 ? bottleneckCardTint
@@ -306,7 +301,7 @@ namespace ResortEmpire.UI
                 || (showHints && worst.HasValue && worst.Value.Status == NeedServiceStatus.BOTTLENECK
                     && worst.Value.Waiting > 0);
             RefreshBottleneckAlert(wave, showHints);
-            SetText(guestQuoteText, FooterFor(worst, showHints, tutorialQueueCause));
+            SetFooter(FooterFor(worst, showHints, tutorialQueueCause));
             ShowFeedback(wave.Feedback, showHints);
             ResetScrollIfRequested();
         }
@@ -321,7 +316,7 @@ namespace ResortEmpire.UI
             SetText(waveStatus, "UPCOMING");
             SetText(guests, "EXPECTED NEEDS  " + ResortUiText.Number(forecast.DemandTotal));
             SetLiveSummaryVisibility(false);
-            SetText(guestQuoteText, "Review your Workers before starting the wave.");
+            SetFooter("Review your Workers before starting the wave.");
             if (rushNotification != null) rushNotification.gameObject.SetActive(false);
 
             // Every service uses the same scale: the largest expected demand in this wave.
@@ -336,7 +331,8 @@ namespace ResortEmpire.UI
                 if (!demand.HasValue) continue;
 
                 var service = demand.Value;
-                SetLiveCardVisibility(card, false);
+                if (card.StatusRow != null) card.StatusRow.SetActive(false);
+                if (card.ActionSlot != null) card.ActionSlot.SetActive(false);
                 if (card.Background != null) card.Background.color = card.BackgroundColor;
                 SetText(card.Name, ResortUiText.NeedName(service.NeedType));
                 SetText(card.Service, ResortUiText.BuildingName(service.BuildingId));
@@ -348,8 +344,6 @@ namespace ResortEmpire.UI
                 if (card.Count != null) card.Count.color = forecastBarColor;
                 if (card.ProgressFill != null) card.ProgressFill.color = forecastBarColor;
                 SetProgress(card.ProgressFill, service.DemandTotal, maxDemand);
-                if (card.SpeedUpButton != null) card.SpeedUpButton.gameObject.SetActive(false);
-                if (card.BoostTimer != null) card.BoostTimer.transform.parent.gameObject.SetActive(false);
             }
             ResetScrollIfRequested();
         }
@@ -363,16 +357,7 @@ namespace ResortEmpire.UI
 
         private void SetLiveSummaryVisibility(bool live)
         {
-            if (activeWaveBadge != null) activeWaveBadge.SetActive(live);
             if (guestProgressFill != null) guestProgressFill.transform.parent.gameObject.SetActive(live);
-        }
-
-        private static void SetLiveCardVisibility(NeedCard card, bool live)
-        {
-            if (card.LiveDetails != null) card.LiveDetails.gameObject.SetActive(live);
-            // Forecast lets the layout size its shorter content instead of reserving room for Live controls.
-            if (card.CardSize != null) card.CardSize.enabled = live;
-            if (card.DetailSize != null) card.DetailSize.enabled = live;
         }
 
         private void RefreshBottleneckAlert(WaveProgressSnapshot wave, bool showHints)
@@ -427,8 +412,9 @@ namespace ResortEmpire.UI
             var remaining = gameplay.EnergyBoostRemaining(need.BuildingId);
             var canOffer = remaining <= 0d && gameplay.EnergyBoostCost > 0 && gameplay.CurrentPhase == GamePhase.WAVE_ACTIVE
                 && need.Served < need.Total && !gameplay.HasUsedEnergyBoost(need.BuildingId);
+            if (card.ActionSlot != null) card.ActionSlot.SetActive(canOffer || remaining > 0d);
             card.BoostTimer.transform.parent.gameObject.SetActive(remaining > 0d);
-            if (remaining > 0d) SetText(card.BoostTimer, "Boost active\n" + Math.Ceiling(remaining) + "s left");
+            if (remaining > 0d) SetText(card.BoostTimer, "Boost active\n" + Math.Ceiling(remaining) + "s");
             card.SpeedUpButton.gameObject.SetActive(canOffer);
             if (!canOffer) return;
 
@@ -436,8 +422,8 @@ namespace ResortEmpire.UI
             var availability = gameplay.GetEnergyBoostAvailability(need.BuildingId);
             card.SpeedUpButton.interactable = availability.Succeeded;
             SetText(card.SpeedUpLabel, availability.Succeeded
-                ? card.BoostFailure ?? ("Speed Up\n" + cost + " Energy")
-                : "Need\n" + cost + " Energy");
+                ? card.BoostFailure ?? ("Boost\n" + cost + " Energy")
+                : "Need " + cost + "\nEnergy");
         }
 
         private void UseEnergyForCard(NeedCard card)
@@ -492,13 +478,12 @@ namespace ResortEmpire.UI
         private static string DetailFor(NeedStatusSnapshot need, bool showHint)
         {
             var staffing = need.IsStaffed ? "Worker on duty" : "No worker";
-            if (need.Total <= 0) return "No service required\n" + staffing;
-            if (need.Status == NeedServiceStatus.SATISFIED) return "All served\n" + staffing;
+            if (need.Waiting <= 0) return staffing;
 
             if (showHint && need.Cause == NeedQueueCause.MissingWorker)
                 staffing = "Tap to move a Worker";
             else if (need.Cause == NeedQueueCause.ServiceCapacity && (showHint || need.Status == NeedServiceStatus.BOTTLENECK))
-                staffing = "Seats full " + need.InService + "/" + need.Capacity + "\n" + staffing;
+                return need.Waiting + " waiting · Seats full " + need.InService + "/" + need.Capacity + "\n" + staffing;
             return need.Waiting + " waiting · " + staffing;
         }
 
@@ -516,7 +501,7 @@ namespace ResortEmpire.UI
         {
             if (serviceLesson == message) return;
             serviceLesson = message;
-            if (message != null) SetText(guestQuoteText, message);
+            if (message != null) SetFooter(message);
         }
 
         private string FooterFor(NeedStatusSnapshot? worst, bool showHints, NeedQueueCause tutorialQueueCause)
@@ -526,18 +511,22 @@ namespace ResortEmpire.UI
                 return "Workers speed up service.";
             if (tutorialQueueCause == NeedQueueCause.ServiceCapacity && worst?.Status != NeedServiceStatus.RECOVERING)
                 return "Guests wait until a seat opens.";
-            return QuoteFor(worst);
+            return string.Empty;
         }
 
-        private static string QuoteFor(NeedStatusSnapshot? worst)
+        private void SetFooter(string message)
         {
-            if (worst.HasValue && worst.Value.Status == NeedServiceStatus.BOTTLENECK)
-                return "\"" + ResortUiText.NeedName(worst.Value.NeedType) + " takes a bit too long.\"";
-            if (worst.HasValue && worst.Value.Status == NeedServiceStatus.RECOVERING)
-                return "\"" + ResortUiText.NeedName(worst.Value.NeedType) + " is getting better!\"";
-            if (worst.HasValue && worst.Value.Waiting > 0)
-                return "\"Still waiting for " + ResortUiText.NeedName(worst.Value.NeedType).ToLowerInvariant() + ".\"";
-            return "\"Everything is running smoothly!\"";
+            SetText(guestQuoteText, message);
+            UpdateFooterVisibility();
+        }
+
+        private void UpdateFooterVisibility()
+        {
+            if (guestQuote == null) return;
+            var showingFeedback = feedbackToast != null && feedbackToast.gameObject.activeSelf;
+            var showingHint = !showingFeedback && guestQuoteText != null && !string.IsNullOrEmpty(guestQuoteText.text);
+            guestQuote.gameObject.SetActive(showingHint);
+            guestQuote.parent.gameObject.SetActive(showingHint || showingFeedback);
         }
 
         private void ShowFeedback(IReadOnlyList<NeedFeedback> feedback, bool showHints)
@@ -563,7 +552,7 @@ namespace ResortEmpire.UI
             feedbackRemaining = feedbackDuration;
             feedbackShown = 0f;
             if (!feedbackToast.gameObject.activeSelf) feedbackToast.gameObject.SetActive(true);
-            if (guestQuote != null) guestQuote.gameObject.SetActive(false);
+            UpdateFooterVisibility();
         }
 
         private void UpdateFeedback()
@@ -587,12 +576,14 @@ namespace ResortEmpire.UI
         private void HideFeedback()
         {
             feedbackRemaining = 0f;
-            if (guestQuote != null) guestQuote.gameObject.SetActive(true);
-            if (feedbackToast == null) return;
-            feedbackToast.alpha = 0f;
-            feedbackToast.blocksRaycasts = false;
-            feedbackToast.interactable = false;
-            if (feedbackToast.gameObject.activeSelf) feedbackToast.gameObject.SetActive(false);
+            if (feedbackToast != null)
+            {
+                feedbackToast.alpha = 0f;
+                feedbackToast.blocksRaycasts = false;
+                feedbackToast.interactable = false;
+                feedbackToast.gameObject.SetActive(false);
+            }
+            UpdateFooterVisibility();
         }
 
         private static string MessageFor(NeedFeedback feedback)
@@ -640,22 +631,29 @@ namespace ResortEmpire.UI
                 return;
             }
 
-            SetText(rushTitle, "SUDDEN RUSH · " + ResortUiText.BuildingName(rush.BuildingId).ToUpperInvariant());
-            SetText(rushDescription, "+" + rush.DemandUnits + " "
-                + ResortUiText.NeedName(BuildingNeedMapping.GetNeedType(rush.BuildingId))
-                + " demand over " + rush.Duration.ToString("0.#") + "s. Guests are waiting!");
+            SetText(rushTitle, ResortUiText.BuildingName(rush.BuildingId) + " rush");
+            var requests = rush.DemandUnits == 1 ? " extra request" : " extra requests";
+            SetText(rushDescription, rush.DemandUnits + requests + " over " + rush.Duration.ToString("0.#") + "s");
+
             var availability = gameplay.GetEnergyBoostAvailability(rush.BuildingId);
             var used = gameplay.HasUsedEnergyBoost(rush.BuildingId);
+            var cost = gameplay.EnergyBoostCost;
+            var needsEnergy = !availability.Succeeded && gameplay.Resources.Energy < cost;
             if (energyBoostButton != null)
             {
                 energyBoostButton.gameObject.SetActive(!used);
                 energyBoostButton.interactable = availability.Succeeded;
-                SetText(energyBoostButton.GetComponentInChildren<TextMeshProUGUI>(true),
-                    "Boost · " + gameplay.EnergyBoostCost + " Energy");
+                SetText(rushBoostLabel, (needsEnergy ? "Need " : "Boost · ") + cost + " Energy");
             }
             if (moveWorkerButton != null) moveWorkerButton.interactable = navigation != null;
-            SetText(rushFeedback, rushActionMessage ?? (availability.Succeeded
-                ? "The wave keeps running. Energy is optional." : availability.Message));
+            var feedback = rushActionMessage;
+            if (feedback == null && !used && !needsEnergy && !availability.Succeeded)
+                feedback = availability.Message;
+            if (rushFeedback != null)
+            {
+                SetText(rushFeedback, feedback ?? string.Empty);
+                rushFeedback.gameObject.SetActive(!string.IsNullOrEmpty(feedback));
+            }
         }
 
         private void MoveWorkerToRush()

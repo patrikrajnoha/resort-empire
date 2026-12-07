@@ -12,6 +12,7 @@ namespace ResortEmpire.UI
         private const float TabletIntroDuration = 4.5f;
         private const float TabletCloseDelay = 2.5f;
         private const float TabletCloseDuration = 4.5f;
+        private const float WorkerMoveSheetCloseDelay = 1.5f;
         private const float QueueCueDuration = 5f;
         private const float AdviceDuration = 6f;
         private const float LessonSecondsPerMessage = 3f;
@@ -60,6 +61,10 @@ namespace ResortEmpire.UI
         private float tabletIntroTimeAfterArrival;
         private float serviceLessonVisibleTime;
         private bool showingTabletIntro;
+        private TabletStartupView tabletStartup;
+        private float workerMoveSheetCloseAt = -1f;
+        private CanvasGroup[] workerMoveBackdropGroups;
+        private float[] workerMoveBackdropAlphas;
         private bool forecastCloseExplained;
         private float tabletCloseReadyAt;
         private float tabletCloseEndsAt;
@@ -134,6 +139,9 @@ namespace ResortEmpire.UI
             EndGuidedFocus();
             overlay?.HideAdvice();
             if (buildingInfo != null) buildingInfo.Opened -= OnUpgradeDetailsOpened;
+            if (tabletStartup != null) tabletStartup.Hide();
+            SetWorkerMoveBackdrop(false);
+            workerMoveSheetCloseAt = -1f;
             ResetTabletCloseHint();
             HideCue();
             HideExplanations();
@@ -150,6 +158,9 @@ namespace ResortEmpire.UI
                 tabletIntroFinished = false;
                 serviceLessonVisibleTime = 0f;
                 tabletIntroTimeAfterArrival = 0f;
+                if (tabletStartup != null) tabletStartup.Hide();
+                SetWorkerMoveBackdrop(false);
+                workerMoveSheetCloseAt = -1f;
                 ResetTabletCloseHint();
                 forecastCloseExplained = false;
                 explainedWorkers = explainedSeats = showedStartWave = false;
@@ -178,10 +189,13 @@ namespace ResortEmpire.UI
             UpdateGuidedFocus(now);
             if (gameplay.HasPendingTutorialSave && now >= saveRetryAt)
                 SaveMilestone(gameplay.Tutorial);
+            UpdateWorkerMoveSheet(now);
 
             var showingForecastLesson = needsPanel != null && needsPanel.isActiveAndEnabled
                 && needsPanel.IsForecast && needsPanel.IsOpen && CanShowIntroduction()
                 && needsIntroduction && !startWavePromptShown && !ExplanationsBlockedOutsideForecast;
+            if (!showingForecastLesson && tabletStartup != null && tabletStartup.gameObject.activeSelf)
+                tabletStartup.Hide();
             if (!showingForecastLesson || !needsPanel.IsFullyOpen) ResetTabletCloseHint();
 
             if (hudHelpTarget != null)
@@ -195,7 +209,8 @@ namespace ResortEmpire.UI
             if (showingForecastLesson)
             {
                 HideIntroduction();
-                if (needsPanel.IsFullyOpen) UpdateTabletCloseHint(now);
+                if (needsPanel.IsFullyOpen && (tabletStartup == null || !tabletStartup.isActiveAndEnabled))
+                    UpdateTabletCloseHint(now);
                 return;
             }
 
@@ -414,9 +429,23 @@ namespace ResortEmpire.UI
         private void OnWaveForecastOpened()
         {
             if (needsIntroduction && introductionStep == ForecastStep)
+            {
+                PlayTabletStartup();
                 introductionStep = WorkerStep;
+            }
             HideCue();
             HideExplanations();
+        }
+
+        private void PlayTabletStartup()
+        {
+            if (!CanShowIntroduction() || gameplay.Tutorial != TutorialMilestone.Forecast
+                || gameplay.TutorialTabletStarted || needsPanel == null || needsPanel.VisibleTablet == null) return;
+
+            tabletStartup = needsPanel.VisibleTablet.GetComponentInChildren<TabletStartupView>(true);
+            if (tabletStartup == null) return;
+            tabletStartup.Play(ReducedMotion);
+            HandleTutorialSave(gameplay.TryMarkTutorialTabletStarted());
         }
 
         private void SetIntroductionFocus(bool focused, bool reduceMotion)
@@ -638,6 +667,33 @@ namespace ResortEmpire.UI
             HideHudHelp();
         }
 
+        private void SetWorkerMoveBackdrop(bool visible)
+        {
+            if (overlay != null) overlay.SetIntroductionDim(visible || FocusesIntroduction, ReducedMotion);
+            if (home == null) return;
+
+            var canvas = home.transform.root;
+            var hud = canvas.Find("HUD");
+            if (hud == null) return;
+
+            workerMoveBackdropGroups ??= new[]
+            {
+                hud.GetComponent<CanvasGroup>() ?? hud.gameObject.AddComponent<CanvasGroup>(),
+                canvas.Find("GameUI/SafeArea/HomeIslandViewCanvas/LiveWaveIndicator")?.GetComponent<CanvasGroup>()
+            };
+            workerMoveBackdropAlphas ??= System.Array.ConvertAll(workerMoveBackdropGroups,
+                group => group != null ? group.alpha : 1f);
+
+            for (var index = 0; index < workerMoveBackdropGroups.Length; index++)
+            {
+                var group = workerMoveBackdropGroups[index];
+                if (group == null) continue;
+                group.alpha = visible ? 0f : workerMoveBackdropAlphas[index];
+                group.interactable = !visible;
+                group.blocksRaycasts = !visible;
+            }
+        }
+
         private void UpdateAdvice(float now)
         {
             var service = needs.TutorialWaitingService;
@@ -675,9 +731,10 @@ namespace ResortEmpire.UI
             overlay?.Hide();
         }
 
-        private void SaveMilestone(TutorialMilestone milestone)
+        private void SaveMilestone(TutorialMilestone milestone) => HandleTutorialSave(gameplay.TryAdvanceTutorial(milestone));
+
+        private void HandleTutorialSave(ResortGameplayCommandResult result)
         {
-            var result = gameplay.TryAdvanceTutorial(milestone);
             if (result.Succeeded || !gameplay.HasPendingTutorialSave) return;
             saveRetryAt = Time.unscaledTime + SaveRetryDelay;
             Debug.LogWarning(result.Message, this);
