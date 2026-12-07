@@ -110,8 +110,8 @@ namespace ResortEmpire.UI
                     && visual.Images.Length > 0 && visual.Images[0] != null)
                 {
                     StopUpgradeEffect(visual);
-                    ApplySprite(visual, SpriteFor(state.BuildingId, previousLevel));
-                    visual.UpgradeEffect = StartCoroutine(PlayUpgrade(visual, sprite));
+                    ApplySprite(visual, sprite);
+                    visual.UpgradeEffect = StartCoroutine(PlayUpgrade(visual));
                 }
                 else if (visual.UpgradeEffect == null || !sameProfile || debugLevel.HasValue || previousLevel != state.Level)
                 {
@@ -127,7 +127,7 @@ namespace ResortEmpire.UI
                 if (image != null) image.sprite = sprite;
         }
 
-        private IEnumerator PlayUpgrade(BuildingVisual visual, Sprite upgradedSprite)
+        private IEnumerator PlayUpgrade(BuildingVisual visual)
         {
             var image = visual.Images[0].rectTransform;
             if (visual.Smoke == null)
@@ -201,7 +201,6 @@ namespace ResortEmpire.UI
 
                 if (!revealed)
                 {
-                    ApplySprite(visual, upgradedSprite);
                     visual.Smoke.Clear();
                     visual.Hammer.gameObject.SetActive(false);
                     visual.ImpactSpark.gameObject.SetActive(false);

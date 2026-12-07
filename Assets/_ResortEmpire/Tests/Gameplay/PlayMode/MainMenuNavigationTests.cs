@@ -2322,6 +2322,7 @@ namespace ResortEmpire.Gameplay.Tests
             Assert.That(game.Buildings.Single(item => item.BuildingId == BuildingId.BeachBar).Capacity,
                 Is.EqualTo(before.NextCapacity.Value));
             Assert.That(game.Resources.Coins, Is.EqualTo(coins - before.UpgradeCost.Value));
+            Assert.That(islandImage.sprite, Is.SameAs(next), "The upgraded artwork appears immediately.");
             Assert.That(GameObject.Find("Upgrade Progress"), Is.Not.Null);
             Assert.That(SceneComponent<RectTransform>("Upgrade Progress")
                 .GetComponent<Image>().sprite.name, Does.StartWith("progress-bar-container"));
@@ -2329,8 +2330,8 @@ namespace ResortEmpire.Gameplay.Tests
                 .GetComponent<Image>().sprite.name, Does.StartWith("progress-fill"));
             Assert.That(GameObject.Find("Smoke Puff"), Is.Not.Null);
             yield return new WaitForSecondsRealtime(.8f);
-            Assert.That(islandImage.sprite, Is.SameAs(current),
-                "The old building stays covered while the upgrade is in progress.");
+            Assert.That(islandImage.sprite, Is.SameAs(next),
+                "The upgraded artwork stays visible during the effect.");
             Assert.That(GameObject.Find("Upgrade Progress"), Is.Not.Null);
             Assert.That(GameObject.Find("Smoke Puff"), Is.Not.Null,
                 "Fresh smoke remains over the building while construction continues.");
