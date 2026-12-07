@@ -39,6 +39,7 @@ namespace ResortEmpire.Gameplay.Integration
         private TextMeshProUGUI confirmationTitle, confirmationMessage, confirmCaption;
         private GameObject confirmationShade;
         private RectTransform backAction;
+        private Vector2 mainBackPosition, mainLoadPosition;
         private ResortGameplayBootstrap bootstrap;
         private ProgressionConfig configuration;
         private Action onClosed;
@@ -249,15 +250,9 @@ namespace ResortEmpire.Gameplay.Integration
             overlay.transform.Find("SaveActive").gameObject.SetActive(false);
             deleteAction = BindButton("Delete", RequestDelete);
             backAction = (RectTransform)BindButton("Back", Close).transform;
-            restoreCloudAction = Instantiate(loadAction, overlay.transform, false);
-            restoreCloudAction.name = "RestoreCloud";
-            restoreCloudAction.onClick = new Button.ButtonClickedEvent();
-            restoreCloudAction.onClick.AddListener(RequestCloudRestore);
-            restoreCloudAction.transform.SetSiblingIndex(loadAction.transform.GetSiblingIndex() + 1);
-            var restoreLabel = restoreCloudAction.GetComponentInChildren<TextMeshProUGUI>(true);
-            restoreLabel.text = "RESTORE CLOUD";
-            restoreLabel.enableAutoSizing = true;
-            restoreLabel.fontSizeMin = 16f;
+            restoreCloudAction = BindButton("RestoreCloud", RequestCloudRestore);
+            mainBackPosition = backAction.anchoredPosition;
+            mainLoadPosition = ((RectTransform)loadAction.transform).anchoredPosition;
             confirmButton = BindButton("Confirm", ConfirmPendingAction).gameObject;
             cancelConfirmationButton = BindButton("Cancel", CancelPendingAction).gameObject;
             confirmationCard = overlay.transform.Find("ConfirmationCard");
@@ -298,11 +293,15 @@ namespace ResortEmpire.Gameplay.Integration
                 slotLabels[index].alignment = TextAlignmentOptions.Left;
             }
 
-            CreateButton("NewGame", overlay.transform, new Vector2(0f, 0f), new Vector2(0f, 0f), new Vector2(0.5f, 0.5f), new Vector2(190f, 58f), new Vector2(145f, 106f));
-            CreateButton("Load", overlay.transform, new Vector2(0f, 0f), new Vector2(0f, 0f), new Vector2(0.5f, 0.5f), new Vector2(190f, 58f), new Vector2(350f, 106f));
+            var center = Vector2.one * .5f;
+            var actionSize = new Vector2(166f, 58f);
+            CreateButton("Back", overlay.transform, center, center, center, actionSize, new Vector2(-352f, -244f));
+            CreateButton("Delete", overlay.transform, center, center, center, actionSize, new Vector2(-176f, -244f));
+            CreateButton("Load", overlay.transform, center, center, center, actionSize, new Vector2(0f, -244f));
+            CreateButton("NewGame", overlay.transform, center, center, center, actionSize, new Vector2(176f, -244f));
+            var restore = CreateButton("RestoreCloud", overlay.transform, center, center, center, actionSize, new Vector2(352f, -244f));
+            restore.GetComponentInChildren<TextMeshProUGUI>().text = "Restore Cloud";
             CreateButton("SaveActive", overlay.transform, new Vector2(1f, 0f), new Vector2(1f, 0f), new Vector2(0.5f, 0.5f), new Vector2(190f, 58f), new Vector2(-350f, 106f));
-            CreateButton("Delete", overlay.transform, new Vector2(1f, 0f), new Vector2(1f, 0f), new Vector2(0.5f, 0.5f), new Vector2(190f, 58f), new Vector2(-145f, 106f));
-            CreateButton("Back", overlay.transform, new Vector2(0.5f, 0f), new Vector2(0.5f, 0f), new Vector2(0.5f, 0.5f), new Vector2(190f, 58f), new Vector2(0f, 30f));
             confirmButton = CreateButton("Confirm", overlay.transform, new Vector2(0.5f, 0f), new Vector2(0.5f, 0f), new Vector2(0.5f, 0.5f), new Vector2(160f, 50f), new Vector2(-90f, 182f)).gameObject;
             cancelConfirmationButton = CreateButton("Cancel", overlay.transform, new Vector2(0.5f, 0f), new Vector2(0.5f, 0f), new Vector2(0.5f, 0.5f), new Vector2(160f, 50f), new Vector2(90f, 182f)).gameObject;
             message = CreateText("Message", overlay.transform, new Vector2(0.5f, 0f), new Vector2(0.5f, 0f), new Vector2(0.5f, 0.5f), new Vector2(820f, 58f), new Vector2(0f, 242f), 17, FontStyles.Normal);
@@ -531,58 +530,29 @@ namespace ResortEmpire.Gameplay.Integration
             newGameAction.gameObject.SetActive(!pauseLoad);
             deleteAction.gameObject.SetActive(!pauseLoad);
             restoreCloudAction.gameObject.SetActive(!pauseLoad);
-            if (!pauseLoad)
-            {
-                LayoutCloudActions();
-            }
-            else if (confirmationCard != null)
-            {
-                var loadRect = (RectTransform)loadAction.transform;
-                loadRect.anchoredPosition = new Vector2(pauseLoad ? 155f : 153f, loadRect.anchoredPosition.y);
-                backAction.anchoredPosition = new Vector2(pauseLoad ? -155f : -459f, backAction.anchoredPosition.y);
-            }
+            var loadRect = (RectTransform)loadAction.transform;
+            var pauseOffset = (backAction.rect.width + loadRect.rect.width) * .25f + 12f;
+            backAction.anchoredPosition = pauseLoad ? new Vector2(-pauseOffset, mainBackPosition.y) : mainBackPosition;
+            loadRect.anchoredPosition = pauseLoad ? new Vector2(pauseOffset, mainLoadPosition.y) : mainLoadPosition;
             RefreshConfirmationButtons();
         }
 
-        private void LayoutCloudActions()
-        {
-            var styled = confirmationCard != null;
-            var step = styled ? 238f : 176f;
-            var hitWidth = styled ? 224f : 166f;
-            var faceWidth = styled ? 206f : 166f;
-            Place(backAction.GetComponent<Button>(), -2f * step);
-            Place(deleteAction, -step);
-            Place(loadAction, 0f);
-            Place(newGameAction, step);
-            Place(restoreCloudAction, 2f * step);
-
-            void Place(Button button, float x)
-            {
-                var rect = (RectTransform)button.transform;
-                rect.anchorMin = rect.anchorMax = rect.pivot = Vector2.one * .5f;
-                rect.anchoredPosition = new Vector2(x, styled ? -247f : -244f);
-                rect.SetSizeWithCurrentAnchors(RectTransform.Axis.Horizontal, hitWidth);
-                var face = (RectTransform)rect.Find("Face");
-                if (face == null) return;
-                face.SetSizeWithCurrentAnchors(RectTransform.Axis.Horizontal, faceWidth);
-                ((RectTransform)face.Find("Label")).SetSizeWithCurrentAnchors(RectTransform.Axis.Horizontal, faceWidth - 14f);
-            }
-        }
-
-        public static readonly Color UnselectedSlotColor = new Color(.94f, .89f, .76f);
+        public static readonly Color UnselectedSlotColor = new Color32(226, 238, 248, 255);
+        private static readonly Color SelectedSlotColor = new Color32(175, 220, 252, 255);
+        private static readonly Color SlotInk = new Color32(20, 45, 70, 255);
 
         private void RefreshSlotCard(int index, SaveSlotMetadata metadata, string status)
         {
             var selected = selectedSlot == index + 1;
             var occupied = metadata.Status == SaveSlotStatus.Occupied;
-            slotFaces[index].color = selected ? new Color(.82f, .88f, .82f) : UnselectedSlotColor;
+            slotFaces[index].color = selected ? SelectedSlotColor : UnselectedSlotColor;
             slotLabels[index].text = occupied ? $"SLOT {metadata.SlotNumber}  ·  WAVE {metadata.CurrentWave}" : $"SLOT {metadata.SlotNumber}";
             slotStates[index].text = (metadata.IsActive ? "ACTIVE  ·  " : "")
                 + (selected ? "SELECTED  ·  " : "") + status;
             slotStates[index].color = metadata.Status == SaveSlotStatus.Corrupted
-                ? new Color(.68f, .20f, .12f) : new Color(.22f, .31f, .27f);
-            slotMetrics[index].text = occupied ? $"{metadata.Coins:N0} Coins" : "";
-            slotValues[index].text = occupied ? $"Resort Value {metadata.ResortValue:N0}" : "";
+                ? new Color32(159, 46, 28, 255) : SlotInk;
+            slotMetrics[index].text = occupied ? $"Coins\n{metadata.Coins:N0}" : "";
+            slotValues[index].text = occupied ? $"Resort Value\n{metadata.ResortValue:N0}" : "";
             slotDates[index].text = occupied ? metadata.LastSavedUtc.ToLocalTime().ToString("d MMM yyyy") + "\n" + metadata.LastSavedUtc.ToLocalTime().ToString("t") : "";
             slotCoinIcons[index].SetActive(occupied);
             slotValueIcons[index].SetActive(occupied);
@@ -642,7 +612,7 @@ namespace ResortEmpire.Gameplay.Integration
             text.fontSize = fontSize;
             text.fontStyle = style;
             text.color = Color.white;
-            text.enableWordWrapping = true;
+            text.textWrappingMode = TextWrappingModes.Normal;
             text.raycastTarget = false;
             return text;
         }

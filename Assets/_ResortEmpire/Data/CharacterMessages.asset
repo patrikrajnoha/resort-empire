@@ -1,0 +1,164 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: ea5b2e07a7379d043a6f478ab2d449f0, type: 3}
+  m_Name: CharacterMessages
+  m_EditorClassIdentifier: ResortEmpire.Gameplay.Integration::ResortEmpire.Gameplay.Integration.CharacterMessageCatalog
+  senders:
+  - name: Summer
+    portrait: {fileID: 1617318448, guid: d803d2f37e0615c48b90f971ec9abe16, type: 3}
+    avatarBackground: {r: 0.83137256, g: 0.9372549, b: 0.9019608, a: 1}
+    messages:
+    - text: Ready when you are, boss!
+      condition: 0
+      idleOnly: 0
+    - text: Perfect weather for building an empire.
+      condition: 1
+      idleOnly: 0
+    - text: I've got tourists asking about your resort already!
+      condition: 1
+      idleOnly: 0
+    - text: 'Captain''s orders: Let''s get this resort open!'
+      condition: 1
+      idleOnly: 0
+    - text: You manage the resort. I'll handle the waves.
+      condition: 0
+      idleOnly: 0
+    - text: Welcome back, boss! Ready for another day in paradise?
+      condition: 2
+      idleOnly: 0
+    - text: Good to see you again. Shall I get the boat ready?
+      condition: 2
+      idleOnly: 0
+    - text: Every scheduled guest wave made it ashore. That's worth a toast!
+      condition: 3
+      idleOnly: 0
+    - text: The boat is fueled and the ocean is calm. What's taking you so long?
+      condition: 0
+      idleOnly: 1
+    - text: I've polished the wheel twice. Ready to cast off?
+      condition: 0
+      idleOnly: 1
+  - name: Rio
+    portrait: {fileID: -297669453, guid: d803d2f37e0615c48b90f971ec9abe16, type: 3}
+    avatarBackground: {r: 0.8039216, g: 0.9098039, b: 0.9882353, a: 1}
+    messages:
+    - text: Squawk! Press the big orange button!
+      condition: 0
+      idleOnly: 0
+    - text: Can we build a banana shop? Asking for a friend.
+      condition: 1
+      idleOnly: 0
+    - text: Even a parrot could run a resort. Probably.
+      condition: 1
+      idleOnly: 0
+    - text: Finally! I thought you'd abandoned me.
+      condition: 2
+      idleOnly: 0
+    - text: I kept an eye on the resort. One eye. The other was napping.
+      condition: 2
+      idleOnly: 0
+    - text: Boss? Hellooo? Are you still there?
+      condition: 0
+      idleOnly: 1
+    - text: I've counted every coconut on this island. Twice.
+      condition: 0
+      idleOnly: 1
+    - text: 'Plot twist: I''m the CEO now.'
+      condition: 0
+      idleOnly: 1
+    - text: I demand a five-star birdhouse!
+      condition: 0
+      idleOnly: 1
+    - text: I could peck the orange button for you. Just say the word.
+      condition: 0
+      idleOnly: 1
+    - text: Less staring, more building!
+      condition: 0
+      idleOnly: 1
+  - name: Maya
+    portrait: {fileID: -2132872744, guid: d803d2f37e0615c48b90f971ec9abe16, type: 3}
+    avatarBackground: {r: 0.92156863, g: 0.87058824, b: 0.98039216, a: 1}
+    messages:
+    - text: Hey! When are you opening? We really need a vacation.
+      condition: 1
+      idleOnly: 0
+    - text: Can't wait to visit your resort again!
+      condition: 2
+      idleOnly: 0
+    - text: Is breakfast included? Asking on behalf of my entire suitcase.
+      condition: 0
+      idleOnly: 0
+  - name: Theo
+    portrait: {fileID: -999947358, guid: d803d2f37e0615c48b90f971ec9abe16, type: 3}
+    avatarBackground: {r: 0.9019608, g: 0.9490196, b: 0.87058824, a: 1}
+    messages:
+    - text: Do you have ocean-view rooms?
+      condition: 1
+      idleOnly: 0
+    - text: I still think about that beach. Can I come back next weekend?
+      condition: 2
+      idleOnly: 0
+    - text: I've already packed my swimsuit!
+      condition: 0
+      idleOnly: 0
+  - name: Leilani
+    portrait: {fileID: -523267238, guid: d803d2f37e0615c48b90f971ec9abe16, type: 3}
+    avatarBackground: {r: 1, g: 0.9098039, b: 0.8235294, a: 1}
+    messages:
+    - text: Do you accept reservations yet?
+      condition: 1
+      idleOnly: 0
+    - text: I'm bringing friends next time. I told them about the boat ride.
+      condition: 2
+      idleOnly: 0
+    - text: Do I need to pack a towel or just an unreasonable amount of sunscreen?
+      condition: 0
+      idleOnly: 0
+  - name: Jules
+    portrait: {fileID: -1578271657, guid: d803d2f37e0615c48b90f971ec9abe16, type: 3}
+    avatarBackground: {r: 0.83137256, g: 0.9372549, b: 0.9019608, a: 1}
+    messages:
+    - text: So... you're a resort owner now?
+      condition: 1
+      idleOnly: 0
+    - text: How's your little resort empire doing?
+      condition: 2
+      idleOnly: 0
+    - text: I'm expecting a friends and family discount. Mostly friends.
+      condition: 0
+      idleOnly: 0
+  - name: Nico
+    portrait: {fileID: 1771202052, guid: d803d2f37e0615c48b90f971ec9abe16, type: 3}
+    avatarBackground: {r: 1, g: 0.92941177, b: 0.7490196, a: 1}
+    messages:
+    - text: Remember me when you're a millionaire!
+      condition: 1
+      idleOnly: 0
+    - text: I told everyone I know a resort owner. That's basically a job, right?
+      condition: 2
+      idleOnly: 0
+    - text: Free vacation for your best friend, right?
+      condition: 0
+      idleOnly: 0
+  - name: Amara
+    portrait: {fileID: 1959979379, guid: d803d2f37e0615c48b90f971ec9abe16, type: 3}
+    avatarBackground: {r: 0.92941177, g: 0.8862745, b: 0.9764706, a: 1}
+    messages:
+    - text: Just saw your island. This is going to be good!
+      condition: 1
+      idleOnly: 0
+    - text: Hey, resort boss. Save yourself a day off once in a while.
+      condition: 2
+      idleOnly: 0
+    - text: Don't spend all your money on palm trees.
+      condition: 0
+      idleOnly: 1
