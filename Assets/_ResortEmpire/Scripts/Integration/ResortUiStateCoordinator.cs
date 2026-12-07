@@ -38,8 +38,10 @@ namespace ResortEmpire.Gameplay.Integration
         private GameObject areaUnlockWindow;
 
         private readonly HashSet<BuildingId> announcedAreas = new HashSet<BuildingId>();
+        private readonly List<CanvasGroupState> resultUiCanvasGroups = new List<CanvasGroupState>();
         private IResortGameplayUiFacade gameplayFacade;
         private bool subscribed;
+        private bool resultUiHidden;
         private int previewOverrideDepth;
         private bool liveTabletWasOpenBeforePreview;
         private float nextResultContinueAttempt;
@@ -77,6 +79,22 @@ namespace ResortEmpire.Gameplay.Integration
         private bool wasWaveVisible;
         private Coroutine slideCoroutine;
 
+        private readonly struct CanvasGroupState
+        {
+            public readonly CanvasGroup Group;
+            public readonly float Alpha;
+            public readonly bool Interactable;
+            public readonly bool BlocksRaycasts;
+
+            public CanvasGroupState(CanvasGroup group)
+            {
+                Group = group;
+                Alpha = group.alpha;
+                Interactable = group.interactable;
+                BlocksRaycasts = group.blocksRaycasts;
+            }
+        }
+
         /// <summary>
         /// Temporarily suppresses normal state-driven visibility while a presentation-only
         /// debug preview owns the visible windows.
@@ -84,8 +102,11 @@ namespace ResortEmpire.Gameplay.Integration
         public void BeginPreviewOverride()
         {
             if (previewOverrideDepth == 0)
+            {
                 liveTabletWasOpenBeforePreview = waveNeedsEdgePanel != null && !waveNeedsEdgePanel.IsForecast
                     && waveNeedsEdgePanel.IsOpen;
+                SetResultUiHidden(false);
+            }
             HideForecast();
             previewOverrideDepth++;
         }
@@ -280,6 +301,7 @@ namespace ResortEmpire.Gameplay.Integration
         private void OnDisable()
         {
             if (waveNeedsEdgePanel != null) waveNeedsEdgePanel.OpenStateChanged -= OnTabletOpenStateChanged;
+            SetResultUiHidden(false);
             HideForecast();
             UnbindFromGameplay();
         }
@@ -362,8 +384,10 @@ namespace ResortEmpire.Gameplay.Integration
 
             ApplyTabletPhase(phase, CanShowLiveTablet(phase));
 
-            SetActive(waveCompleteWindow, phase == GamePhase.WAVE_COMPLETE
-                && gameplayFacade != null && gameplayFacade.CurrentWaveResult != null);
+            var showWaveComplete = phase == GamePhase.WAVE_COMPLETE
+                && gameplayFacade != null && gameplayFacade.CurrentWaveResult != null;
+            SetActive(waveCompleteWindow, showWaveComplete);
+            SetResultUiHidden(showWaveComplete);
             SetActive(upgradeSuggestionWindow, phase == GamePhase.UPGRADE && gameplayBootstrap?.PendingUpgradeOffer.HasValue == true);
             if (phase != GamePhase.UPGRADE) nextResultContinueAttempt = 0f;
             if (!AllowsWorkerAllocation(phase))
@@ -438,6 +462,57 @@ namespace ResortEmpire.Gameplay.Integration
         {
             if (target != null && target.activeSelf != active)
                 target.SetActive(active);
+        }
+
+        private void SetResultUiHidden(bool hidden)
+        {
+            if (hidden == resultUiHidden)
+                return;
+
+            if (hidden)
+            {
+                resultUiCanvasGroups.Clear();
+                var scene = SceneManager.GetActiveScene();
+                foreach (var root in scene.GetRootGameObjects())
+                {
+                    foreach (var canvas in root.GetComponentsInChildren<Canvas>(true))
+                    {
+                        if (canvas.renderMode == RenderMode.WorldSpace || IsWaveCompleteCanvas(canvas.transform))
+                            continue;
+
+                        var group = canvas.GetComponent<CanvasGroup>();
+                        if (group == null)
+                            group = canvas.gameObject.AddComponent<CanvasGroup>();
+
+                        resultUiCanvasGroups.Add(new CanvasGroupState(group));
+                        group.alpha = 0f;
+                        group.interactable = false;
+                        group.blocksRaycasts = false;
+                    }
+                }
+                resultUiHidden = true;
+                return;
+            }
+
+            foreach (var state in resultUiCanvasGroups)
+            {
+                if (state.Group == null)
+                    continue;
+                state.Group.alpha = state.Alpha;
+                state.Group.interactable = state.Interactable;
+                state.Group.blocksRaycasts = state.BlocksRaycasts;
+            }
+            resultUiCanvasGroups.Clear();
+            resultUiHidden = false;
+        }
+
+        private bool IsWaveCompleteCanvas(Transform target)
+        {
+            if (waveCompleteWindow == null)
+                return false;
+
+            var resultCanvas = waveCompleteWindow.GetComponentInParent<Canvas>();
+            return resultCanvas != null && (target == resultCanvas.transform || target.IsChildOf(resultCanvas.transform));
         }
 
         private static GameObject FindSceneObject(string path)

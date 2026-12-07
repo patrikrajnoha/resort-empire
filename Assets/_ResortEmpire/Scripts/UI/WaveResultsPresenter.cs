@@ -74,9 +74,9 @@ namespace ResortEmpire.UI
                     warning.text = ResortUiText.BuildingName(bottleneck.Value.BuildingId) + " had the longest queue";
             }
             if (warningIcon != null) warningIcon.SetActive(bottleneck.HasValue);
-            SetAmount(coinsReward, result.Rewards.Coins, "Coins");
-            SetAmount(energyReward, result.Rewards.Energy, "Energy");
-            SetAmount(resortValueReward, result.Rewards.ResortValue, "Resort Value");
+            SetAmount(coinsReward, result.Rewards.Coins);
+            SetAmount(energyReward, result.Rewards.Energy);
+            SetAmount(resortValueReward, result.Rewards.ResortValue);
             view.ClaimButton.interactable = !result.Claimed;
         }
 
@@ -94,10 +94,10 @@ namespace ResortEmpire.UI
             if (!command.Succeeded) CommandFailed.Invoke(command.Message);
         }
 
-        private static void SetAmount(RewardItemView reward, int amount, string label)
+        private static void SetAmount(RewardItemView reward, int amount)
         {
             if (reward != null && reward.Amount != null)
-                reward.Amount.text = "+" + amount.ToString(CultureInfo.InvariantCulture) + " " + label;
+                reward.Amount.text = "+" + amount.ToString("N0", CultureInfo.InvariantCulture);
         }
     }
 }

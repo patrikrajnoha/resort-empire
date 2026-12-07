@@ -11,7 +11,7 @@ namespace ResortEmpire.UI
         public RectTransform ConfettiLayer;
         public StarRatingView Rating;
         public Sprite ConfettiSprite;
-        public int ParticleCount = 64;
+        public int ParticleCount = 24;
         private Image[] pieces;
         private Vector2[] starts, velocities;
         private float[] spins, delays;
@@ -63,7 +63,7 @@ namespace ResortEmpire.UI
                 pieces[i].sprite = ConfettiSprite; pieces[i].raycastTarget = false;
                 pieces[i].preserveAspect = true;
                 pieces[i].rectTransform.anchorMin = pieces[i].rectTransform.anchorMax = new Vector2(.5f, .5f);
-                pieces[i].rectTransform.sizeDelta = new Vector2(24 + i % 10, 32 + i % 12);
+                pieces[i].rectTransform.sizeDelta = new Vector2(12 + i % 6, 18 + i % 9);
             }
         }
 
@@ -76,34 +76,35 @@ namespace ResortEmpire.UI
             if (pieces != null) for (int i = 0; i < pieces.Length; i++)
             {
                 float side = i % 2 == 0 ? -1 : 1;
-                starts[i] = new Vector2(side * Content.rect.width * .46f, -Content.rect.height * .28f);
-                velocities[i] = new Vector2(-side * (100 + (float)random.NextDouble() * 210), 240 + (float)random.NextDouble() * 190);
+                float edge = Content.rect.width * .5f + 18;
+                starts[i] = new Vector2(side * edge, -Content.rect.height * .23f);
+                velocities[i] = new Vector2(side * (22 + (float)random.NextDouble() * 60), 160 + (float)random.NextDouble() * 105);
                 spins[i] = (float)random.NextDouble() * 480 - 240;
                 delays[i] = (float)random.NextDouble() * .22f;
                 pieces[i].color = i % 3 == 0 ? new Color(.2f,.85f,.78f) : i % 3 == 1 ? new Color(1,.68f,.35f) : Color.white;
             }
             float elapsed = 0;
-            while (elapsed < 4.2f)
+            while (elapsed < 2.8f)
             {
                 // Compilation/resume can produce a long first frame; keep the reveal readable.
                 elapsed += Mathf.Min(Time.unscaledDeltaTime, .05f);
                 for (int i = 0; i < Rating.Stars.Length; i++)
                 {
                     var star = Rating.Stars[i]; if (!star) continue;
-                    float t = elapsed - (.3f + i * .28f);
+                    float t = elapsed - (.18f + i * .14f);
                     star.sprite = i < earned && t >= 0 ? Rating.Filled : Rating.Empty;
-                    float scale = i < earned && t >= 0 && t < .35f ? 1 + Mathf.Sin(t / .35f * Mathf.PI) * .32f : 1;
+                    float scale = i < earned && t >= 0 && t < .3f ? 1 + Mathf.Sin(t / .3f * Mathf.PI) * .16f : 1;
                     star.rectTransform.localScale = Vector3.one * scale;
                 }
                 if (pieces != null) for (int i = 0; i < pieces.Length; i++)
                 {
                     float t = elapsed - delays[i];
-                    pieces[i].gameObject.SetActive(t >= 0 && t < 3.8f);
+                    pieces[i].gameObject.SetActive(t >= 0 && t < 2.5f);
                     if (t < 0) continue;
-                    pieces[i].rectTransform.anchoredPosition = starts[i] + velocities[i] * t + new Vector2(Mathf.Sin(t * 5 + i) * t * 8, -150 * t * t);
+                    pieces[i].rectTransform.anchoredPosition = starts[i] + velocities[i] * t + new Vector2(Mathf.Sin(t * 5 + i) * t * 8, -105 * t * t);
                     pieces[i].rectTransform.localRotation = Quaternion.Euler(0, 0, spins[i] * t);
                     pieces[i].rectTransform.localScale = new Vector3(.35f + Mathf.Abs(Mathf.Cos(t * 7 + i)) * .65f, 1, 1);
-                    var color = pieces[i].color; color.a = 1 - Mathf.InverseLerp(2.6f, 3.8f, t); pieces[i].color = color;
+                    var color = pieces[i].color; color.a = 1 - Mathf.InverseLerp(1.5f, 2.5f, t); pieces[i].color = color;
                 }
                 yield return null;
             }
