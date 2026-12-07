@@ -88,6 +88,75 @@ namespace ResortEmpire.Gameplay.Tests
         }
 
         [UnityTest]
+        public IEnumerator CharacterMessagesPauseForMenuWindowsAndFitBesideMenuArtwork()
+        {
+            var menu = Menu();
+            Assert.That(MainMenuSaves.TryCreateNewGame(root, 1, Economy(), out var error), Is.True, error);
+            menu.Refresh();
+            var card = menu.GetComponentInChildren<CharacterMessageNotification>();
+            Assert.That(card, Is.Not.Null);
+            var group = card.GetComponent<CanvasGroup>();
+            Assert.That(group.alpha, Is.Zero);
+            Assert.That(group.blocksRaycasts, Is.False);
+            Assert.That(card.GetComponentsInChildren<Graphic>().All(graphic => !graphic.raycastTarget), Is.True);
+            Assert.That(card.GetComponentsInChildren<Selectable>(), Is.Empty);
+
+            Tap(menu.SettingsButton);
+            yield return new WaitForSecondsRealtime(2.2f);
+            Assert.That(group.alpha, Is.Zero);
+            Tap(menu.SaveFilesButton);
+            yield return new WaitForSecondsRealtime(2.2f);
+            Assert.That(group.alpha, Is.Zero);
+            Tap(SceneComponent<Button>("CloseX"));
+            yield return null;
+            Assert.That(group.alpha, Is.Zero, "Menu windows should not consume the first message delay.");
+            yield return WaitUntil(() => group.alpha >= .999f, "a character message", 6f);
+
+            var canvas = menu.GetComponent<Canvas>();
+            var canvasScaler = menu.GetComponent<CanvasScaler>();
+            var boat = (RectTransform)menu.transform.Find("ResortArrival/BoatArtBounds");
+            var camera = new GameObject("CharacterMessageLayoutCamera").AddComponent<Camera>();
+            try
+            {
+                foreach (var size in new[] { new Vector2Int(1280, 720), new Vector2Int(2340, 1080), new Vector2Int(1440, 1080) })
+                {
+                    using (new SaveManagerViewport(canvas, canvasScaler, camera, size))
+                    {
+                        yield return null;
+                        Canvas.ForceUpdateCanvases();
+                        var bounds = ScreenRect((RectTransform)card.transform, camera);
+                        var viewport = new Rect(0, 0, size.x, size.y);
+                        Assert.That(viewport.Contains(bounds.min) && viewport.Contains(bounds.max), Is.True, size.ToString());
+                        Assert.That(bounds.Overlaps(ScreenRect(boat, camera)), Is.False, "Message covers the boat at " + size);
+                        foreach (var button in new[] { menu.ContinueButton, menu.NewGameButton, menu.SettingsButton })
+                            Assert.That(bounds.Overlaps(ScreenRect((RectTransform)button.transform, camera)), Is.False, button.name);
+                        foreach (var label in card.GetComponentsInChildren<TextMeshProUGUI>())
+                        {
+                            label.ForceMeshUpdate();
+                            Assert.That(label.textInfo.characterCount, Is.GreaterThan(0), label.name);
+                            Assert.That(label.isTextOverflowing, Is.False, label.name + " clips at " + size);
+                        }
+                    }
+                }
+            }
+            finally { UnityEngine.Object.Destroy(camera.gameObject); }
+
+            yield return null;
+            Tap(menu.NewGameButton);
+            Assert.That(menu.IsConfirmationOpen, Is.True);
+            yield return null;
+            Assert.That(group.alpha, Is.Zero);
+            Tap(menu.CancelButton);
+            yield return null;
+            Assert.That(group.alpha, Is.GreaterThan(0f), "Closing the modal resumes the same message.");
+            menu.enabled = false;
+            Assert.That(group.alpha, Is.Zero);
+            menu.enabled = true;
+            yield return null;
+            Assert.That(group.alpha, Is.Zero, "Re-enabling the menu restarts the delay.");
+        }
+
+        [UnityTest]
         public IEnumerator SaveManagerCardsAndConfirmationFitLandscapeViewports()
         {
             var menu = Menu();
@@ -109,15 +178,21 @@ namespace ResortEmpire.Gameplay.Tests
                         yield return null;
                         Canvas.ForceUpdateCanvases();
                         CaptureSaveManager(camera, size, "main-menu");
+                        Tap(menu.SettingsButton);
+                        yield return null;
                         Tap(menu.SaveFilesButton);
                         yield return null;
                         var panel = GameObject.Find("SaveSlotsPanel").transform;
                         Button Action(string name) => panel.Find(name).GetComponent<Button>();
-                        VerifySaveManagerLayout(panel, camera, size, "Slot1", "Slot2", "Slot3", "Back", "Delete", "Load", "NewGame", "CloseX");
+                        VerifySaveManagerLayout(panel, camera, size, "Slot1", "Slot2", "Slot3", "Back", "Delete", "Load", "NewGame", "RestoreCloud", "CloseX");
+                        Assert.That(Action("RestoreCloud").GetComponentInChildren<TextMeshProUGUI>().text, Is.EqualTo("RESTORE CLOUD"));
                         CaptureSaveManager(camera, size, "save-manager");
                         Tap(Action("NewGame"));
                         yield return null;
                         VerifySaveManagerLayout(panel, camera, size, "Confirm", "Cancel");
+                        var warning = ScreenRect((RectTransform)panel.Find("ConfirmationCard/DialogMessage"), camera);
+                        Assert.That(warning.yMin, Is.GreaterThan(ScreenRect((RectTransform)Action("Confirm").transform, camera).yMax));
+                        Assert.That(warning.yMin, Is.GreaterThan(ScreenRect((RectTransform)Action("Cancel").transform, camera).yMax));
                         CaptureSaveManager(camera, size, "overwrite-confirmation");
                         Tap(Action("Cancel"));
                         Tap(Action("Back"));
@@ -239,6 +314,8 @@ namespace ResortEmpire.Gameplay.Tests
             Assert.That(MainMenuSaves.TryCreateNewGame(root, 1, config, out var error), Is.True, error);
             WriteGarbage(2);
             Menu().Refresh();
+            Tap(Menu().SettingsButton);
+            yield return null;
             Tap(Menu().SaveFilesButton);
             yield return null;
             var panel = GameObject.Find("SaveSlotsPanel").transform;
@@ -249,6 +326,9 @@ namespace ResortEmpire.Gameplay.Tests
             Assert.That(Label(2), Does.Contain("Corrupted Save"));
             Assert.That(Label(3), Does.Contain("Empty Slot"));
             Tap(Action("Back"));
+            yield return null;
+            Tap(Menu().SettingsButton);
+            yield return null;
             Assert.That(Menu().SaveFilesButton.interactable, Is.True);
             Tap(Menu().SaveFilesButton);
             yield return null;
@@ -375,6 +455,8 @@ namespace ResortEmpire.Gameplay.Tests
             Assert.That(menu.ContinueDetail, Is.EqualTo("No saved resort yet"));
             Assert.That(menu.Message, Is.Null);
             Assert.That(menu.NewGameButton.interactable, Is.True);
+            Assert.That(menu.NewGameButton.transform.parent.name, Is.EqualTo("PrimaryAction"));
+            Assert.That(menu.ContinueButton.transform.parent.name, Is.EqualTo("SecondaryAction"));
 
             Tap(menu.NewGameButton);
             Assert.That(menu.IsConfirmationOpen, Is.False, "Without a save there is nothing to confirm.");
@@ -395,6 +477,8 @@ namespace ResortEmpire.Gameplay.Tests
             menu = Menu();
             Assert.That(menu.ContinueButton.interactable, Is.True);
             Assert.That(menu.ContinueDetail, Does.StartWith("Wave 1"));
+            Assert.That(menu.ContinueButton.transform.parent.name, Is.EqualTo("PrimaryAction"));
+            Assert.That(menu.NewGameButton.transform.parent.name, Is.EqualTo("SecondaryAction"));
             Assert.That(gameplayLoads, Is.EqualTo(1));
         }
 
@@ -2613,7 +2697,10 @@ namespace ResortEmpire.Gameplay.Tests
             var menu = Menu();
             var canvas = menu.GetComponent<Canvas>();
             var scaler = canvas.GetComponent<CanvasScaler>();
+            var artwork = (RectTransform)menu.transform.Find("ResortArrival");
             var dialog = menu.transform.Find("SafeArea/NewGameConfirmation").gameObject;
+            var warning = dialog.transform.Find("Dialog/Message").GetComponent<TextMeshProUGUI>();
+            warning.text = "Your resort (All 8 waves) will be replaced.\nThis cannot be undone.";
             var messageRow = menu.transform.Find("SafeArea/MenuPanel/MessageRow").gameObject;
             messageRow.SetActive(true);
             messageRow.GetComponentInChildren<TextMeshProUGUI>().text = MainMenuSaves.UnreadableNotice;
@@ -2643,12 +2730,20 @@ namespace ResortEmpire.Gameplay.Tests
                     Canvas.ForceUpdateCanvases();
 
                     var label = size.x + "x" + size.y + (withDialog ? " with dialog" : string.Empty);
+                    var artworkBounds = ScreenRect(artwork, camera);
+                    Assert.That(artworkBounds.xMin, Is.LessThanOrEqualTo(1f), "Artwork covers the left edge at " + label);
+                    Assert.That(artworkBounds.xMax, Is.GreaterThanOrEqualTo(size.x - 1f), "Artwork covers the right edge at " + label);
+                    Assert.That(artworkBounds.yMin, Is.LessThanOrEqualTo(1f), "Artwork covers the bottom edge at " + label);
+                    Assert.That(artworkBounds.yMax, Is.GreaterThanOrEqualTo(size.y - 1f), "Artwork covers the top edge at " + label);
                     var buttons = withDialog ? new[] { menu.CancelButton, menu.ConfirmButton }
-                        : new[] { menu.ContinueButton, menu.NewGameButton, menu.SaveFilesButton };
+                        : new[] { menu.ContinueButton, menu.NewGameButton, menu.SettingsButton };
                     var rects = new List<Rect>();
                     foreach (var button in buttons)
                     {
                         var rect = ScreenRect((RectTransform)button.transform, camera);
+                        if (withDialog)
+                            Assert.That(ScreenRect(warning.rectTransform, camera).yMin, Is.GreaterThan(rect.yMax),
+                                button.name + " leaves the complete warning visible at " + label);
                         Assert.That(new Rect(0, 0, size.x, size.y).Contains(rect.min) && new Rect(0, 0, size.x, size.y).Contains(rect.max),
                             Is.True, button.name + " is on screen at " + label);
                         // Android asks for 48 dp touch targets. Assume the smallest common density for the shape:
@@ -2660,6 +2755,25 @@ namespace ResortEmpire.Gameplay.Tests
                         rects.Add(rect);
                         var hit = TopHandler(rect.center);
                         Assert.That(hit, Is.EqualTo(button.gameObject), button.name + " receives a tap at its centre at " + label);
+                    }
+
+                    if (!withDialog)
+                    {
+                        Tap(menu.SettingsButton);
+                        Assert.That(menu.IsSettingsOpen, Is.True);
+                        yield return null;
+                        Canvas.ForceUpdateCanvases();
+                        foreach (var button in new[] { menu.SaveFilesButton, menu.SettingsCloseButton })
+                        {
+                            var rect = ScreenRect((RectTransform)button.transform, camera);
+                            Assert.That(new Rect(0, 0, size.x, size.y).Contains(rect.min)
+                                && new Rect(0, 0, size.x, size.y).Contains(rect.max), Is.True,
+                                button.name + " is on screen at " + label);
+                            Assert.That(TopHandler(rect.center), Is.EqualTo(button.gameObject),
+                                button.name + " receives a tap in Settings at " + label);
+                        }
+                        Tap(menu.SettingsCloseButton);
+                        Assert.That(menu.IsSettingsOpen, Is.False);
                     }
 
                     foreach (var text in menu.GetComponentsInChildren<TextMeshProUGUI>(false))
