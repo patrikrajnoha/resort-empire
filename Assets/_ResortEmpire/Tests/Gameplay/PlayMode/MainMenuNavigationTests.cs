@@ -2541,6 +2541,48 @@ namespace ResortEmpire.Gameplay.Tests
             Assert.That(panel.IsOpen, Is.False);
         }
 
+        [UnityTest]
+        public IEnumerator OptionalEnergyVideoCancelsAndClaimsThroughWaveTablet()
+        {
+            Tap(Menu().NewGameButton);
+            yield return WaitForGameplay();
+            var game = Gameplay();
+            Assert.That(game.TryAdvanceTutorial(TutorialMilestone.Skipped).Succeeded, Is.True);
+            yield return TapStartWave();
+            game.AdvanceSimulation(3d);
+            Assert.That(game.CurrentPhase, Is.EqualTo(GamePhase.WAVE_ACTIVE));
+
+            var tablet = SceneComponent<ResortEmpire.UI.ResponsiveEdgePanel>("WaveNeedsPanel");
+            if (!tablet.IsOpen) Tap(TabletButton());
+            yield return WaitUntil(() => tablet.IsFullyOpen && TabletShows(tablet, "Earn\nEnergy"), "the Energy offer");
+            var offer = SceneComponent<Image>("DrinksCard").GetComponentsInChildren<Button>()
+                .Single(button => button.name == "SpeedUpButton");
+            var initial = game.Resources.Energy;
+            Tap(offer);
+            yield return null;
+            var claim = SceneComponent<Button>("Claim Energy");
+            Assert.That(claim.IsInteractable(), Is.False);
+            var elapsed = game.ActiveWaveElapsed;
+            game.AdvanceSimulation(5d);
+            Assert.That(game.ActiveWaveElapsed, Is.EqualTo(elapsed), "The video must pause wave simulation.");
+            Tap(SceneComponent<Button>("Cancel Video"));
+            Assert.That(GameObject.Find("Energy Video Overlay"), Is.Null);
+            Assert.That(game.Resources.Energy, Is.EqualTo(initial));
+
+            Tap(offer);
+            yield return WaitUntil(() => claim.IsInteractable(), "the video to finish", 15f);
+            Tap(claim);
+            Assert.That(GameObject.Find("Energy Video Overlay"), Is.Null);
+            var expected = initial + game.OptionalEnergyReward;
+            Assert.That(game.Resources.Energy, Is.EqualTo(expected));
+            Assert.That(SceneComponent<TextMeshProUGUI>("EnergyText").text, Is.EqualTo(expected.ToString()));
+            var save = new JsonFileProgressionPersistence(SaveSlotStorage.GetSlotPath(root, 1));
+            Assert.That(save.Load().Energy, Is.EqualTo(expected));
+            claim.onClick.Invoke();
+            Assert.That(game.Resources.Energy, Is.EqualTo(expected), "The same video can pay only once.");
+            Assert.That(offer.GetComponentInChildren<TextMeshProUGUI>().text, Does.StartWith("Boost"));
+        }
+
         private static void AssertQueueLayoutAtTabletWidths(RectTransform tablet, TextMeshProUGUI hint)
         {
             var originalWidth = tablet.rect.width;
