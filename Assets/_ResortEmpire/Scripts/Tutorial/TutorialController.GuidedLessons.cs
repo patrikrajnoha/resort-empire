@@ -27,10 +27,15 @@ namespace ResortEmpire.UI
 
         internal bool AllowsBuildingDoubleTap(BuildingId building)
         {
-            if (gameplay == null || !isActiveAndEnabled || !gameplay.DebugTutorialEnabled
+            if (gameplay == null || !isActiveAndEnabled
                 || gameplay.Tutorial == TutorialMilestone.Skipped
                 || HasSeenTip(IslandTutorialTip.UpgradeLocation) || gameplay.CompletedWaves > 1)
                 return true;
+
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+            if (!gameplay.DebugTutorialEnabled)
+                return true;
+#endif
 
             return gameplay.CurrentPhase == GamePhase.AWAITING_WAVE && guidedUpgradeBuilding == building
                 && overlay != null && overlay.ShowsBuildingDoubleTap;
