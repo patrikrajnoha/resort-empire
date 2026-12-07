@@ -100,6 +100,10 @@ namespace ResortEmpire.Gameplay.Integration
 
         private IResortGameplayUiFacade gameplay;
         private GuestQueueFeedbackModel model;
+
+        public bool IsFrontGuestOutsidePatienceGrace(BuildingId building) =>
+            showing && gameplay != null && model != null
+            && model.IsFrontGuestOutsidePatienceGrace(building, gameplay.SimulationTime);
         private RectTransform guestLayer;
         private RectTransform bubbleLayer;
         private bool subscribed;
