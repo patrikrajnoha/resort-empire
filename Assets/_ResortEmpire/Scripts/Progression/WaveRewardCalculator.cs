@@ -141,12 +141,10 @@ namespace ResortEmpire.Gameplay.Progression
         private decimal CalculateCoinAward(long servedUnits, double multiplier) =>
             decimal.Floor((decimal)servedUnits * config.CoinsPerUnit * (decimal)multiplier);
 
-#if UNITY_EDITOR || DEVELOPMENT_BUILD
         internal (long Coins, long Energy) MaximumRemainingRewards(int remainingWaves)
         {
             var maxCoins = (long)CalculateCoinAward(config.MaximumWaveDemand, config.CoinMultipliers.Max());
             return (maxCoins * remainingWaves, (long)config.EnergyRewards.Max() * remainingWaves);
         }
-#endif
     }
 }
