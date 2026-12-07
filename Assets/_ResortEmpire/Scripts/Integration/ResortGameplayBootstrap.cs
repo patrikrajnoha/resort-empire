@@ -92,6 +92,8 @@ namespace ResortEmpire.Gameplay.Integration
         public int TotalWaves => progression?.TotalWaves ?? 0;
         public ProgressionConfig ProgressionConfiguration => progressionConfig?.Copy();
         public int EnergyBoostCost => progression?.EnergyBoostCost ?? 0;
+        public int OptionalEnergyReward => progression?.OptionalEnergyReward ?? 0;
+        public double OptionalEnergyVideoSeconds => progression?.OptionalEnergyVideoSeconds ?? 0d;
         public bool HasUsedEnergyBoost(BuildingId buildingId) => waveManager?.HasUsedServiceBoost(buildingId) ?? false;
         public double EnergyBoostRemaining(BuildingId buildingId) => waveManager?.ServiceBoostRemaining(buildingId) ?? 0d;
 
@@ -123,6 +125,26 @@ namespace ResortEmpire.Gameplay.Integration
             restriction = progression.EnergyBoostRestriction(buildingId);
             return restriction == null ? ResortGameplayCommandResult.Success() : ResortGameplayCommandResult.Rejected(restriction);
         }
+
+        public bool CanEarnEnergyForBoost(BuildingId buildingId) =>
+            IsConfigured && CurrentPhase == GamePhase.WAVE_ACTIVE && !applicationSuspended
+            && energyBoostBehaviour is not IEnergyBoostService && progression != null
+            && progression.OptionalEnergyRestriction(buildingId) == null;
+
+        public ResortGameplayCommandResult TryStartEnergyVideo(BuildingId buildingId, out Guid attempt)
+        {
+            var started = Guid.Empty;
+            var result = !CanEarnEnergyForBoost(buildingId)
+                ? ResortGameplayCommandResult.Rejected("The optional Energy video is unavailable.")
+                : ProgressionCommand(() => progression.TryStartEnergyVideo(buildingId, out started));
+            attempt = started;
+            return result;
+        }
+
+        public double? EnergyVideoRemaining(Guid attempt) => progression?.EnergyVideoRemaining(attempt);
+        public void CancelEnergyVideo(Guid attempt) => progression?.CancelEnergyVideo(attempt);
+        public ResortGameplayCommandResult TryClaimEnergyVideo(Guid attempt) =>
+            ProgressionCommand(() => progression.TryClaimEnergyVideo(attempt));
 
         public ResortGameplayCommandResult TryUseEnergyBoost(BuildingId buildingId) =>
             TryUseEnergyBoost(buildingId, null);
@@ -199,6 +221,12 @@ namespace ResortEmpire.Gameplay.Integration
                 return;
             }
 #endif
+            if (progression?.IsEnergyVideoOpen == true)
+            {
+                if (!applicationSuspended && Time.timeScale > 0f)
+                    progression.AdvanceEnergyVideo(Time.unscaledDeltaTime);
+                return;
+            }
             RunPeriodicAutosave();
             AdvanceFrame(Time.deltaTime);
         }
@@ -283,7 +311,7 @@ namespace ResortEmpire.Gameplay.Integration
         /// <summary>Also supports deterministic manual stepping in integration tests.</summary>
         public void AdvanceSimulation(double deltaSeconds)
         {
-            if (!IsConfigured || applicationSuspended) return;
+            if (!IsConfigured || applicationSuspended || progression?.IsEnergyVideoOpen == true) return;
             waveManager.Advance(deltaSeconds);
             analytics?.Sample();
         }
@@ -295,6 +323,7 @@ namespace ResortEmpire.Gameplay.Integration
             if (!IsConfigured) return;
             if (paused)
             {
+                progression?.CancelEnergyVideo();
                 pausedByApplication = waveManager.TryPauseWave();
                 if (CurrentPhase == GamePhase.AWAITING_WAVE || CurrentPhase == GamePhase.WAVE_COMPLETE
                     || CurrentPhase == GamePhase.UPGRADE || progression?.CanSaveActiveWave == true)
@@ -761,6 +790,8 @@ namespace ResortEmpire.Gameplay.Integration
             if (IsDebugSession && nextState == GamePhase.WAVE_INCOMING)
                 debugWaveStart = new DebugWaveReport.StartSnapshot(CurrentWaveId, Buildings, CurrentWorkerAssignments);
 #endif
+            if (nextState != GamePhase.WAVE_ACTIVE)
+                progression?.CancelEnergyVideo();
             if (nextState != GamePhase.WAVE_PAUSED)
                 IsAwaitingWaveResume = false;
             if (previousState == GamePhase.WAVE_INCOMING && nextState == GamePhase.WAVE_ACTIVE)
