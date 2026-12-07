@@ -23,7 +23,9 @@ namespace ResortEmpire.EditorTools
         private const string EconomyPath = "Assets/_ResortEmpire/Data/Progression/DemoEconomy.asset";
         private const string PanelSpritePath = "Assets/_ResortEmpire/Art/Shared/UI/Surfaces/tropical-panel.png";
         private const string PrimaryButtonPath = "Assets/_ResortEmpire/Art/UI/HomeIsland/Buttons/start-wave-button-v2.png";
-        private const string RoundedPath = "Assets/_ResortEmpire/Art/Shared/WorldAndUI/UI/ImplementedScreens/RoundedPanel.png";
+        private const string PrimaryPlayFacePath = "Assets/_ResortEmpire/Art/UI/MainMenu/primary-play-button.png";
+        private const string SecondaryPlayFacePath = "Assets/_ResortEmpire/Art/UI/MainMenu/secondary-play-button.png";
+        internal const string RoundedPath = "Assets/_ResortEmpire/Art/Shared/WorldAndUI/UI/ImplementedScreens/RoundedPanel.png";
         private const string EmblemPath = "Assets/_ResortEmpire/Art/Shared/UI/Icons/resort-emblem.png";
         private const string AlertPath = "Assets/_ResortEmpire/Art/Shared/UI/Icons/alert.png";
         private const string BoldFontPath = "Assets/_ResortEmpire/Art/Shared/Fonts/rubik/TextMeshPro/Rubik-Bold SDF.asset";
@@ -32,11 +34,20 @@ namespace ResortEmpire.EditorTools
         private static readonly Vector2 ReferenceResolution = new Vector2(2340, 1080);
         // 48 dp on a 360 dp tall 720p phone, where the canvas is scaled by 0.6.
         private const float TouchHeight = 165;
-        private static readonly Color Ink = new Color(.22f, .31f, .27f);
+        private static readonly Color LegacyInk = new Color(.22f, .31f, .27f);
         private static readonly Color Sand = new Color(.87f, .82f, .7f);
         private static readonly Color Green = new Color(.08f, .55f, .45f);
         private static readonly Color Warning = new Color(.68f, .2f, .12f);
         private static readonly Color HudInk = new Color(.31f, .19f, .12f);
+
+        internal static readonly Color Ink = new Color32(20, 45, 70, 255);
+        internal static readonly Color DeepOcean = new Color32(11, 42, 75, 255);
+        internal static readonly Color Cream = new Color32(255, 246, 220, 255);
+        internal static readonly Color Gold = new Color32(255, 223, 156, 255);
+        internal static readonly Color Surf = new Color32(204, 235, 255, 255);
+        internal static readonly Color ActionOrange = new Color32(255, 146, 65, 255);
+        internal static readonly Color DividerColor = new Color32(105, 155, 190, 130);
+        internal static readonly Color ModalShade = new Color32(5, 23, 46, 187);
 
         [MenuItem("Resort Empire/UI/Build Main Menu Scene")]
         public static void BuildAll()
@@ -93,9 +104,9 @@ namespace ResortEmpire.EditorTools
 
             var emblem = Picture("Emblem", panel, Load<Sprite>(EmblemPath));
             Top(emblem, 0, 30, 130, 130);
-            var title = Text("Title", panel, "RESORT EMPIRE", Bold, 64, Ink);
+            var title = Text("Title", panel, "RESORT EMPIRE", Bold, 64, LegacyInk);
             Top(title.transform, 0, 158, 900, 82);
-            var subtitle = Text("Subtitle", panel, "Build your island paradise, one wave of guests at a time.", Regular, 27, Ink);
+            var subtitle = Text("Subtitle", panel, "Build your island paradise, one wave of guests at a time.", Regular, 27, LegacyInk);
             Top(subtitle.transform, 0, 236, 900, 38);
 
             var continueButton = MakeButton("ContinueButton", panel, Load<Sprite>(PrimaryButtonPath), Image.Type.Simple, Color.white);
@@ -103,12 +114,12 @@ namespace ResortEmpire.EditorTools
             var continueLabel = Text("Label", continueButton.transform, "CONTINUE", Bold, 50, Color.white);
             // The button art has transparent margins; centre the label on the orange face.
             Fill(continueLabel.transform, new Vector2(0, .25f), new Vector2(1, .78f));
-            var continueDetail = Text("ContinueDetail", panel, "No saved resort yet", Regular, 27, Ink);
+            var continueDetail = Text("ContinueDetail", panel, "No saved resort yet", Regular, 27, LegacyInk);
             Top(continueDetail.transform, 0, 452, 900, 38);
 
             var newGameButton = MakeButton("NewGameButton", panel, Load<Sprite>(RoundedPath), Image.Type.Sliced, Sand, new Vector2(440, 100));
             Top(newGameButton.transform, 0, 468, 520, TouchHeight);
-            var newGameLabel = Text("Label", newGameButton.transform.Find("Face"), "NEW GAME", Bold, 34, Ink);
+            var newGameLabel = Text("Label", newGameButton.transform.Find("Face"), "NEW GAME", Bold, 34, LegacyInk);
             Fill(newGameLabel.transform, Vector2.zero, Vector2.one);
 
             var messageRow = Node("MessageRow", panel);
@@ -123,7 +134,7 @@ namespace ResortEmpire.EditorTools
             message.fontSizeMax = 26;
             messageRow.gameObject.SetActive(false);
 
-            var loading = Text("LoadingIndicator", panel, "LOADING YOUR RESORT...", Bold, 30, Ink);
+            var loading = Text("LoadingIndicator", panel, "LOADING YOUR RESORT...", Bold, 30, LegacyInk);
             Top(loading.transform, 0, 632, 900, 48);
             loading.gameObject.SetActive(false);
 
@@ -136,16 +147,16 @@ namespace ResortEmpire.EditorTools
             Center(dialogPanel, new Vector2(840, 560), Vector2.zero);
             var dialogImage = dialogPanel.gameObject.AddComponent<Image>();
             dialogImage.sprite = Load<Sprite>(PanelSpritePath);
-            var dialogTitle = Text("Title", dialogPanel, "NEW GAME", Bold, 46, Ink);
+            var dialogTitle = Text("Title", dialogPanel, "NEW GAME", Bold, 46, LegacyInk);
             Top(dialogTitle.transform, 0, 62, 700, 60);
-            var dialogText = Text("Message", dialogPanel, "Start a new game?", Regular, 30, Ink);
+            var dialogText = Text("Message", dialogPanel, "Start a new game?", Regular, 30, LegacyInk);
             Top(dialogText.transform, 0, 134, 680, 210);
             dialogText.enableAutoSizing = true;
             dialogText.fontSizeMin = 22;
             dialogText.fontSizeMax = 30;
             var cancel = MakeButton("CancelButton", dialogPanel, Load<Sprite>(RoundedPath), Image.Type.Sliced, Sand, new Vector2(280, 100));
             Bottom(cancel.transform, -180, 22, 300, TouchHeight);
-            Fill(Text("Label", cancel.transform.Find("Face"), "CANCEL", Bold, 32, Ink).transform, Vector2.zero, Vector2.one);
+            Fill(Text("Label", cancel.transform.Find("Face"), "CANCEL", Bold, 32, LegacyInk).transform, Vector2.zero, Vector2.one);
             var confirm = MakeButton("ConfirmButton", dialogPanel, Load<Sprite>(RoundedPath), Image.Type.Sliced, Green, new Vector2(340, 100));
             Bottom(confirm.transform, 155, 22, 360, TouchHeight);
             Fill(Text("Label", confirm.transform.Find("Face"), "START NEW", Bold, 32, Color.white).transform, Vector2.zero, Vector2.one);
@@ -202,14 +213,80 @@ namespace ResortEmpire.EditorTools
                 .Concat(others).ToArray();
         }
 
+        internal static void StyleGradientFace(Image face, bool primary, float height, Color? tint = null)
+        {
+            face.sprite = Load<Sprite>(primary ? PrimaryPlayFacePath : SecondaryPlayFacePath);
+            face.color = tint ?? Color.white;
+            face.type = Image.Type.Sliced;
+            // Only slice the horizontal caps so the gradient spans the full face height.
+            face.pixelsPerUnitMultiplier = face.sprite.rect.height / height;
+            face.preserveAspect = false;
+        }
+
+        internal static void StyleGradientButton(Button button, bool primary, float height, float minFontSize, float maxFontSize,
+            Color? tint = null)
+        {
+            var face = (Image)button.targetGraphic;
+            if (face.TryGetComponent<Shadow>(out var shadow)) Object.DestroyImmediate(shadow);
+            StyleGradientFace(face, primary, height, tint);
+
+            var colors = button.colors;
+            colors.normalColor = colors.highlightedColor = colors.selectedColor = Color.white;
+            colors.pressedColor = new Color32(222, 222, 222, 255);
+            colors.disabledColor = new Color32(211, 211, 211, 255);
+            button.colors = colors;
+
+            var label = button.GetComponentInChildren<TextMeshProUGUI>(true);
+            label.color = Ink;
+            label.font = Bold;
+            label.fontStyle = FontStyles.Normal;
+            label.alignment = TextAlignmentOptions.Midline;
+            UseSingleLineAutoSize(label, minFontSize, maxFontSize);
+        }
+
+        internal static void UseSingleLineAutoSize(TextMeshProUGUI label, float min, float max)
+        {
+            label.textWrappingMode = TextWrappingModes.NoWrap;
+            label.fontSize = max;
+            label.fontSizeMin = min;
+            label.fontSizeMax = max;
+            label.enableAutoSizing = true;
+        }
+
         private static TMP_FontAsset Bold => Load<TMP_FontAsset>(BoldFontPath);
         private static TMP_FontAsset Regular => Load<TMP_FontAsset>(RegularFontPath);
 
-        private static T Load<T>(string path) where T : Object
+        internal static T Load<T>(string path) where T : Object
         {
             var asset = AssetDatabase.LoadAssetAtPath<T>(path);
             if (asset == null) throw new System.InvalidOperationException("Missing " + typeof(T).Name + ": " + path);
             return asset;
+        }
+
+        internal static void StyleModalCard(Image surface, Sprite rounded)
+        {
+            surface.sprite = rounded;
+            surface.type = Image.Type.Sliced;
+            surface.color = DeepOcean;
+            surface.raycastTarget = true;
+            var shadow = surface.GetComponent<Shadow>() ?? surface.gameObject.AddComponent<Shadow>();
+            shadow.effectColor = new Color32(0, 12, 27, 154);
+            shadow.effectDistance = new Vector2(0, -9);
+        }
+
+        internal static void BuildWarningBadge(Transform parent, Vector2 position)
+        {
+            var badge = (RectTransform)parent.Find("Alert") ?? Node("Alert", parent);
+            Center(badge, new Vector2(68, 68), position);
+            var plate = badge.GetComponent<Image>() ?? badge.gameObject.AddComponent<Image>();
+            plate.sprite = Load<Sprite>(RoundedPath);
+            plate.type = Image.Type.Sliced;
+            plate.preserveAspect = false;
+            plate.color = Gold;
+            plate.raycastTarget = false;
+            var mark = badge.Find("Mark")?.GetComponent<TextMeshProUGUI>() ?? Text("Mark", badge, "!", Bold, 47, Ink);
+            Stretch(mark.transform);
+            UseSingleLineAutoSize(mark, 36, 47);
         }
 
         private static RectTransform Node(string name, Transform parent)
