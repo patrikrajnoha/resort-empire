@@ -56,6 +56,10 @@ namespace ResortEmpire.UI
             new List<(Button, UnityAction)>();
         private readonly List<(Button Button, UnityAction Open)> buildingMarkerBindings = new();
         private readonly Dictionary<BuildingId, BuildingIndicator> buildingIndicators = new();
+        private readonly List<WorldAnchoredUiMarker> positionedIndicators = new();
+        private readonly List<Rect> positionedIndicatorBounds = new();
+        private readonly List<RectTransform> indicatorObstacles = new();
+        private int tabletObstacleIndex;
         private WaveNeedsPresenter waveNeeds;
         private float nextIndicatorRefresh;
 
@@ -379,6 +383,22 @@ namespace ResortEmpire.UI
         {
             waveNeeds = FindAnyObjectByType<WaveNeedsPresenter>(FindObjectsInactive.Include);
             ResolveIndicatorArtwork();
+            var menu = FindAnyObjectByType<ReturnToMainMenuButton>(FindObjectsInactive.Include);
+            indicatorObstacles.Clear();
+            indicatorObstacles.AddRange(new[]
+            {
+                coinsText?.transform.parent as RectTransform,
+                energyText?.transform.parent as RectTransform,
+                resortValueText?.transform.parent as RectTransform,
+                TabletTarget,
+                StartWaveTarget,
+                menu?.transform as RectTransform
+            });
+            tabletObstacleIndex = indicatorObstacles.Count;
+            indicatorObstacles.Add(null);
+            foreach (var plot in plots ?? Array.Empty<PlotMarkerTarget>())
+                if (plot?.Button != null)
+                    indicatorObstacles.Add(plot.Button.transform as RectTransform);
             var skin = FindAnyObjectByType<LearningUi>(FindObjectsInactive.Include);
             foreach (var id in Enum.GetValues(typeof(BuildingId)))
             {
@@ -437,6 +457,11 @@ namespace ResortEmpire.UI
                     ServiceIcon = serviceIcon, CapacityWarning = capacityWarning, Recovery = recovery, Service = service
                 });
                 label.raycastTarget = false;
+                if (marker.TryGetComponent<WorldAnchoredUiMarker>(out var anchored))
+                {
+                    anchored.UseGroupedPlacement(detail.rectTransform);
+                    positionedIndicators.Add(anchored);
+                }
             }
         }
 
@@ -576,6 +601,16 @@ namespace ResortEmpire.UI
             var alpha = visible ? 1f : 0f;
             if (immediate) badge.canvasRenderer.SetAlpha(alpha);
             else badge.CrossFadeAlpha(alpha, IndicatorColorDuration, true);
+        }
+
+        private void LateUpdate()
+        {
+            if (positionedIndicators.Count == 0) return;
+            indicatorObstacles[tabletObstacleIndex] = liveTablet != null ? liveTablet.VisibleTablet : null;
+            positionedIndicatorBounds.Clear();
+            foreach (var marker in positionedIndicators)
+                if (marker != null)
+                    marker.PlaceInGroup(indicatorObstacles, positionedIndicatorBounds);
         }
 
         private static void AnimateBuildingIndicator(BuildingIndicator view, float now, bool reducedMotion)
