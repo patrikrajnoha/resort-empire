@@ -1,0 +1,48 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 38999e3dd2d4852d6810d626d0caeb70, type: 3}
+  m_Name: ResortAudioLibrary
+  m_EditorClassIdentifier: ResortEmpire.Gameplay.Integration::ResortEmpire.Gameplay.Integration.ResortAudioLibrary
+  MainMenuMusic: {fileID: 8300000, guid: 528e6fae6294e43279b0543826f71ff3, type: 3}
+  GameplayMusic: {fileID: 8300000, guid: 50cd20f209d4d1325b54082a1b4ed23d, type: 3}
+  MusicVolume: 0.55
+  MusicCrossfadeSeconds: 1.2
+  PausedMusicLevel: 0.4
+  Sounds:
+  - Sound: 0
+    Clip: {fileID: 8300000, guid: ad7560e37ccea0b2ca54d3ed26fdef10, type: 3}
+    Volume: 0.7
+  - Sound: 1
+    Clip: {fileID: 8300000, guid: 76fcdee0875623684ae41bf749d30fe5, type: 3}
+    Volume: 0.55
+  - Sound: 2
+    Clip: {fileID: 8300000, guid: 9ab616077c49e2494874bcf27b83913a, type: 3}
+    Volume: 0.5
+  - Sound: 3
+    Clip: {fileID: 8300000, guid: bac1c98eb8f18ab448ad07df0893b2a2, type: 3}
+    Volume: 0.6
+  - Sound: 4
+    Clip: {fileID: 8300000, guid: 000ea4d0ab95a5178926e754a10ac82b, type: 3}
+    Volume: 0.55
+  - Sound: 5
+    Clip: {fileID: 8300000, guid: c4709969fa6e76ec89a0778b9900e298, type: 3}
+    Volume: 0.75
+  - Sound: 6
+    Clip: {fileID: 8300000, guid: 795d3d7dc530076208ee3562b58008fd, type: 3}
+    Volume: 0.65
+  - Sound: 7
+    Clip: {fileID: 8300000, guid: e533e58de3c06383b9996bd4a1cc0072, type: 3}
+    Volume: 1
+  - Sound: 8
+    Clip: {fileID: 8300000, guid: 15106b6983a9a70399756e98ea45bf65, type: 3}
+    Volume: 0.65
+  RepeatGuardSeconds: 0.08

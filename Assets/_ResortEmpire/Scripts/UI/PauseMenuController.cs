@@ -274,6 +274,7 @@ namespace ResortEmpire.Gameplay.UI
             PlayerPrefs.SetFloat(MusicKey, value);
             PlayerPrefs.Save();
 
+            ResortAudio.SetMusicVolume(value);
             ApplyVolume(musicParameter, value);
         }
 
@@ -282,6 +283,7 @@ namespace ResortEmpire.Gameplay.UI
             PlayerPrefs.SetFloat(SfxKey, value);
             PlayerPrefs.Save();
 
+            ResortAudio.SetSfxVolume(value);
             ApplyVolume(sfxParameter, value);
         }
 

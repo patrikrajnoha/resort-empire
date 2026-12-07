@@ -154,6 +154,8 @@ namespace ResortEmpire.Gameplay.Integration
         public event Action<ResourceSnapshot> ResourcesChanged;
         public event Action<IReadOnlyList<BuildingStateSnapshot>> BuildingsChanged;
         public event Action<WaveResult> WaveResultReady;
+        /// <summary>A committed economy action (purchase, upgrade, Energy Boost, reward claim). Raised once per commit.</summary>
+        public event Action<ProgressionTransaction> TransactionCommitted;
 
         private static IReadOnlyList<WorkerAssignmentSnapshot> EmptyWorkerAssignments { get; } =
             new WorkerAssignmentSnapshot[0];
@@ -367,6 +369,7 @@ namespace ResortEmpire.Gameplay.Integration
             waveManager.NeedCompleted += HandleNeedCompleted;
             waveManager.WaveCompleted += HandleWaveCompleted;
             progression.ResourcesChanged += HandleResourcesChanged;
+            progression.TransactionCommitted += HandleTransactionCommitted;
             progression.BuildingsChanged += HandleBuildingsChanged;
             progression.WaveResultReady += HandleWaveResultReady;
             progression.WorkerAssignmentChanged += HandleWorkerAssignmentChanged;
@@ -740,6 +743,7 @@ namespace ResortEmpire.Gameplay.Integration
                 progression.ResourcesChanged -= HandleResourcesChanged;
                 progression.BuildingsChanged -= HandleBuildingsChanged;
                 progression.WaveResultReady -= HandleWaveResultReady;
+                progression.TransactionCommitted -= HandleTransactionCommitted;
                 progression.WorkerAssignmentChanged -= HandleWorkerAssignmentChanged;
                 progression.Dispose();
                 progression = null;
@@ -791,6 +795,7 @@ namespace ResortEmpire.Gameplay.Integration
         }
 
         private void HandleResourcesChanged(ResourceSnapshot snapshot) => Notify(ResourcesChanged, snapshot);
+        private void HandleTransactionCommitted(ProgressionTransaction transaction) => Notify(TransactionCommitted, transaction);
         private void HandleBuildingsChanged(IReadOnlyList<BuildingStateSnapshot> snapshot) => Notify(BuildingsChanged, snapshot);
         private void HandleWaveResultReady(WaveResult result)
         {
