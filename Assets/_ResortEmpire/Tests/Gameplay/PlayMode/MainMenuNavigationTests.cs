@@ -497,6 +497,18 @@ namespace ResortEmpire.Gameplay.Tests
 
             Tap(SceneComponent<Button>("PauseButton"));
             yield return null;
+            var overlay = SceneComponent<Image>("PauseOverlay");
+            var hits = new List<RaycastResult>();
+            foreach (var corner in new[]
+            {
+                new Vector2(1, 1), new Vector2(Screen.width - 1, 1),
+                new Vector2(1, Screen.height - 1), new Vector2(Screen.width - 1, Screen.height - 1)
+            })
+            {
+                EventSystem.current.RaycastAll(new PointerEventData(EventSystem.current) { position = corner }, hits);
+                Assert.That(hits, Is.Not.Empty);
+                Assert.That(hits[0].gameObject, Is.SameAs(overlay.gameObject), $"Pause must block the island at {corner}.");
+            }
             Tap(SceneComponent<Button>("SettingsButton"));
             yield return null;
             Tap(SceneComponent<Button>("DeveloperModeButton"));
@@ -512,6 +524,7 @@ namespace ResortEmpire.Gameplay.Tests
             Tap(SceneComponent<Button>("BackButton"));
             yield return null;
             Tap(SceneComponent<Button>("ResumeButton"));
+            Assert.That(overlay.gameObject.activeInHierarchy, Is.False);
             yield return WaitUntil(() => game.CurrentPhase == GamePhase.WAVE_COMPLETE, "the wave result after Resume");
             Assert.That(game.CurrentWaveResult.Claimed, Is.False);
             panel.ShowWaveReport();
@@ -1105,6 +1118,13 @@ namespace ResortEmpire.Gameplay.Tests
             yield return FinishSummerIntroduction();
             var game = Gameplay();
             var resources = game.Resources;
+            var resourcesBar = SceneComponent<RectTransform>("ResourcesBar");
+            var indicator = (RectTransform)TabletButton().transform;
+            var pause = (RectTransform)SceneComponent<Button>("PauseButton").transform;
+            Assert.That(ScreenRect(indicator, null).xMin, Is.EqualTo(ScreenRect(resourcesBar, null).xMin).Within(1f));
+            Assert.That(ScreenRect(indicator, null).yMax, Is.LessThan(ScreenRect(resourcesBar, null).yMin));
+            Assert.That(pause.anchorMin, Is.EqualTo(Vector2.zero));
+            Assert.That(pause.anchorMax, Is.EqualTo(Vector2.zero));
             foreach (var (resourceLabel, expected) in new[]
             {
                 ("CoinsText", "Coins pay for building upgrades and new areas."),
@@ -1112,7 +1132,9 @@ namespace ResortEmpire.Gameplay.Tests
                 ("ResortValueText", "Resort Value measures your progress. It grows when you claim wave rewards.")
             })
             {
-                Tap(SceneComponent<TextMeshProUGUI>(resourceLabel).GetComponentInParent<Button>());
+                var button = SceneComponent<TextMeshProUGUI>(resourceLabel).GetComponentInParent<Button>();
+                Assert.That(button.transform.parent, Is.SameAs(resourcesBar));
+                Tap(button);
                 AssertHudHelp(expected);
             }
 
@@ -1120,7 +1142,12 @@ namespace ResortEmpire.Gameplay.Tests
                 .Single(button => button.name == "VipNotificationButton");
             Assert.That(vip.gameObject.activeInHierarchy, Is.False);
             vip.gameObject.SetActive(true);
-            vip.onClick.Invoke();
+            yield return null;
+            var vipRect = ScreenRect((RectTransform)vip.transform, null);
+            var indicatorRect = ScreenRect(indicator, null);
+            Assert.That(vipRect.xMin, Is.EqualTo(indicatorRect.xMin).Within(1f));
+            Assert.That(vipRect.yMax, Is.LessThan(indicatorRect.yMin));
+            Tap(vip);
             AssertHudHelp("VIP visits are planned for a later version.");
             vip.onClick.Invoke();
             Assert.That(GameObject.Find("Rio HUD Advice"), Is.Null);

@@ -55,7 +55,6 @@ namespace ResortEmpire.Gameplay.UI
         private bool confirmingExit;
         private SaveSlotOverlayController saveManager;
         private Button saveGameButton, loadGameButton;
-        private Vector2 warningPosition;
         private bool developerMode;
 
         private float previousTimeScale = 1f;
@@ -70,7 +69,6 @@ namespace ResortEmpire.Gameplay.UI
             resumeLabel = resumeButton.GetComponentInChildren<TextMeshProUGUI>(true);
             menuLabel = mainMenuButton.GetComponentInChildren<TextMeshProUGUI>(true);
             saveManager = FindAnyObjectByType<SaveSlotOverlayController>();
-            if (warningText != null) warningPosition = warningText.rectTransform.anchoredPosition;
 
             // Pause menu buttons
             pauseButton.onClick.AddListener(OpenPauseMenu);
@@ -95,8 +93,8 @@ namespace ResortEmpire.Gameplay.UI
                 developerModeButton.onClick.AddListener(OpenDeveloperMode);
             if (saveManager != null)
             {
-                saveGameButton = CreateSaveAction("SaveGameButton", "SAVE GAME", -106f, SaveGame);
-                loadGameButton = CreateSaveAction("LoadGameButton", "LOAD GAME", 106f, LoadGame);
+                saveGameButton = CreateSaveAction("SaveGameButton", "SAVE GAME", SaveGame);
+                loadGameButton = CreateSaveAction("LoadGameButton", "LOAD GAME", LoadGame);
             }
 #else
             if (developerModeButton != null)
@@ -342,20 +340,14 @@ namespace ResortEmpire.Gameplay.UI
 #endif
         }
 
-        private Button CreateSaveAction(string name, string label, float x, UnityEngine.Events.UnityAction action)
+        private Button CreateSaveAction(string name, string label, UnityEngine.Events.UnityAction action)
         {
             var button = Instantiate(settingsButton, pausePanel.transform, false);
             button.name = name;
             button.onClick = new Button.ButtonClickedEvent();
             button.onClick.AddListener(action);
-            var rect = (RectTransform)button.transform;
-            rect.anchoredPosition = new Vector2(x, -218f);
-            rect.sizeDelta = new Vector2(198f, 60f);
             var caption = button.GetComponentInChildren<TextMeshProUGUI>();
             caption.text = label;
-            caption.enableAutoSizing = true;
-            caption.fontSizeMin = 18f;
-            caption.fontSizeMax = 32f;
             button.gameObject.SetActive(false);
             return button;
         }
@@ -367,8 +359,6 @@ namespace ResortEmpire.Gameplay.UI
             {
                 saveGameButton.gameObject.SetActive(visible);
                 loadGameButton.gameObject.SetActive(visible);
-                if (warningText != null)
-                    warningText.rectTransform.anchoredPosition = warningPosition + (visible ? Vector2.down * 18f : Vector2.zero);
             }
             if (developerModeButton != null && developerModeButton.gameObject.activeInHierarchy)
             {
