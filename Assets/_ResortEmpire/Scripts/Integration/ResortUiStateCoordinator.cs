@@ -473,6 +473,9 @@ namespace ResortEmpire.Gameplay.Integration
             {
                 resultUiCanvasGroups.Clear();
                 var scene = SceneManager.GetActiveScene();
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+                var developerCanvasHost = FindSceneObject(DebugModePanel.CanvasHostName);
+#endif
                 foreach (var root in scene.GetRootGameObjects())
                 {
                     foreach (var canvas in root.GetComponentsInChildren<Canvas>(true))
@@ -480,14 +483,24 @@ namespace ResortEmpire.Gameplay.Integration
                         if (canvas.renderMode == RenderMode.WorldSpace || IsWaveCompleteCanvas(canvas.transform))
                             continue;
 
-                        var group = canvas.GetComponent<CanvasGroup>();
-                        if (group == null)
-                            group = canvas.gameObject.AddComponent<CanvasGroup>();
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+                        if (canvas.GetComponentInParent<DebugModePanel>(true) != null)
+                            continue;
 
-                        resultUiCanvasGroups.Add(new CanvasGroupState(group));
-                        group.alpha = 0f;
-                        group.interactable = false;
-                        group.blocksRaycasts = false;
+                        if (canvas.gameObject == developerCanvasHost)
+                        {
+                            // Keep the host available even when Developer Mode installs after scene setup.
+                            // Child canvases are handled independently by this loop.
+                            foreach (Transform child in canvas.transform)
+                            {
+                                if (!IsWaveCompleteCanvas(child) && !child.TryGetComponent<Canvas>(out _))
+                                    HideResultUi(child.gameObject);
+                            }
+                            continue;
+                        }
+#endif
+
+                        HideResultUi(canvas.gameObject);
                     }
                 }
                 resultUiHidden = true;
@@ -504,6 +517,17 @@ namespace ResortEmpire.Gameplay.Integration
             }
             resultUiCanvasGroups.Clear();
             resultUiHidden = false;
+        }
+
+        private void HideResultUi(GameObject target)
+        {
+            if (!target.TryGetComponent<CanvasGroup>(out var group))
+                group = target.AddComponent<CanvasGroup>();
+
+            resultUiCanvasGroups.Add(new CanvasGroupState(group));
+            group.alpha = 0f;
+            group.interactable = false;
+            group.blocksRaycasts = false;
         }
 
         private bool IsWaveCompleteCanvas(Transform target)
