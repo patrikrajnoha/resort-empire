@@ -32,6 +32,30 @@ namespace ResortEmpire.Gameplay.Tests
         }
 
         [Test]
+        public void TabletStartupRetriesTheSaveAndRestoresWithoutAdvancingTheLesson()
+        {
+            var config = EconomyTestFixtures.Config();
+            var slot = new TestProgressionPersistence();
+            using (var game = new ResortProgressionRuntime(config, slot))
+            {
+                Assert.That(game.TryMarkTutorialTabletStarted(), Is.False);
+                Assert.That(game.TryAdvanceTutorial(TutorialMilestone.Forecast), Is.True);
+                slot.FailWrites = true;
+                Assert.That(game.TryMarkTutorialTabletStarted(), Is.False);
+                Assert.That(game.TutorialTabletStarted, Is.True);
+                Assert.That(game.HasPendingTutorialSave, Is.True);
+                Assert.That(slot.Data.TutorialTabletStarted, Is.False);
+
+                slot.FailWrites = false;
+                Assert.That(game.TryAdvanceTutorial(game.Tutorial), Is.True);
+                Assert.That(game.HasPendingTutorialSave, Is.False);
+            }
+            using var restored = new ResortProgressionRuntime(config, slot);
+            Assert.That(restored.Tutorial, Is.EqualTo(TutorialMilestone.Forecast));
+            Assert.That(restored.TutorialTabletStarted, Is.True);
+        }
+
+        [Test]
         public void OnlyACommittedWorkerMoveAdvancesAndItCanHappenBeforeWelcome()
         {
             var slot = new TestProgressionPersistence();

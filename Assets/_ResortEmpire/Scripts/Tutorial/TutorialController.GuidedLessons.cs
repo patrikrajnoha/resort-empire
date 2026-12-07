@@ -47,7 +47,7 @@ namespace ResortEmpire.UI
 
             if (introductionStep == WorkerEffectStep)
             {
-                if (navigation != null && navigation.IsWaveForecastOpen) return true;
+                if (navigation != null && navigation.IsWorkerAllocationOpen) return true;
                 if (overlay.ShowSummerLesson(startTarget, WorkerEffectCopy, null, ReducedMotion))
                 {
                     introductionVisible = true;
@@ -64,6 +64,7 @@ namespace ResortEmpire.UI
             }
             if (navigation.IsWorkerAllocationOpen)
             {
+                SetWorkerMoveBackdrop(true);
                 HideIntroduction();
                 if (workerAllocation == null) workerAllocation = FindAnyObjectByType<WorkerAllocationPresenter>();
                 var focus = navigation.WorkerAllocationFocus ?? guidedWorkerSource;
@@ -74,6 +75,8 @@ namespace ResortEmpire.UI
                     HideCue();
                 return true;
             }
+
+            SetWorkerMoveBackdrop(false);
 
             if (!guidedWorkerSource.HasValue)
             {
@@ -133,8 +136,25 @@ namespace ResortEmpire.UI
             if (!needsIntroduction || introductionStep != WorkerStep || !CanShowIntroduction()) return;
             introductionStep = WorkerEffectStep;
             workerEffectVisibleTime = 0f;
-            HideIntroduction();
             HideCue();
+            if (navigation != null && navigation.IsWorkerAllocationOpen)
+                workerMoveSheetCloseAt = Time.unscaledTime + WorkerMoveSheetCloseDelay;
+        }
+
+        private void UpdateWorkerMoveSheet(float now)
+        {
+            if (workerMoveSheetCloseAt < 0f) return;
+
+            var sheetOpen = navigation != null && navigation.IsWorkerAllocationOpen;
+            if (sheetOpen && now < workerMoveSheetCloseAt) return;
+
+            workerMoveSheetCloseAt = -1f;
+            SetWorkerMoveBackdrop(false);
+            if (!sheetOpen) return;
+
+            if (workerAllocation == null) workerAllocation = FindAnyObjectByType<WorkerAllocationPresenter>();
+            if (workerAllocation != null && workerAllocation.TryGetComponent<ResortWindowView>(out var window))
+                window.Close();
         }
 
         private void FinishWorkerGuide()

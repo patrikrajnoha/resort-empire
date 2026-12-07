@@ -1060,6 +1060,10 @@ namespace ResortEmpire.Gameplay.Tests
                 yield return Touch(input.Device, TabletButton());
             }
             yield return WaitUntil(() => tablet.IsFullyOpen, "the LIVE indicator to open the tablet");
+            var tabletRect = ScreenRect(tablet.VisibleTablet, null);
+            Assert.That(tabletRect.xMin, Is.GreaterThan(ScreenRect(indicator, null).xMax));
+            Assert.That(tabletRect.yMax, Is.GreaterThan(ScreenRect(indicator, null).yMax));
+            Assert.That(TopHandler(Centre(TabletButton())), Is.SameAs(indicator.gameObject));
             Assert.That(GameObject.Find("Rio HUD Advice"), Is.Null);
             Assert.That(tablet.IsForecast, Is.False);
             Assert.That(game.CurrentPhase, Is.EqualTo(GamePhase.WAVE_ACTIVE));
@@ -1159,7 +1163,8 @@ namespace ResortEmpire.Gameplay.Tests
             var game = Gameplay();
             var resources = game.Resources;
             var savePath = SaveSlotStorage.GetSlotPath(root, 1);
-            var savedBefore = File.ReadAllText(savePath);
+            var savedBefore = JsonUtility.FromJson<ProgressionSaveData>(File.ReadAllText(savePath));
+            Assert.That(savedBefore.TutorialTabletStarted, Is.False);
             var start = UnityEngine.Object.FindObjectsByType<Button>(FindObjectsInactive.Include)
                 .Single(button => button.name == "StartWaveButton");
             Assert.That(start.gameObject.activeInHierarchy, Is.False);
@@ -1179,8 +1184,11 @@ namespace ResortEmpire.Gameplay.Tests
                 yield return null;
                 yield return Touch(touchscreen, forecastLabel.GetComponentInParent<Button>());
                 var tablet = SceneComponent<ResortEmpire.UI.ResponsiveEdgePanel>("WaveNeedsPanel");
+                Assert.That(GameObject.Find("TabletStartup"), Is.Not.Null);
                 yield return WaitUntil(() => tablet.IsFullyOpen, "the Forecast tablet to open");
                 var openedAt = Time.unscaledTime;
+                Assert.That(TopHandler(Centre(SceneComponent<Button>("RoomsCard"))), Is.Not.EqualTo(GameObject.Find("RoomsCard")));
+                yield return WaitUntil(() => GameObject.Find("TabletStartup") == null, "the tablet startup to finish");
                 var panel = AssertForecast(1, 36, (NeedType.Rooms, 12), (NeedType.Food, 12), (NeedType.Drinks, 12));
                 var navigation = UnityEngine.Object.FindAnyObjectByType<ResortUiStateCoordinator>();
                 var repeatedOpenEvents = 0;
@@ -1209,6 +1217,12 @@ namespace ResortEmpire.Gameplay.Tests
                 yield return WaitUntil(() => !tablet.gameObject.activeSelf, "the Forecast tablet to finish closing");
                 Assert.That(GameObject.Find("Tutorial Close Tablet Hand"), Is.Null);
                 Assert.That(GameObject.Find("Rio Close Tablet Advice"), Is.Null);
+
+                yield return Touch(touchscreen, TabletButton());
+                yield return WaitUntil(() => tablet.IsFullyOpen, "the Forecast tablet to reopen");
+                Assert.That(GameObject.Find("TabletStartup"), Is.Null);
+                yield return Touch(touchscreen, TabletButton());
+                yield return WaitUntil(() => !tablet.gameObject.activeSelf, "the reopened Forecast tablet to close");
             }
 
             Assert.That(GameObject.Find("WaveNeedsPanel"), Is.Null);
@@ -1222,7 +1236,9 @@ namespace ResortEmpire.Gameplay.Tests
             Assert.That(SceneComponent<Image>("Tutorial Worker Building Hand").raycastTarget, Is.False);
             Assert.That(game.Resources, Is.EqualTo(resources));
             Assert.That(game.CurrentPhase, Is.EqualTo(GamePhase.AWAITING_WAVE));
-            Assert.That(File.ReadAllText(savePath), Is.EqualTo(savedBefore));
+            var savedAfter = JsonUtility.FromJson<ProgressionSaveData>(File.ReadAllText(savePath));
+            savedBefore.TutorialTabletStarted = true;
+            Assert.That(JsonUtility.ToJson(savedAfter), Is.EqualTo(JsonUtility.ToJson(savedBefore)));
             Assert.That(game.TutorialWorkerPracticed, Is.False);
             Assert.That(start.gameObject.activeInHierarchy, Is.False);
             yield return TapSummerNext();
@@ -1243,6 +1259,7 @@ namespace ResortEmpire.Gameplay.Tests
             Tap(forecast);
             var tablet = SceneComponent<ResortEmpire.UI.ResponsiveEdgePanel>("WaveNeedsPanel");
             yield return WaitUntil(() => tablet.IsFullyOpen, "the Forecast tablet");
+            yield return WaitUntil(() => GameObject.Find("TabletStartup") == null, "the tablet startup to finish");
             var panel = tablet.VisibleTablet;
             var card = SceneComponent<Button>("RoomsCard");
             Assert.That(TabletShows(tablet, "0 Workers assigned"), Is.True);
@@ -1261,13 +1278,36 @@ namespace ResortEmpire.Gameplay.Tests
             Assert.That(card.GetComponentsInChildren<TextMeshProUGUI>().Any(label => label.text == "0 Workers assigned"), Is.True);
             Assert.That(SceneComponent<Button>("DrinksCard").GetComponentsInChildren<TextMeshProUGUI>()
                 .Any(label => label.text == "1 Worker assigned"), Is.True);
-            Tap(sheet.GetComponentsInChildren<Button>().Single(button => button.name == "CloseButton"));
-            yield return WaitUntil(() => !navigation.IsWorkerAllocationOpen, "return to Forecast");
+            yield return WaitUntil(() => !navigation.IsWorkerAllocationOpen, "the Worker sheet to close automatically");
+            Assert.That(navigation.IsWaveForecastOpen, Is.True);
             Assert.That(tablet.VisibleTablet, Is.SameAs(panel));
+            Assert.That(SummerLessonText("Summer Worker Advice"), Is.Empty);
             Tap(TabletButton());
             yield return WaitUntil(() => SummerLessonText("Summer Worker Advice").StartsWith("Moving Workers"),
                 "Summer to recognize the Forecast transfer");
             Assert.That(GameObject.Find("Tutorial Worker Building Hand"), Is.Null);
+            yield return WaitUntil(() => GameObject.Find("Start Wave Hand") != null, "the first wave cue after returning from Forecast");
+        }
+
+        [UnityTest]
+        public IEnumerator ContinueAfterSavedWorkerMoveOffersTheFirstWave()
+        {
+            var config = Economy();
+            Assert.That(MainMenuSaves.TryCreateNewGame(root, 1, config, out var error), Is.True, error);
+            using (var saved = new ResortProgressionRuntime(config, SaveSlotStorage.CreatePersistence(root, 1)))
+                Assert.That(saved.TryReassignWorker(BuildingId.Reception, BuildingId.BeachBar), Is.True);
+
+            Menu().Refresh();
+            Tap(Menu().ContinueButton);
+            yield return WaitForGameplay();
+
+            var game = Gameplay();
+            Assert.That(game.Tutorial, Is.EqualTo(TutorialMilestone.ReadyToStart));
+            Assert.That(game.CurrentWorkerAssignments.Any(worker => worker.BuildingId == BuildingId.BeachBar), Is.True);
+            yield return WaitUntil(() => GameObject.Find("Start Wave Hand") != null, "the wave cue from the saved Worker move");
+            Assert.That(GameObject.Find("Summer Worker Advice"), Is.Null);
+            yield return TapStartWave();
+            Assert.That(game.CurrentPhase, Is.EqualTo(GamePhase.WAVE_INCOMING));
         }
 
         [UnityTest]
@@ -1324,7 +1364,7 @@ namespace ResortEmpire.Gameplay.Tests
                 Assert.That(game.TutorialWorkerPracticed, Is.True);
                 Assert.That(game.CurrentWorkerAssignments.Any(item => item.BuildingId == alternate), Is.False);
                 Assert.That(SaveSlotStorage.CreateActivePersistence(root).Load().TutorialWorkerPracticed, Is.True);
-                Tap(close);
+                Assert.That(navigation.IsWorkerAllocationOpen, Is.False);
             }
 
             yield return WaitUntil(() => GameObject.Find("Start Wave Hand") != null, "the start cue after returning to the island");
@@ -1591,7 +1631,7 @@ namespace ResortEmpire.Gameplay.Tests
             Tap(forecastButton);
             yield return WaitUntil(() => tablet.IsFullyOpen, "the LIVE indicator to reopen the same tablet");
             Assert.That(TabletShows(tablet, "WAVE 4 PROGRESS"), Is.True);
-            Assert.That(TabletShows(tablet, "ACTIVE WAVE"), Is.True);
+            Assert.That(TabletShows(tablet, "ACTIVE WAVE"), Is.False);
         }
 
         [UnityTest]
@@ -1875,6 +1915,9 @@ namespace ResortEmpire.Gameplay.Tests
             Assert.That(sheet.GetComponentsInChildren<TextMeshProUGUI>().Any(label => label.text.Contains("speeds up")));
             Assert.That(game.Tutorial, Is.EqualTo(TutorialMilestone.ReadyToStart));
             Tap(sheet.GetComponentsInChildren<Button>().Single(button => button.name == "CloseButton"));
+            Assert.That(navigation.IsWorkerAllocationOpen, Is.False);
+            yield return WaitUntil(() => SummerLessonText("Summer Worker Advice").StartsWith("Moving Workers"),
+                "Summer's explanation after manually closing the Worker sheet");
             yield return WaitUntil(() => GameObject.Find("Start Wave Hand") != null, "the Start Wave hand after practice");
 
             Assert.That(game.Resources.Energy, Is.Zero);

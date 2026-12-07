@@ -21,6 +21,7 @@ namespace ResortEmpire.Gameplay.Progression
         public WaveResultData Result;
         public ActiveWaveCheckpoint ActiveWave;
         public TutorialMilestone Tutorial;
+        public bool TutorialTabletStarted;
         public bool TutorialWorkerPracticed;
         public IslandTutorialTip SeenIslandTutorialTips;
 
