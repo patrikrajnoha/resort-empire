@@ -4,14 +4,14 @@ using System.Collections.Generic;
 using ResortEmpire.Gameplay;
 using ResortEmpire.Gameplay.Integration;
 using ResortEmpire.Gameplay.Progression;
+using TMPro;
 using UnityEngine;
 using UnityEngine.UI;
 
 namespace ResortEmpire.UI
 {
     /// <summary>
-    /// Island art for building state: owned buildings show their level art. Eligible but
-    /// unpurchased areas remain visually empty; S1's Plus marker is their only entry point.
+    /// Island art for building state, including unpurchased construction plots.
     /// </summary>
     public sealed class ResortIslandPresenter : MonoBehaviour
     {
@@ -36,6 +36,8 @@ namespace ResortEmpire.UI
             [NonSerialized] public Image CompletionGlow;
             [NonSerialized] public Image CompletionSpark;
             [NonSerialized] public Vector3 RestScale;
+            [NonSerialized] public RectTransform LockedDecorations;
+            [NonSerialized] public TextMeshProUGUI UnlockNumber;
         }
 
         [SerializeField] private ResortGameplayBootstrap gameplay;
@@ -46,9 +48,12 @@ namespace ResortEmpire.UI
         [SerializeField] private Sprite upgradeHammerSprite;
         [SerializeField] private Sprite upgradeSparkSprite;
         [SerializeField] private ResponsiveEdgePanel tablet;
+        [SerializeField] private Sprite lockedPlotRoundSprite;
+        [SerializeField] private TMP_FontAsset lockedPlotFont;
 
         private string renderedProfile;
         private static Sprite glowSprite;
+        private static Sprite thoughtCloudSprite;
         private const float RevealTime = 1.75f;
         private const float EffectTime = 2.2f;
         private const float SmokeInterval = .27f;
@@ -101,8 +106,9 @@ namespace ResortEmpire.UI
                 if (visual == null) continue;
                 var previousLevel = visual.ObservedLevel;
                 visual.ObservedLevel = state.Level;
-                var sprite = state.IsOwned ? SpriteFor(state.BuildingId, debugLevel ?? state.Level) : null;
-                if (visual.Root != null) visual.Root.SetActive(state.IsOwned && sprite != null);
+                var sprite = state.IsOwned ? SpriteFor(state.BuildingId, debugLevel ?? state.Level) : visual.PlotSprite;
+                if (visual.Root != null) visual.Root.SetActive(sprite != null);
+                UpdateLockedPlot(visual, !state.IsOwned && !state.IsEligible, state.UnlockWave);
                 if (sprite == null) continue;
 
                 if (sameProfile && !debugLevel.HasValue && previousLevel > 0 && state.Level > previousLevel
@@ -110,8 +116,8 @@ namespace ResortEmpire.UI
                     && visual.Images.Length > 0 && visual.Images[0] != null)
                 {
                     StopUpgradeEffect(visual);
-                    ApplySprite(visual, SpriteFor(state.BuildingId, previousLevel));
-                    visual.UpgradeEffect = StartCoroutine(PlayUpgrade(visual, sprite));
+                    ApplySprite(visual, sprite);
+                    visual.UpgradeEffect = StartCoroutine(PlayUpgrade(visual));
                 }
                 else if (visual.UpgradeEffect == null || !sameProfile || debugLevel.HasValue || previousLevel != state.Level)
                 {
@@ -121,13 +127,128 @@ namespace ResortEmpire.UI
             }
         }
 
+        private void UpdateLockedPlot(BuildingVisual visual, bool locked, int unlockWave)
+        {
+            if (visual.PlotSprite == null || visual.Images == null || visual.Images.Length == 0 || visual.Images[0] == null) return;
+            if (visual.LockedDecorations == null && locked)
+            {
+                var parent = visual.Images[0].rectTransform;
+                var root = LearningUi.Rect(parent, "Locked Plot Decorations");
+                LearningUi.Fill(root);
+                var group = root.gameObject.AddComponent<CanvasGroup>();
+                group.interactable = false;
+                group.blocksRaycasts = false;
+                visual.LockedDecorations = root;
+
+                var size = parent.rect.width / 260f;
+                var center = Vector2.one * .5f;
+                var thought = LearningUi.Rect(root, "Locked Plot Thought Cloud");
+                LearningUi.Place(thought, new Vector2(.5f, .87f), center, 0, 0, 80 * size, 74 * size);
+                var cloud = GetThoughtCloudSprite();
+                Decoration(thought, "Cloud Shadow", cloud, new Color32(36, 57, 55, 55), center,
+                    0, -3 * size, 80 * size, 74 * size);
+                var face = Decoration(thought, "White Thought Cloud", cloud, Color.white, center,
+                    0, 0, 80 * size, 74 * size);
+
+                var amber = new Color32(177, 97, 34, 255);
+                var gold = new Color32(255, 192, 65, 255);
+                var lightGold = new Color32(255, 225, 133, 255);
+                var steel = new Color32(102, 125, 146, 255);
+                var silver = new Color32(221, 235, 243, 255);
+                var lockIcon = LearningUi.Rect(face, "Closed Lock");
+                LearningUi.Place(lockIcon, center, center, 0, 9 * size, 47 * size, 47 * size);
+                lockIcon.localScale = Vector3.one * .9f;
+                Decoration(lockIcon, "Shackle Outline", lockedPlotRoundSprite, steel, center,
+                    0, 8 * size, 28 * size, 25 * size);
+                Decoration(lockIcon, "Shackle", lockedPlotRoundSprite, silver, center,
+                    0, 9 * size, 23 * size, 21 * size);
+                Decoration(lockIcon, "Shackle Opening", lockedPlotRoundSprite, Color.white, center,
+                    0, 7 * size, 15 * size, 17 * size);
+                Decoration(lockIcon, "Lock Body Shadow", lockedPlotRoundSprite, amber, center,
+                    0, -9 * size, 44 * size, 31 * size);
+                var body = Decoration(lockIcon, "Lock Body", lockedPlotRoundSprite, gold, center,
+                    0, -7 * size, 42 * size, 28 * size);
+                Decoration(body, "Lock Shine", lockedPlotRoundSprite, lightGold, center,
+                    0, 10 * size, 29 * size, 3 * size);
+                visual.UnlockNumber = PlotText(body, "Unlock Number", 25 * size, -1 * size);
+            }
+            if (locked && visual.UnlockNumber != null) visual.UnlockNumber.SetText("{0}", unlockWave);
+            if (visual.LockedDecorations != null) visual.LockedDecorations.gameObject.SetActive(locked);
+        }
+
+        private static RectTransform Decoration(Transform parent, string name, Sprite sprite, Color color,
+            Vector2 anchor, float x, float y, float width, float height)
+        {
+            var rect = LearningUi.Rect(parent, name);
+            LearningUi.Place(rect, anchor, Vector2.one * .5f, x, y, width, height);
+            var image = rect.gameObject.AddComponent<Image>();
+            image.sprite = sprite;
+            image.color = color;
+            image.raycastTarget = false;
+            return rect;
+        }
+
+        private static Sprite GetThoughtCloudSprite()
+        {
+            if (thoughtCloudSprite != null) return thoughtCloudSprite;
+            const int width = 160;
+            const int height = 148;
+            // Overlapping ellipses make the cloud silhouette. The last two shapes are the thought dots.
+            var lobes = new[]
+            {
+                new Vector4(39, 43, 35, 23), new Vector4(20, 44, 18, 19),
+                new Vector4(37, 51, 22, 21), new Vector4(57, 47, 21, 21),
+                new Vector4(44, 13, 4.7f, 4.7f), new Vector4(37, 4.2f, 3.15f, 3.15f)
+            };
+            var pixels = new Color32[width * height];
+            for (var y = 0; y < height; y++)
+            for (var x = 0; x < width; x++)
+            {
+                var coverage = 0f;
+                foreach (var lobe in lobes)
+                {
+                    var dx = ((x + .5f) * .5f - lobe.x) / lobe.z;
+                    var dy = ((y + .5f) * .5f - lobe.y) / lobe.w;
+                    var distance = (1f - Mathf.Sqrt(dx * dx + dy * dy)) * Mathf.Min(lobe.z, lobe.w);
+                    coverage = Mathf.Max(coverage, Mathf.Clamp01(.5f + 2f * distance));
+                }
+                pixels[y * width + x] = new Color32(255, 255, 255, (byte)Mathf.RoundToInt(coverage * 255f));
+            }
+            var texture = new Texture2D(width, height, TextureFormat.RGBA32, false)
+            {
+                name = "Locked Plot Thought Cloud", hideFlags = HideFlags.DontSave,
+                filterMode = FilterMode.Bilinear, wrapMode = TextureWrapMode.Clamp
+            };
+            texture.SetPixels32(pixels);
+            texture.Apply(false, true);
+            thoughtCloudSprite = Sprite.Create(texture, new Rect(0, 0, width, height), Vector2.one * .5f,
+                100f, 0, SpriteMeshType.FullRect);
+            thoughtCloudSprite.name = texture.name;
+            thoughtCloudSprite.hideFlags = HideFlags.DontSave;
+            return thoughtCloudSprite;
+        }
+
+        private TextMeshProUGUI PlotText(RectTransform parent, string name, float size, float y)
+        {
+            var rect = LearningUi.Rect(parent, name);
+            LearningUi.Place(rect, Vector2.one * .5f, Vector2.one * .5f, 0, y, parent.rect.width * .84f, size * 1.25f);
+            var text = rect.gameObject.AddComponent<TextMeshProUGUI>();
+            if (lockedPlotFont != null) text.font = lockedPlotFont;
+            text.alignment = TextAlignmentOptions.Center;
+            text.textWrappingMode = TextWrappingModes.NoWrap;
+            text.fontSize = size;
+            text.color = LearningUi.Ink;
+            text.raycastTarget = false;
+            return text;
+        }
+
         private static void ApplySprite(BuildingVisual visual, Sprite sprite)
         {
             foreach (var image in visual.Images)
                 if (image != null) image.sprite = sprite;
         }
 
-        private IEnumerator PlayUpgrade(BuildingVisual visual, Sprite upgradedSprite)
+        private IEnumerator PlayUpgrade(BuildingVisual visual)
         {
             var image = visual.Images[0].rectTransform;
             if (visual.Smoke == null)
@@ -201,7 +322,6 @@ namespace ResortEmpire.UI
 
                 if (!revealed)
                 {
-                    ApplySprite(visual, upgradedSprite);
                     visual.Smoke.Clear();
                     visual.Hammer.gameObject.SetActive(false);
                     visual.ImpactSpark.gameObject.SetActive(false);

@@ -11,6 +11,12 @@ namespace ResortEmpire.UI {
         public GameObject PerfectStayBadge;
         public UnityEngine.UI.Button ClaimButton;
         public RewardItemView[] Rewards;
+        [Tooltip("One row per service that had guests, in building order.")]
+        public ServiceResultRowView[] Services;
+        [Tooltip("Recommendation for the next wave.")]
+        public TextMeshProUGUI Tip;
+        [Tooltip("Service icons in NeedType order: Rooms, Drinks, Food, Relax, Ocean View.")]
+        public Sprite[] NeedIcons;
         public UnityEvent ClaimRequested = new UnityEvent();
         bool claimPending;
         public void SetResults(string served, string satisfaction, string feedback, int stars, bool perfectStay) {

@@ -14,7 +14,7 @@ namespace ResortEmpire.UI
     /// S9 binding for one data-driven area: an eligible plot is purchased with Coins and arrives with
     /// its need and one assigned Worker. LATER keeps the plot purchasable from its island marker.
     /// </summary>
-    public sealed class AreaUnlockPresenter : MonoBehaviour
+    public sealed class AreaUnlockPresenter : MonoBehaviour, IAreaUnlockSelection
     {
         [Serializable]
         private sealed class AreaContent
@@ -37,10 +37,17 @@ namespace ResortEmpire.UI
         public UnityEvent<string> CommandFailed = new UnityEvent<string>();
 
         private BuildingId? offered;
+        private BuildingId? selectedArea;
         private Color affordableCost = Color.white;
         private bool closePending;
         internal BuildingId? OfferedBuilding => offered;
         internal RectTransform UnlockTarget => unlockButton != null ? (RectTransform)unlockButton.transform : null;
+
+        void IAreaUnlockSelection.SelectArea(BuildingId building)
+        {
+            selectedArea = building;
+            if (isActiveAndEnabled && gameplay != null) Render();
+        }
 
         private void Awake()
         {
@@ -67,6 +74,9 @@ namespace ResortEmpire.UI
 
         private void OnDisable()
         {
+            selectedArea = null;
+            offered = null;
+            closePending = false;
             FindAnyObjectByType<HomeIslandPresenter>()?.RefreshWaveStartAvailability();
             if (unlockButton != null) unlockButton.onClick.RemoveListener(Unlock);
             if (laterButton != null) laterButton.onClick.RemoveListener(Close);
@@ -80,10 +90,12 @@ namespace ResortEmpire.UI
 
         private void Render()
         {
+            closePending = false;
             offered = null;
             foreach (var building in gameplay.Buildings)
             {
-                if (!building.IsEligible || building.IsOwned) continue;
+                if (!building.IsEligible || building.IsOwned
+                    || (selectedArea.HasValue && building.BuildingId != selectedArea.Value)) continue;
                 var content = ContentFor(building.BuildingId);
                 if (content == null) continue;
                 offered = building.BuildingId;
@@ -101,6 +113,7 @@ namespace ResortEmpire.UI
                 if (unlockButton != null) unlockButton.interactable = affordable;
                 return;
             }
+            if (unlockButton != null) unlockButton.interactable = false;
             // Nothing left to unlock: close in play, but leave an F1 preview's static layout alone.
             closePending = gameplay.IsConfigured && gameplay.CurrentPhase == GamePhase.AWAITING_WAVE;
         }

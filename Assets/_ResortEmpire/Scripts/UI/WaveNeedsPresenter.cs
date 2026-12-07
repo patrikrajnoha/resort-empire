@@ -103,6 +103,7 @@ namespace ResortEmpire.UI
         [SerializeField] private UnityEngine.UI.Button ignoreRushButton;
 
         private WaveNeedStatusTracker tracker;
+        internal WaveProgressSnapshot IslandWaveProgress { get; private set; }
         internal bool HasTutorialQueueCue { get; private set; }
         internal bool IsLive => tabletMotion == null || !tabletMotion.IsForecast;
         internal NeedStatusSnapshot? TutorialWaitingService { get; private set; }
@@ -184,6 +185,7 @@ namespace ResortEmpire.UI
         private void OnDisable()
         {
             CloseEnergyVideo();
+            IslandWaveProgress = null;
             serviceLesson = null;
             HasTutorialQueueCue = false;
             TutorialWaitingService = null;
@@ -246,12 +248,14 @@ namespace ResortEmpire.UI
             }
             if (!IsLive)
             {
+                IslandWaveProgress = null;
                 if (gameplay != null && gameplay.CurrentPhase == GamePhase.AWAITING_WAVE)
                     RefreshForecast(gameplay.NextWaveForecast);
                 return;
             }
 
             var wave = Tracker.Capture(gameplay);
+            IslandWaveProgress = wave;
             if (wave == null)
             {
                 HasTutorialQueueCue = false;

@@ -5774,6 +5774,12 @@ MonoBehaviour:
   - {fileID: 865123060}
   poolWorkerMarker: {fileID: 820461583}
   bungalowsWorkerMarker: {fileID: 933468109}
+  indicatorWorkerIcon: {fileID: 21300000, guid: 970e29b9cbb243a594cf3d39e10a0d4f, type: 3}
+  indicatorCapacityIcon: {fileID: 21300000, guid: 8ef23bd8fd7040d5ac80d9bf367400dd, type: 3}
+  indicatorQueueIcon: {fileID: 21300000, guid: 63d91832f564c9d4a8671aedc02d8e5a, type: 3}
+  indicatorVacancyIcon: {fileID: 21300000, guid: 045c5b969f8956c4494f2869f07bd8b5, type: 3}
+  indicatorCapacityWarningIcon: {fileID: 21300000, guid: fc78d34e34e15a24b8e762cd6b75f011, type: 3}
+  indicatorRecoveryIcon: {fileID: 21300000, guid: 4bdb622db9af4bf589f305367e56cb56, type: 3}
   unlockAreaButton: {fileID: 865123059}
   unlockAreaMarker: {fileID: 2067310981}
   plots:
@@ -13422,6 +13428,8 @@ MonoBehaviour:
   upgradeHammerSprite: {fileID: 21300000, guid: 4f5b524439c74c55884c0b6bd92056a6, type: 3}
   upgradeSparkSprite: {fileID: 21300000, guid: 8f0bbb2a41e841a99abf93632c202ef8, type: 3}
   tablet: {fileID: 265104058}
+  lockedPlotRoundSprite: {fileID: 5001757994501424965, guid: 127ccb9a166b9424ba74ab4b84fa2c95, type: 3}
+  lockedPlotFont: {fileID: 11400000, guid: 9fabe6ca2703b25449141e653d26b9df, type: 2}
 --- !u!114 &1582132212
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -18167,6 +18175,11 @@ MonoBehaviour:
   barTalkingSwayWidth: 0.7
   barTalkingBounceHeight: 0.45
   barTalkingSpeed: 1.6
+  synchronizeWithService: 1
+  synchronizedTouristLimit: 12
+  hiddenOccupantLimit: 2
+  synchronizationInterval: 0.25
+  minimumVisitSeconds: 1.2
 --- !u!1 &3100000010
 GameObject:
   m_ObjectHideFlags: 0
