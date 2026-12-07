@@ -46,6 +46,7 @@ namespace ResortEmpire.UI
         [SerializeField] private Sprite indicatorQueueIcon;
         [SerializeField] private Sprite indicatorVacancyIcon;
         [SerializeField] private Sprite indicatorCapacityWarningIcon;
+        [SerializeField] private Sprite indicatorRecoveryIcon;
         [SerializeField] private Button unlockAreaButton;
         [SerializeField] private WorldAnchoredUiMarker unlockAreaMarker;
         [SerializeField] private PlotMarkerTarget[] plots;
@@ -74,12 +75,14 @@ namespace ResortEmpire.UI
             public TextMeshProUGUI WorkerCount;
             public Image ServiceIcon;
             public Image CapacityWarning;
+            public Image Recovery;
             public TextMeshProUGUI Service;
             public int Workers = -1;
             public int Occupied = -1;
             public int Capacity = -1;
             public int Waiting = -1;
             public bool CapacityBottleneck;
+            public bool Recovering;
             public Color TintFrom;
             public Color TintTo;
             public Color CurrentTint;
@@ -417,6 +420,11 @@ namespace ResortEmpire.UI
                 var capacityWarning = CreateIndicatorIcon(marker, "Capacity Bottleneck Icon",
                     indicatorCapacityWarningIcon, new Vector2(.78f, .8f), 0, 0, 23);
                 capacityWarning.canvasRenderer.SetAlpha(0f);
+                var recovery = CreateIndicatorIcon(marker, "Queue Recovering Icon",
+                    indicatorRecoveryIcon, new Vector2(.78f, .8f), 0, 0, 21);
+                recovery.rectTransform.localRotation = Quaternion.Euler(0f, 0f, -90f);
+                recovery.color = LearningUi.Lagoon;
+                recovery.canvasRenderer.SetAlpha(0f);
 
                 buildingIndicators.Add(building, new BuildingIndicator
                 {
@@ -426,7 +434,7 @@ namespace ResortEmpire.UI
                     IdleAutoSize = label.enableAutoSizing, IdleFontSize = label.fontSize,
                     IdleMinSize = label.fontSizeMin, IdleMaxSize = label.fontSizeMax,
                     WorkerIcon = workerIcon, VacancyIcon = vacancy, WorkerCount = count,
-                    ServiceIcon = serviceIcon, CapacityWarning = capacityWarning, Service = service
+                    ServiceIcon = serviceIcon, CapacityWarning = capacityWarning, Recovery = recovery, Service = service
                 });
                 label.raycastTarget = false;
             }
@@ -441,6 +449,7 @@ namespace ResortEmpire.UI
                 indicatorQueueIcon = FindPanelIcon(FindAnyObjectByType<WaveResultsPresenter>(FindObjectsInactive.Include), "WarningIcon");
             if (indicatorVacancyIcon == null)
                 indicatorVacancyIcon = FindPanelIcon(FindAnyObjectByType<WorkerAllocationPresenter>(FindObjectsInactive.Include), "CloseButton");
+            if (indicatorRecoveryIcon == null) indicatorRecoveryIcon = FindPanelIcon(buildingInfo, "CapacityArrow");
         }
 
         private static Sprite FindPanelIcon(Component panel, string iconName)
@@ -520,6 +529,12 @@ namespace ResortEmpire.UI
                 {
                     view.CapacityBottleneck = capacityBottleneck;
                     UpdateIndicatorBadge(view.CapacityWarning, capacityBottleneck, immediate);
+                }
+                var recovering = need?.Status == NeedServiceStatus.RECOVERING;
+                if (immediate || recovering != view.Recovering)
+                {
+                    view.Recovering = recovering;
+                    UpdateIndicatorBadge(view.Recovery, recovering, immediate);
                 }
                 if (view.Occupied != occupied || view.Capacity != capacity)
                 {

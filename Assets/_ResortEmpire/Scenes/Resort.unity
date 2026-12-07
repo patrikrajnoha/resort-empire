@@ -5779,6 +5779,7 @@ MonoBehaviour:
   indicatorQueueIcon: {fileID: 21300000, guid: 63d91832f564c9d4a8671aedc02d8e5a, type: 3}
   indicatorVacancyIcon: {fileID: 21300000, guid: 045c5b969f8956c4494f2869f07bd8b5, type: 3}
   indicatorCapacityWarningIcon: {fileID: 21300000, guid: fc78d34e34e15a24b8e762cd6b75f011, type: 3}
+  indicatorRecoveryIcon: {fileID: 21300000, guid: 4bdb622db9af4bf589f305367e56cb56, type: 3}
   unlockAreaButton: {fileID: 865123059}
   unlockAreaMarker: {fileID: 2067310981}
   plots:
