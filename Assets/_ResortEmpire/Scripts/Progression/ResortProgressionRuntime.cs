@@ -25,6 +25,8 @@ namespace ResortEmpire.Gameplay.Progression
         private bool practicedDuringWave;
         private WaveDefinition activeDefinition;
         private bool executing;
+        private Guid energyRewardAttempt;
+        private double energyVideoRemaining;
 
         public ResortProgressionRuntime(ProgressionConfig config, IProgressionPersistence persistence)
         {
@@ -103,6 +105,9 @@ namespace ResortEmpire.Gameplay.Progression
         public int TotalWaves => config.BaseDemand.Length;
         public int NextRegularWaveId => ClaimedWaves < TotalWaves ? ClaimedWaves + 1 : 0;
         public int EnergyBoostCost => config.EnergyBoostCost;
+        public int OptionalEnergyReward => config.OptionalEnergyReward;
+        public double OptionalEnergyVideoSeconds => config.OptionalEnergyVideoSeconds;
+        public bool IsEnergyVideoOpen => energyRewardAttempt != Guid.Empty;
         public string LastCommandError { get; private set; }
         public string PersistenceDiagnostic { get; private set; }
         public string NotificationDiagnostic { get; private set; }
@@ -315,6 +320,75 @@ namespace ResortEmpire.Gameplay.Progression
                 ? "Speed Up needs " + config.EnergyBoostCost + " Energy."
                 : null;
         }
+
+        public string OptionalEnergyRestriction(BuildingId buildingId)
+        {
+            if (Resources.Energy >= config.EnergyBoostCost) return "You already have enough Energy for a boost.";
+            return Waves.ServiceBoostRestriction(buildingId);
+        }
+
+        public bool TryStartEnergyVideo(BuildingId buildingId, out Guid attempt)
+        {
+            attempt = Guid.Empty;
+            if (!Execute(() =>
+            {
+                if (IsEnergyVideoOpen) return Reject("An Energy video is already open.");
+                var restriction = OptionalEnergyRestriction(buildingId);
+                if (restriction != null) return Reject(restriction);
+                energyRewardAttempt = Guid.NewGuid();
+                energyVideoRemaining = config.OptionalEnergyVideoSeconds;
+                return true;
+            })) return false;
+
+            attempt = energyRewardAttempt;
+            return true;
+        }
+
+        public double? EnergyVideoRemaining(Guid attempt) =>
+            attempt != Guid.Empty && attempt == energyRewardAttempt ? energyVideoRemaining : (double?)null;
+
+        public void AdvanceEnergyVideo(double elapsedSeconds)
+        {
+            if (IsEnergyVideoOpen && ProgressionConfig.Finite(elapsedSeconds) && elapsedSeconds > 0d)
+                energyVideoRemaining = Math.Max(0d, energyVideoRemaining - elapsedSeconds);
+        }
+
+        public void CancelEnergyVideo(Guid attempt)
+        {
+            if (attempt == energyRewardAttempt) CancelEnergyVideo();
+        }
+
+        public void CancelEnergyVideo()
+        {
+            energyRewardAttempt = Guid.Empty;
+            energyVideoRemaining = 0d;
+        }
+
+        public bool TryClaimEnergyVideo(Guid attempt) => Execute(() =>
+        {
+            if (!EnergyVideoRemaining(attempt).HasValue || State.CurrentState != GamePhase.WAVE_ACTIVE)
+                return Reject("This Energy video is no longer available.");
+            if (energyVideoRemaining > 0d) return Reject("Finish the video before claiming Energy.");
+            if (Resources.Energy >= config.EnergyBoostCost)
+                return Reject("You already have enough Energy for a boost.");
+            if (!Waves.IsConfigurationStable) return Reject(Waves.ConfigurationDiagnostic);
+
+            var before = Resources;
+            var reserved = calculator.MaximumRemainingRewards(TotalWaves - ClaimedWaves);
+            if (!ResourceManager.TryCalculate(before, 0, config.OptionalEnergyReward, 0, out var updated)
+                || updated.Energy > int.MaxValue - reserved.Energy)
+                return Reject("The Energy balance is full.");
+
+            var next = CaptureCheckpoint();
+            next.Energy = updated.Energy;
+            if (!SaveActiveWave(next, Waves.CaptureActiveWave())) return false;
+
+            CancelEnergyVideo();
+            resources.Apply(updated);
+            Publish(ResourcesChanged, updated);
+            PublishTransaction(ProgressionTransactionKind.OptionalEnergyEarned, Waves.CurrentWaveId, null, before);
+            return true;
+        });
 
         public bool TryUseEnergyBoost(BuildingId buildingId, string dismissRushId = null) => Execute(() =>
         {

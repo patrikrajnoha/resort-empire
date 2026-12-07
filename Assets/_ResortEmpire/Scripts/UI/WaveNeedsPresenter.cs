@@ -6,6 +6,7 @@ using ResortEmpire.Gameplay.Progression;
 using TMPro;
 using UnityEngine;
 using UnityEngine.Events;
+using UnityEngine.InputSystem;
 using UnityEngine.Serialization;
 using UnityEngine.UI;
 
@@ -125,6 +126,9 @@ namespace ResortEmpire.UI
         private float feedbackRemaining;
         private float feedbackShown;
         private NeedFeedbackKind feedbackKind;
+        private EnergyVideoOverlay energyVideo;
+        private Guid energyVideoAttempt;
+        private string energyVideoError;
 
         private WaveNeedStatusTracker Tracker
         {
@@ -180,6 +184,7 @@ namespace ResortEmpire.UI
 
         private void OnDisable()
         {
+            CloseEnergyVideo();
             IslandWaveProgress = null;
             serviceLesson = null;
             HasTutorialQueueCue = false;
@@ -200,8 +205,11 @@ namespace ResortEmpire.UI
             if (tabletMotion != null) tabletMotion.ModeChanged -= HandleModeChanged;
         }
 
+        private void OnDestroy() => energyVideo?.Destroy();
+
         private void Update()
         {
+            UpdateEnergyVideo();
             UpdateFeedback();
             if (Time.unscaledTime < nextRefresh) return;
             Refresh();
@@ -216,6 +224,7 @@ namespace ResortEmpire.UI
 
         private void HandleModeChanged()
         {
+            if (!IsLive) CloseEnergyVideo();
             scrollToTop = true;
             HideFeedback();
             Refresh();
@@ -424,21 +433,77 @@ namespace ResortEmpire.UI
 
             var cost = gameplay.EnergyBoostCost;
             var availability = gameplay.GetEnergyBoostAvailability(need.BuildingId);
-            card.SpeedUpButton.interactable = availability.Succeeded;
+            var canEarnEnergy = !availability.Succeeded && gameplay.CanEarnEnergyForBoost(need.BuildingId);
+            card.SpeedUpButton.interactable = availability.Succeeded || canEarnEnergy;
             SetText(card.SpeedUpLabel, availability.Succeeded
                 ? card.BoostFailure ?? ("Boost\n" + cost + " Energy")
-                : "Need " + cost + "\nEnergy");
+                : canEarnEnergy ? "Earn\nEnergy" : "Need " + cost + "\nEnergy");
         }
 
         private void UseEnergyForCard(NeedCard card)
         {
             if (gameplay == null) return;
             var building = BuildingNeedMapping.GetBuildingId(card.Need);
-            if (!gameplay.GetEnergyBoostAvailability(building).Succeeded) return;
+            if (!gameplay.GetEnergyBoostAvailability(building).Succeeded)
+            {
+                if (gameplay.CanEarnEnergyForBoost(building)) OpenEnergyVideo(building);
+                return;
+            }
 
             var result = gameplay.TryUseEnergyBoost(building);
             card.BoostFailure = result.Status == ResortGameplayCommandStatus.Unavailable ? "Save failed\nRetry" : null;
             Refresh();
+        }
+
+        private void OpenEnergyVideo(BuildingId building)
+        {
+            if (energyVideoAttempt != Guid.Empty) return;
+            if (energyVideo == null)
+            {
+                var canvas = GetComponentInParent<Canvas>()?.rootCanvas;
+                var ui = FindAnyObjectByType<LearningUi>(FindObjectsInactive.Include);
+                if (canvas == null || ui == null) return;
+                energyVideo = new EnergyVideoOverlay(canvas, ui, ClaimEnergyVideo, CloseEnergyVideo);
+            }
+
+            var result = gameplay.TryStartEnergyVideo(building, out energyVideoAttempt);
+            if (result.Succeeded)
+                energyVideo.Show(gameplay.OptionalEnergyReward, gameplay.OptionalEnergyVideoSeconds);
+        }
+
+        private void UpdateEnergyVideo()
+        {
+            if (energyVideoAttempt == Guid.Empty) return;
+            var remaining = gameplay != null ? gameplay.EnergyVideoRemaining(energyVideoAttempt) : null;
+            if (!remaining.HasValue || Keyboard.current?.escapeKey.wasPressedThisFrame == true)
+            {
+                CloseEnergyVideo();
+                return;
+            }
+            energyVideo.Refresh(remaining.Value, gameplay.OptionalEnergyVideoSeconds, energyVideoError);
+        }
+
+        private void ClaimEnergyVideo()
+        {
+            if (energyVideoAttempt == Guid.Empty || gameplay == null) return;
+            var result = gameplay.TryClaimEnergyVideo(energyVideoAttempt);
+            if (result.Succeeded)
+            {
+                CloseEnergyVideo();
+                Refresh();
+            }
+            else energyVideoError = result.Status == ResortGameplayCommandStatus.Unavailable
+                ? "Couldn't save the reward. Try again."
+                : result.Message;
+        }
+
+        private void CloseEnergyVideo()
+        {
+            if (energyVideoAttempt != Guid.Empty && gameplay != null)
+                gameplay.CancelEnergyVideo(energyVideoAttempt);
+            energyVideoAttempt = Guid.Empty;
+            energyVideoError = null;
+            energyVideo?.Hide();
         }
 
         private static NeedStatusSnapshot? Find(WaveProgressSnapshot wave, NeedType need)
@@ -646,8 +711,9 @@ namespace ResortEmpire.UI
             if (energyBoostButton != null)
             {
                 energyBoostButton.gameObject.SetActive(!used);
-                energyBoostButton.interactable = availability.Succeeded;
-                SetText(rushBoostLabel, (needsEnergy ? "Need " : "Boost · ") + cost + " Energy");
+                var canEarnEnergy = needsEnergy && gameplay.CanEarnEnergyForBoost(rush.BuildingId);
+                energyBoostButton.interactable = availability.Succeeded || canEarnEnergy;
+                SetText(rushBoostLabel, canEarnEnergy ? "Earn Energy" : (needsEnergy ? "Need " : "Boost · ") + cost + " Energy");
             }
             if (moveWorkerButton != null) moveWorkerButton.interactable = navigation != null;
             var feedback = rushActionMessage;
@@ -673,6 +739,11 @@ namespace ResortEmpire.UI
         {
             var rush = gameplay == null ? default : gameplay.CurrentSuddenRush;
             if (!rush.IsVisible) return;
+            if (gameplay.CanEarnEnergyForBoost(rush.BuildingId))
+            {
+                OpenEnergyVideo(rush.BuildingId);
+                return;
+            }
             var result = gameplay.TryUseEnergyBoost(rush.BuildingId, rush.EventId);
             if (!result.Succeeded) rushActionMessage = result.Message;
             Refresh();

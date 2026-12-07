@@ -6,6 +6,7 @@ namespace ResortEmpire.Gameplay.Progression
         BuildingUpgraded,
         EnergyBoostUsed,
         WaveRewardClaimed,
+        OptionalEnergyEarned,
     }
 
     /// <summary>A completed economy action, including the actual wallet change.</summary>

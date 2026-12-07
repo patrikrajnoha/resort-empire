@@ -39,6 +39,8 @@ namespace ResortEmpire.Gameplay.Progression
         public int EnergyBoostCost = 3;
         public double EnergyBoostTimeReduction = 0.5d;
         public double EnergyBoostDuration = 15d;
+        public int OptionalEnergyReward = 3;
+        public double OptionalEnergyVideoSeconds = 5d;
 
         public WaveSimulationConfig SimulationConfig =>
             new WaveSimulationConfig(IncomingDuration, UtilizationStaffed, UtilizationEmpty);
@@ -68,6 +70,8 @@ namespace ResortEmpire.Gameplay.Progression
             Require(InitialCoins >= 0 && InitialEnergy >= 0 && InitialResortValue >= 0, "Negative initial resources.");
             Require(EnergyBoostCost > 0 && EnergyBoostTimeReduction > 0d && EnergyBoostTimeReduction < 1d
                 && Finite(EnergyBoostDuration) && EnergyBoostDuration > 0d, "Invalid Energy boost configuration.");
+            Require(OptionalEnergyReward > 0 && Finite(OptionalEnergyVideoSeconds) && OptionalEnergyVideoSeconds > 0d,
+                "Invalid optional Energy reward configuration.");
             Require(Capacities != null && Capacities.Length == 3, "Three capacity levels are required.");
             Require(UpgradeCosts != null && UpgradeCosts.Length == 2, "Two upgrade prices are required.");
             Require(PurchaseCosts != null && PurchaseCosts.Length == 5 && UnlockWaves != null && UnlockWaves.Length == 5
