@@ -39,6 +39,7 @@ namespace ResortEmpire.Gameplay.Integration
         private string configurationDiagnostic;
         private bool runtimeInitialized;
         private ResortProgressionRuntime progression;
+        private GameplayAnalytics analytics;
         private IProgressionPersistence progressionPersistence;
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
         private int debugPresetWave;
@@ -281,7 +282,9 @@ namespace ResortEmpire.Gameplay.Integration
         /// <summary>Also supports deterministic manual stepping in integration tests.</summary>
         public void AdvanceSimulation(double deltaSeconds)
         {
-            if (IsConfigured && !applicationSuspended) waveManager.Advance(deltaSeconds);
+            if (!IsConfigured || applicationSuspended) return;
+            waveManager.Advance(deltaSeconds);
+            analytics?.Sample();
         }
 
         private void OnApplicationPause(bool paused)
@@ -366,6 +369,12 @@ namespace ResortEmpire.Gameplay.Integration
             progression.BuildingsChanged += HandleBuildingsChanged;
             progression.WaveResultReady += HandleWaveResultReady;
             progression.WorkerAssignmentChanged += HandleWorkerAssignmentChanged;
+            var debugSession = false;
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+            debugSession = IsDebugSession;
+#endif
+            if (persistence is JsonFileProgressionPersistence || debugSession)
+                analytics = new GameplayAnalytics(next, ResortSaveLocation.Root, debugSession);
         }
 
         /// <summary>Rebinds the canonical runtime to a selected persistence slot between gameplay sessions.</summary>
@@ -721,6 +730,8 @@ namespace ResortEmpire.Gameplay.Integration
             IsAwaitingWaveResume = false;
             pausedByApplication = false;
             progressionPersistence = null;
+            analytics?.Dispose();
+            analytics = null;
             if (progression != null)
             {
                 progression.ResourcesChanged -= HandleResourcesChanged;
