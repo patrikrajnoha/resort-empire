@@ -15,6 +15,7 @@ namespace ResortEmpire.Gameplay.Integration
         private readonly WaveManager waves;
         private readonly GameplayAnalyticsJournal journal;
         private readonly string sessionId = Guid.NewGuid().ToString("N");
+        private readonly long sessionStartedUtcTicks = DateTime.UtcNow.Ticks;
         private readonly bool debugSession;
         private double nextSampleAt;
         private int sequence;
@@ -153,6 +154,7 @@ namespace ResortEmpire.Gameplay.Integration
             }
             record.kind = kind;
             record.sessionId = sessionId;
+            record.sessionStartedUtcTicks = sessionStartedUtcTicks;
             record.playthroughId = progression.ProfileId;
             record.debugSession = debugSession;
             record.sequence = ++sequence;
@@ -187,6 +189,7 @@ namespace ResortEmpire.Gameplay.Integration
             public int schemaVersion = 1;
             public string kind;
             public string sessionId;
+            public long sessionStartedUtcTicks;
             public string playthroughId;
             public bool debugSession;
             public int sequence;

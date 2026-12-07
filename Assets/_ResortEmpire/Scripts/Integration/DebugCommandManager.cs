@@ -34,6 +34,8 @@ namespace ResortEmpire.Gameplay.Integration
             Register("set_wave", "<1-8>", "Open a temporary QA preset before the selected wave.", SetWave, 1);
             Register("complete_wave", "[on_resume]", "Simulate the current wave to its result.", CompleteWave);
             Register("wave_report", "[copy]", "Show the last QA wave result or copy it as JSON.", WaveReport);
+            Register("export_metrics", "", "Export completed-wave and service metrics as CSV.",
+                _ => GameplayMetricsExport.Export(ResortSaveLocation.Root), 0);
             Register("set_workers_max", "", "Check the current staffing limit.", _ => InSession(() =>
                 ResortGameplayCommandResult.Success(
                     $"All {game.CurrentWorkerAssignments.Count} available workers are assigned. One owned building remains vacant.")), 0);
