@@ -14,6 +14,7 @@ namespace ResortEmpire.Gameplay.Integration
     {
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
         public const bool IsAvailable = true;
+        internal const string CanvasHostName = "GameUI";
         public GameObject panel;
         public GameObject modalOverlay;
         public TMP_InputField input;
@@ -47,7 +48,7 @@ namespace ResortEmpire.Gameplay.Integration
 
         private static void Install(Scene scene, LoadSceneMode mode)
         {
-            var canvas = GameObject.Find("GameUI");
+            var canvas = GameObject.Find(CanvasHostName);
             if (canvas == null || canvas.scene != scene || canvas.GetComponentInChildren<DebugModePanel>(true) != null) return;
             var prefab = Resources.Load<GameObject>("DebugModePanel");
             if (canvas != null && prefab != null)
