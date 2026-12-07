@@ -22,6 +22,7 @@ namespace ResortEmpire.UI
         {
             public BuildingId Building;
             public Transform Plot;
+            [NonSerialized] public Button Button;
         }
 
         [SerializeField] private ResortGameplayBootstrap gameplay;
@@ -77,7 +78,16 @@ namespace ResortEmpire.UI
         public RectTransform StartWaveTarget => startWaveButton == null ? null : (RectTransform)startWaveButton.transform;
         internal Vector3 StartWaveRestScale => waveButtonPulseAt >= 0f || waveButtonEntranceAt >= 0f
             ? waveButtonRestScale : StartWaveTarget != null ? StartWaveTarget.localScale : Vector3.one;
-        internal RectTransform AreaMarkerTarget => unlockAreaButton == null ? null : (RectTransform)unlockAreaButton.transform;
+        internal RectTransform AreaMarkerTarget
+        {
+            get
+            {
+                foreach (var plot in plots ?? Array.Empty<PlotMarkerTarget>())
+                    if (plot != null && plot.Building == AvailableArea)
+                        return plot.Button?.transform as RectTransform;
+                return null;
+            }
+        }
         internal BuildingId? AvailableArea { get; private set; }
 
         public RectTransform WorkerMarker(BuildingId building)
@@ -114,7 +124,7 @@ namespace ResortEmpire.UI
                 buildingInfo.Closed += RefreshStartWaveVisibility;
             }
             if (startWaveButton != null) startWaveButton.onClick.AddListener(StartWave);
-            if (unlockAreaButton != null) unlockAreaButton.onClick.AddListener(OpenAreaUnlock);
+            InitializePlotMarkers();
             BindBuildingMarker(WorkerMarker(BuildingId.Reception)?.GetComponent<Button>(), BuildingId.Reception);
             BindBuildingMarker(WorkerMarker(BuildingId.Restaurant)?.GetComponent<Button>(), BuildingId.Restaurant);
             BindBuildingMarker(WorkerMarker(BuildingId.BeachBar)?.GetComponent<Button>(), BuildingId.BeachBar);
@@ -150,7 +160,6 @@ namespace ResortEmpire.UI
                 buildingInfo.Closed -= RefreshStartWaveVisibility;
             }
             if (startWaveButton != null) startWaveButton.onClick.RemoveListener(StartWave);
-            if (unlockAreaButton != null) unlockAreaButton.onClick.RemoveListener(OpenAreaUnlock);
             foreach (var binding in buildingMarkerBindings)
                 if (binding.Button != null) binding.Button.onClick.RemoveListener(binding.Open);
             buildingMarkerBindings.Clear();
@@ -190,12 +199,7 @@ namespace ResortEmpire.UI
             if (bungalowsWorkerMarker != null)
                 bungalowsWorkerMarker.gameObject.SetActive(IsOwned(BuildingId.Bungalows));
 
-            var offer = phase == GamePhase.AWAITING_WAVE ? FindEligiblePlot() : null;
-            AvailableArea = offer?.Building;
-            var plot = offer?.Plot;
-            if (unlockAreaButton != null) unlockAreaButton.gameObject.SetActive(plot != null);
-            if (plot != null && unlockAreaMarker != null && unlockAreaMarker.worldTarget != plot)
-                unlockAreaMarker.Configure(plot, unlockAreaMarker.worldCamera, unlockAreaMarker.targetCanvas, unlockAreaMarker.worldOffset);
+            RefreshPlotMarkers(phase);
         }
 
         private void BindHudHelp()
@@ -271,15 +275,47 @@ namespace ResortEmpire.UI
                 : "LIVE: " + ResortUiText.Number(served) + "/" + ResortUiText.Number(total) + " SERVED";
         }
 
-        private PlotMarkerTarget FindEligiblePlot()
+        private void InitializePlotMarkers()
         {
-            foreach (var building in gameplay.Buildings)
+            if (unlockAreaButton == null || unlockAreaMarker == null) return;
+            var useOriginal = true;
+            foreach (var plot in plots ?? Array.Empty<PlotMarkerTarget>())
             {
-                if (!building.IsEligible || building.IsOwned) continue;
-                foreach (var plot in plots)
-                    if (plot != null && plot.Building == building.BuildingId) return plot;
+                if (plot == null || plot.Plot == null) continue;
+                if (plot.Button == null)
+                {
+                    plot.Button = useOriginal ? unlockAreaButton : Instantiate(unlockAreaButton, unlockAreaButton.transform.parent);
+                    plot.Button.name = plot.Building + " Purchase Marker";
+                    var marker = plot.Button.GetComponent<WorldAnchoredUiMarker>();
+                    marker.Configure(plot.Plot, unlockAreaMarker.worldCamera, unlockAreaMarker.targetCanvas, unlockAreaMarker.worldOffset);
+                    plot.Button.onClick.AddListener(() =>
+                    {
+                        if (isActiveAndEnabled) navigation?.OpenAreaUnlock(plot.Building);
+                    });
+                }
+                useOriginal = false;
             }
-            return null;
+        }
+
+        private void RefreshPlotMarkers(GamePhase phase)
+        {
+            AvailableArea = null;
+            foreach (var plot in plots ?? Array.Empty<PlotMarkerTarget>())
+            {
+                if (plot?.Button == null) continue;
+                var show = false;
+                if (phase == GamePhase.AWAITING_WAVE)
+                {
+                    foreach (var building in gameplay.Buildings)
+                        if (building.BuildingId == plot.Building && building.IsEligible && !building.IsOwned)
+                        {
+                            show = true;
+                            break;
+                        }
+                }
+                plot.Button.gameObject.SetActive(show);
+                if (show) AvailableArea ??= plot.Building;
+            }
         }
 
         private bool IsOwned(BuildingId buildingId)
@@ -501,11 +537,6 @@ namespace ResortEmpire.UI
         {
             if (buildingSelection == null) buildingSelection = FindAnyObjectByType<BuildingSelectionController>();
             buildingSelection?.TapBuilding(building);
-        }
-
-        private void OpenAreaUnlock()
-        {
-            if (navigation != null) navigation.OpenAreaUnlock();
         }
 
         private static void SetText(TextMeshProUGUI label, string value)

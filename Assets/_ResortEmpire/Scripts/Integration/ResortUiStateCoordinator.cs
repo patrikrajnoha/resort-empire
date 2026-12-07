@@ -8,6 +8,11 @@ using System.Collections;
 
 namespace ResortEmpire.Gameplay.Integration
 {
+    public interface IAreaUnlockSelection
+    {
+        void SelectArea(BuildingId building);
+    }
+
     /// <summary>
     /// Phase-driven window navigation for the Prototype loop: S2 during a wave, S4 for an
     /// unclaimed result, S5 after claiming. S3 and S9 are player-opened modals that close
@@ -242,13 +247,17 @@ namespace ResortEmpire.Gameplay.Integration
         }
 
         /// <summary>Opens S9 between waves when an eligible building is not yet owned.</summary>
-        public bool OpenAreaUnlock()
+        public bool OpenAreaUnlock(BuildingId? target = null)
         {
+            var area = FindEligibleArea(target);
             if (IsPreviewOverrideActive || areaUnlockWindow == null || CurrentPhase != GamePhase.AWAITING_WAVE
-                || !FindEligibleArea().HasValue)
+                || !area.HasValue)
                 return false;
+            if (areaUnlockWindow.TryGetComponent<IAreaUnlockSelection>(out var presenter))
+                presenter.SelectArea(area.Value);
 
             HideForecast();
+            announcedAreas.Add(area.Value);
             areaUnlockWindow.SetActive(true);
             return true;
         }
@@ -400,9 +409,16 @@ namespace ResortEmpire.Gameplay.Integration
             }
 
             // A newly eligible area is announced once per session; Later keeps the plot purchasable.
-            var area = FindEligibleArea();
-            if (area.HasValue && announcedAreas.Add(area.Value))
-                SetActive(areaUnlockWindow, true);
+            if (!IsAreaUnlockOpen && gameplayFacade != null)
+            {
+                foreach (var building in gameplayFacade.Buildings)
+                {
+                    if (!building.IsEligible || building.IsOwned || announcedAreas.Contains(building.BuildingId))
+                        continue;
+                    OpenAreaUnlock(building.BuildingId);
+                    break;
+                }
+            }
         }
 
         private void ApplyTabletPhase(GamePhase phase, bool showLive)
@@ -437,14 +453,15 @@ namespace ResortEmpire.Gameplay.Integration
             waveNeedsEdgePanel.SetForecastMode(false);
         }
 
-        private BuildingId? FindEligibleArea()
+        private BuildingId? FindEligibleArea(BuildingId? target)
         {
             if (gameplayFacade == null)
                 return null;
 
             foreach (var building in gameplayFacade.Buildings)
             {
-                if (building.IsEligible && !building.IsOwned)
+                if (building.IsEligible && !building.IsOwned
+                    && (!target.HasValue || building.BuildingId == target.Value))
                     return building.BuildingId;
             }
             return null;
