@@ -2322,6 +2322,7 @@ namespace ResortEmpire.Gameplay.Tests
             Assert.That(game.Buildings.Single(item => item.BuildingId == BuildingId.BeachBar).Capacity,
                 Is.EqualTo(before.NextCapacity.Value));
             Assert.That(game.Resources.Coins, Is.EqualTo(coins - before.UpgradeCost.Value));
+            Assert.That(islandImage.sprite, Is.SameAs(next), "The upgraded artwork appears immediately.");
             Assert.That(GameObject.Find("Upgrade Progress"), Is.Not.Null);
             Assert.That(SceneComponent<RectTransform>("Upgrade Progress")
                 .GetComponent<Image>().sprite.name, Does.StartWith("progress-bar-container"));
@@ -2329,8 +2330,8 @@ namespace ResortEmpire.Gameplay.Tests
                 .GetComponent<Image>().sprite.name, Does.StartWith("progress-fill"));
             Assert.That(GameObject.Find("Smoke Puff"), Is.Not.Null);
             yield return new WaitForSecondsRealtime(.8f);
-            Assert.That(islandImage.sprite, Is.SameAs(current),
-                "The old building stays covered while the upgrade is in progress.");
+            Assert.That(islandImage.sprite, Is.SameAs(next),
+                "The upgraded artwork stays visible during the effect.");
             Assert.That(GameObject.Find("Upgrade Progress"), Is.Not.Null);
             Assert.That(GameObject.Find("Smoke Puff"), Is.Not.Null,
                 "Fresh smoke remains over the building while construction continues.");
@@ -2388,6 +2389,107 @@ namespace ResortEmpire.Gameplay.Tests
             Assert.That(navigation.OpenAreaUnlock(), Is.True);
             yield return null;
             Assert.That(GameObject.Find("Rio Plot Advice"), Is.Null, "Reopening the same plot does not repeat the tip.");
+        }
+
+        [UnityTest]
+        public IEnumerator NewGameAndReloadShowNonInteractiveLockedPlotBubbles()
+        {
+            Tap(Menu().NewGameButton);
+            yield return WaitForGameplay();
+            AssertLockedPlotBubbles();
+
+            Assert.That(Gameplay().TryAdvanceTutorial(TutorialMilestone.Skipped).Succeeded, Is.True);
+            var menuButton = MenuButton();
+            yield return WaitUntil(() => menuButton.interactable && TopHandler(Centre(menuButton)) == menuButton.gameObject,
+                "the Main Menu button to accept taps after leaving the tutorial");
+            Tap(menuButton);
+            yield return WaitForMainMenu();
+            Tap(Menu().ContinueButton);
+            yield return WaitForGameplay();
+            AssertLockedPlotBubbles();
+        }
+
+        private static void AssertLockedPlotBubbles()
+        {
+            foreach (var (plot, wave) in new[] { ("PoolLockedSprite", 3), ("BungalowsLockedSprite", 6) })
+            {
+                var art = SceneComponent<Image>(plot);
+                var decorations = art.transform.Find("Locked Plot Decorations");
+                Assert.That(decorations, Is.Not.Null);
+                Assert.That(decorations.childCount, Is.EqualTo(1));
+                var thought = decorations.Find("Locked Plot Thought Cloud");
+                Assert.That(thought, Is.Not.Null);
+                var face = thought.Find("White Thought Cloud");
+                Assert.That(face.GetComponent<Image>().color, Is.EqualTo(Color.white));
+                Assert.That(decorations.GetComponentsInChildren<TextMeshProUGUI>(), Has.Length.EqualTo(1));
+                var number = face.Find("Closed Lock/Lock Body/Unlock Number").GetComponent<TextMeshProUGUI>();
+                Assert.That(number.text, Is.EqualTo(wave.ToString()));
+                Assert.That(decorations.GetComponent<CanvasGroup>().blocksRaycasts, Is.False);
+                Assert.That(decorations.GetComponentsInChildren<Graphic>().All(graphic => !graphic.raycastTarget), Is.True);
+            }
+            Assert.That(GameObject.Find("Pool Purchase Marker"), Is.Null);
+            Assert.That(GameObject.Find("Bungalows Purchase Marker"), Is.Null);
+        }
+
+        [UnityTest]
+        public IEnumerator DeferredPoolAndBungalowsHaveSeparateMarkersAndRestoreTheirOwnVisuals()
+        {
+            var config = Economy();
+            Assert.That(MainMenuSaves.TryCreateNewGame(root, 1, config, out var error), Is.True, error);
+            var slot = new JsonFileProgressionPersistence(SaveSlotStorage.GetSlotPath(root, 1));
+            using (var seeded = new ResortProgressionRuntime(config, slot))
+            {
+                Assert.That(seeded.TryAdvanceTutorial(TutorialMilestone.Skipped), Is.True);
+                for (var wave = 0; wave < 6; wave++)
+                {
+                    Assert.That(seeded.TryStartWave(), Is.True);
+                    seeded.Waves.Advance(10000d);
+                    Assert.That(seeded.TryClaimWaveReward(seeded.CurrentWaveResult.RewardId), Is.True);
+                    Assert.That(seeded.TryContinueAfterResults(), Is.True);
+                }
+            }
+
+            yield return LoadMainMenu();
+            Tap(Menu().ContinueButton);
+            yield return WaitForGameplay();
+            yield return WaitUntil(() => GameObject.Find("AreaUnlockPanel") != null, "the initial purchase offer");
+            Tap(SceneComponent<Button>("LaterButton"));
+            yield return null;
+
+            var pool = SceneComponent<Button>("Pool Purchase Marker");
+            var bungalows = SceneComponent<Button>("Bungalows Purchase Marker");
+            Assert.That(GameObject.Find("Locked Plot Decorations"), Is.Null);
+            Assert.That(pool.transform.position, Is.Not.EqualTo(bungalows.transform.position));
+            Tap(bungalows);
+            Assert.That(SceneComponent<RectTransform>("AreaUnlockPanel").GetComponentsInChildren<TextMeshProUGUI>()
+                .Any(label => label.text == "Ocean View Bungalows"), Is.True);
+            Tap(SceneComponent<Button>("LaterButton"));
+            yield return null;
+            Assert.That(bungalows.isActiveAndEnabled, Is.True);
+            Tap(bungalows);
+            var purchase = SceneComponent<Button>("UnlockExpandButton");
+            yield return WaitUntil(() => purchase.interactable && TopHandler(Centre(purchase)) == purchase.gameObject,
+                "the Bungalows purchase button to accept taps");
+            Tap(purchase);
+            yield return null;
+
+            var game = Gameplay();
+            Assert.That(game.Buildings.Single(state => state.BuildingId == BuildingId.Bungalows).IsOwned, Is.True);
+            Assert.That(game.Buildings.Single(state => state.BuildingId == BuildingId.Pool).IsOwned, Is.False);
+            Assert.That(pool.isActiveAndEnabled, Is.True);
+            Assert.That(bungalows.isActiveAndEnabled, Is.False);
+            var bungalowArt = SceneComponent<Image>("BungalowsLockedSprite");
+            Assert.That(bungalowArt.sprite.name, Does.StartWith("bungalows-level-01"));
+            Assert.That(game.TryUpgradeBuilding(BuildingId.Bungalows).Succeeded, Is.True);
+            Assert.That(bungalowArt.sprite.name, Does.StartWith("bungalows-level-02"), "Upgrade art changes immediately.");
+
+            Tap(MenuButton());
+            yield return WaitForMainMenu();
+            Tap(Menu().ContinueButton);
+            yield return WaitForGameplay();
+            Assert.That(SceneComponent<Button>("Pool Purchase Marker").isActiveAndEnabled, Is.True);
+            Assert.That(GameObject.Find("Bungalows Purchase Marker"), Is.Null);
+            Assert.That(SceneComponent<Image>("BungalowsLockedSprite").sprite.name, Does.StartWith("bungalows-level-02"));
         }
 
         private static void FinishUntilPoolIsOffered(ResortProgressionRuntime game, ProgressionConfig config)

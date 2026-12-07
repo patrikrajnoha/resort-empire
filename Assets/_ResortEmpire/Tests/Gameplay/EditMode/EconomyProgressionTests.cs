@@ -550,6 +550,43 @@ namespace ResortEmpire.Gameplay.Tests
         }
 
         [Test]
+        public void DeferredSitesRestoreIndependentlyAndBungalowsCanBePurchasedFirst()
+        {
+            var config = EconomyTestFixtures.Config(10000);
+            var disk = new TestProgressionPersistence();
+            using (var game = new ResortProgressionRuntime(config, disk))
+            {
+                Assert.That(game.Buildings.States[3].IsEligible, Is.False);
+                Assert.That(game.Buildings.States[4].IsEligible, Is.False);
+                EconomyTestFixtures.FinishWaves(game, 2);
+                EconomyTestFixtures.Complete(game);
+                Assert.That(game.Buildings.States[3].IsEligible, Is.True);
+                Assert.That(game.Buildings.States[4].IsEligible, Is.False);
+                EconomyTestFixtures.ClaimAndContinue(game);
+                EconomyTestFixtures.FinishWaves(game, 2);
+                EconomyTestFixtures.Complete(game);
+                Assert.That(game.Buildings.States[4].IsEligible, Is.True);
+                EconomyTestFixtures.ClaimAndContinue(game);
+            }
+
+            using (var game = new ResortProgressionRuntime(config, disk))
+            {
+                Assert.That(game.Buildings.States[3].IsEligible && !game.Buildings.States[3].IsOwned, Is.True);
+                Assert.That(game.Buildings.States[4].IsEligible && !game.Buildings.States[4].IsOwned, Is.True);
+                Assert.That(game.TryPurchaseBuilding(BuildingId.Bungalows), Is.True);
+                Assert.That(game.TryUpgradeBuilding(BuildingId.Bungalows), Is.True);
+            }
+
+            using (var game = new ResortProgressionRuntime(config, disk))
+            {
+                Assert.That(game.Buildings.States[3].IsEligible && !game.Buildings.States[3].IsOwned, Is.True);
+                Assert.That(game.Buildings.States[4].Level, Is.EqualTo(2));
+                Assert.That(game.Buildings.States[4].Capacity, Is.EqualTo(5));
+                Assert.That(game.TryPurchaseBuilding(BuildingId.Pool), Is.True);
+            }
+        }
+
+        [Test]
         public void DelayedPurchaseHasGentleDebutAndFreezesExistingDemand()
         {
             var disk = new TestProgressionPersistence();
