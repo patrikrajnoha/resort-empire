@@ -5774,6 +5774,11 @@ MonoBehaviour:
   - {fileID: 865123060}
   poolWorkerMarker: {fileID: 820461583}
   bungalowsWorkerMarker: {fileID: 933468109}
+  indicatorWorkerIcon: {fileID: 21300000, guid: 970e29b9cbb243a594cf3d39e10a0d4f, type: 3}
+  indicatorCapacityIcon: {fileID: 21300000, guid: 8ef23bd8fd7040d5ac80d9bf367400dd, type: 3}
+  indicatorQueueIcon: {fileID: 21300000, guid: 63d91832f564c9d4a8671aedc02d8e5a, type: 3}
+  indicatorVacancyIcon: {fileID: 21300000, guid: 045c5b969f8956c4494f2869f07bd8b5, type: 3}
+  indicatorCapacityWarningIcon: {fileID: 21300000, guid: fc78d34e34e15a24b8e762cd6b75f011, type: 3}
   unlockAreaButton: {fileID: 865123059}
   unlockAreaMarker: {fileID: 2067310981}
   plots:
