@@ -28,6 +28,55 @@ MonoBehaviour:
     - 12
     InitialWorkers: 0000000001000000
     BaseDemand: 0c0000000f00000012000000120000001500000018000000180000001b000000
+    ScriptedWaves:
+    - Guests: 12
+      Rooms: 8
+      Drinks: 8
+      Food: 6
+      Relax: 0
+      OceanView: 0
+    - Guests: 18
+      Rooms: 12
+      Drinks: 16
+      Food: 10
+      Relax: 0
+      OceanView: 0
+    - Guests: 24
+      Rooms: 16
+      Drinks: 18
+      Food: 14
+      Relax: 0
+      OceanView: 0
+    - Guests: 26
+      Rooms: 16
+      Drinks: 18
+      Food: 14
+      Relax: 8
+      OceanView: 0
+    - Guests: 34
+      Rooms: 20
+      Drinks: 22
+      Food: 18
+      Relax: 16
+      OceanView: 0
+    - Guests: 40
+      Rooms: 25
+      Drinks: 28
+      Food: 22
+      Relax: 20
+      OceanView: 0
+    - Guests: 42
+      Rooms: 25
+      Drinks: 28
+      Food: 22
+      Relax: 20
+      OceanView: 10
+    - Guests: 52
+      Rooms: 31
+      Drinks: 35
+      Food: 28
+      Relax: 25
+      OceanView: 16
     IncomingDuration: 2
     ArrivalDuration: 90
     UtilizationStaffed: 1

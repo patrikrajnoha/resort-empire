@@ -75,13 +75,13 @@ namespace ResortEmpire.Gameplay.Tests
         [TestCase(2f)]
         [TestCase(4f)]
         [TestCase(8f)]
-        public void ProductionBeachBarWarnsOnlyAfterTheConfiguredGrowthDuration(float duration)
+        public void BeachBarWarnsOnlyAfterTheConfiguredGrowthDuration(float duration)
         {
             var settings = new WaveNeedStatusSettings { GrowthDuration = duration };
             var game = StartFirstWave();
             var run = RunUntilBeachBarWarns(game, new WaveNeedStatusTracker(settings));
 
-            Assert.That(run.WarnedAt.HasValue, Is.True, "Wave 1 teaches the missing Worker on Beach Bar.");
+            Assert.That(run.WarnedAt.HasValue, Is.True, "The fixture produces a sustained queue at the unstaffed Beach Bar.");
             Assert.That(run.WarnedAt.Value - run.FirstOverThreshold.Value, Is.GreaterThanOrEqualTo(duration));
             Assert.That(run.WarnedAt.Value - run.FirstOverThreshold.Value, Is.LessThan(duration + 8d), "And not much later.");
         }
@@ -195,7 +195,7 @@ namespace ResortEmpire.Gameplay.Tests
             var settings = new WaveNeedStatusSettings();
             var game = CreateGame();
             var tracker = new WaveNeedStatusTracker(settings);
-            var expectedServed = new[] { 36, 51, 54, 63, 84, 96, 108, 135 };
+            var expectedServed = new[] { 22, 44, 48, 56, 76, 95, 105, 135 };
             var expectedNeeds = new[] { NeedType.Rooms, NeedType.Food, NeedType.Drinks, NeedType.Relax, NeedType.OceanView };
             var warnings = 0;
             for (var waveId = 1; waveId <= 8; waveId++)
@@ -251,20 +251,23 @@ namespace ResortEmpire.Gameplay.Tests
             Assert.That(game.NextWaveForecast.HasWave, Is.False);
         }
 
-        private ResortGameplayBootstrap CreateGame()
+        private ResortGameplayBootstrap CreateGame(bool sustainedBeachBarQueue = false)
         {
             var root = new GameObject("BottleneckDetectionTiming");
             roots.Add(root);
             var game = root.AddComponent<ResortGameplayBootstrap>();
             var asset = AssetDatabase.LoadAssetAtPath<ResortEconomyConfig>("Assets/_ResortEmpire/Data/Progression/DemoEconomy.asset");
             Assert.That(asset, Is.Not.Null);
-            Assert.That(game.TryConfigureProgression(asset.CreateRuntimeConfig(), new TestProgressionPersistence()), Is.True);
+            var config = asset.CreateRuntimeConfig();
+            if (sustainedBeachBarQueue)
+                config.ScriptedWaves[0].Drinks = 12;
+            Assert.That(game.TryConfigureProgression(config, new TestProgressionPersistence()), Is.True);
             return game;
         }
 
         private ResortGameplayBootstrap StartFirstWave()
         {
-            var game = CreateGame();
+            var game = CreateGame(sustainedBeachBarQueue: true);
             Assert.That(game.TryStartWave().Succeeded, Is.True);
             return game;
         }

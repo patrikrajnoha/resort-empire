@@ -4,6 +4,29 @@ using ResortEmpire.Gameplay.Waves;
 
 namespace ResortEmpire.Gameplay.Progression
 {
+    [Serializable]
+    public struct ScriptedWaveProgression
+    {
+        public int Guests;
+        public int Rooms;
+        public int Drinks;
+        public int Food;
+        public int Relax;
+        public int OceanView;
+
+        internal long TotalDemand => (long)Rooms + Drinks + Food + Relax + OceanView;
+
+        internal int DemandFor(NeedType need) => need switch
+        {
+            NeedType.Rooms => Rooms,
+            NeedType.Drinks => Drinks,
+            NeedType.Food => Food,
+            NeedType.Relax => Relax,
+            NeedType.OceanView => OceanView,
+            _ => throw new ArgumentOutOfRangeException(nameof(need))
+        };
+    }
+
     /// <summary>Serialized tuning input. The scene's demo asset supplies all balancing numbers.</summary>
     [Serializable]
     public sealed class ProgressionConfig
@@ -18,6 +41,7 @@ namespace ResortEmpire.Gameplay.Progression
         public double[] ServiceDurations;
         public BuildingId[] InitialWorkers;
         public int[] BaseDemand;
+        public ScriptedWaveProgression[] ScriptedWaves;
         public double IncomingDuration;
         public double ArrivalDuration;
         public double UtilizationStaffed;
@@ -45,7 +69,9 @@ namespace ResortEmpire.Gameplay.Progression
         public WaveSimulationConfig SimulationConfig =>
             new WaveSimulationConfig(IncomingDuration, UtilizationStaffed, UtilizationEmpty);
 
-        internal long MaximumWaveDemand => (long)BaseDemand.Max() * 5 + RushUnits;
+        internal long MaximumWaveDemand => Math.Max(
+            (long)BaseDemand.Max() * 5,
+            ScriptedWaves?.Select(wave => wave.TotalDemand).DefaultIfEmpty().Max() ?? 0L) + RushUnits;
 
         public ProgressionConfig Copy()
         {
@@ -58,6 +84,7 @@ namespace ResortEmpire.Gameplay.Progression
             copy.ServiceDurations = (double[])ServiceDurations.Clone();
             copy.InitialWorkers = (BuildingId[])InitialWorkers.Clone();
             copy.BaseDemand = (int[])BaseDemand.Clone();
+            copy.ScriptedWaves = ScriptedWaves == null ? null : (ScriptedWaveProgression[])ScriptedWaves.Clone();
             copy.StarThresholds = (double[])StarThresholds.Clone();
             copy.CoinMultipliers = (double[])CoinMultipliers.Clone();
             copy.EnergyRewards = (int[])EnergyRewards.Clone();
@@ -97,6 +124,13 @@ namespace ResortEmpire.Gameplay.Progression
             }
             foreach (var demand in BaseDemand)
                 Require(demand > 0, "Wave demand must be positive.");
+            if (ScriptedWaves != null && ScriptedWaves.Length > 0)
+            {
+                Require(ScriptedWaves.Length == BaseDemand.Length, "Scripted progression requires eight waves.");
+                foreach (var wave in ScriptedWaves)
+                    Require(wave.Guests > 0 && wave.Rooms > 0 && wave.Drinks > 0 && wave.Food > 0
+                        && wave.Relax >= 0 && wave.OceanView >= 0, "Invalid scripted guests or demand.");
+            }
             Require(Finite(ArrivalDuration) && ArrivalDuration > 0, "Invalid arrival duration.");
             Require(Finite(PatienceGrace) && PatienceGrace >= 0 && Finite(PatienceLimit) && PatienceLimit > PatienceGrace, "Invalid patience range.");
             Require(Finite(UnitFloor) && Finite(WaveFloor) && UnitFloor >= 0 && UnitFloor < WaveFloor

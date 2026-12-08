@@ -64,7 +64,7 @@ namespace ResortEmpire.Gameplay.Progression
             Waves = new WaveManager(State, Clock, Buildings, Workers, this.config.SimulationConfig);
             if (checkpoint.ActiveWave != null)
             {
-                activeDefinition = GetNextWave();
+                activeDefinition = GetNextWave(checkpoint.ActiveWave.UsesScriptedProgression);
                 Waves.RestoreActiveWave(activeDefinition, checkpoint.ActiveWave);
             }
             // Persist the profile ID before a wave can produce a stable reward ID.
@@ -134,11 +134,16 @@ namespace ResortEmpire.Gameplay.Progression
         });
 #endif
 
-        public WaveDefinition GetNextWave()
+        public WaveDefinition GetNextWave() => GetNextWave(true);
+
+        private WaveDefinition GetNextWave(bool useScriptedProgression)
         {
             var waveId = NextRegularWaveId;
             if (waveId == 0) return null;
             var baseline = config.BaseDemand[waveId - 1];
+            var scripted = useScriptedProgression && config.ScriptedWaves?.Length == config.BaseDemand.Length
+                ? (ScriptedWaveProgression?)config.ScriptedWaves[waveId - 1]
+                : null;
             var debut = false;
             foreach (var building in checkpoint.Buildings)
                 debut |= building.Level > 0 && !building.HasDebuted;
@@ -146,15 +151,18 @@ namespace ResortEmpire.Gameplay.Progression
             foreach (var building in checkpoint.Buildings)
             {
                 if (building.Level == 0) continue;
-                var demand = !building.HasDebuted ? (int)Math.Ceiling(baseline * config.DebutDemandFactor)
-                    : debut && building.LastBaseDemand > 0 ? building.LastBaseDemand : baseline;
-                demands.Add(new NeedDemandDefinition(BuildingNeedMapping.GetNeedType(building.BuildingId), demand));
+                var need = BuildingNeedMapping.GetNeedType(building.BuildingId);
+                var demand = scripted?.DemandFor(need) ?? (!building.HasDebuted
+                    ? (int)Math.Ceiling(baseline * config.DebutDemandFactor)
+                    : debut && building.LastBaseDemand > 0 ? building.LastBaseDemand : baseline);
+                if (demand > 0)
+                    demands.Add(new NeedDemandDefinition(need, demand));
             }
             var events = new List<ScheduledDemandEvent>();
             if (waveId == 2)
                 events.Add(new ScheduledDemandEvent("sudden-rush", ScheduledDemandEventKind.SuddenRush,
                     config.RushStart, config.RushDuration, config.RushUnits));
-            return new WaveDefinition(waveId, config.ArrivalDuration, demands, events);
+            return new WaveDefinition(waveId, config.ArrivalDuration, demands, events, scripted?.Guests ?? 0);
         }
 
         public bool TryStartWave() => Execute(() =>

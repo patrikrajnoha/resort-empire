@@ -758,7 +758,7 @@ namespace ResortEmpire.Gameplay.Tests
             yield return null;
             if (!tablet.IsOpen) Tap(TabletButton());
             yield return WaitUntil(() => tablet.IsFullyOpen, "the replayed QA wave tablet");
-            Assert.That(TabletShows(tablet, "SERVED 0/45"), Is.True);
+            Assert.That(TabletShows(tablet, "SERVED 0/38"), Is.True);
             Assert.That(TabletShows(tablet, "COMPLETE"), Is.False);
 
             for (var step = 0; step < 43 && !TabletShows(tablet, "BOTTLENECK"); step++)
@@ -945,10 +945,10 @@ namespace ResortEmpire.Gameplay.Tests
             Tap(TabletButton());
             yield return WaitUntil(() => tablet.IsFullyOpen, "the LIVE indicator to open the tablet");
             Assert.That(needs.GetComponentsInChildren<TextMeshProUGUI>().Select(label => label.text),
-                Does.Contain("SERVED 0/36"));
+                Does.Contain("SERVED 0/22"));
             var rooms = needs.GetComponentsInChildren<Button>().Single(button => button.name == "RoomsCard");
             Assert.That(rooms.GetComponentsInChildren<TextMeshProUGUI>().Select(label => label.text),
-                Does.Contain("0/12"));
+                Does.Contain("0/8"));
 
             // Run the same scene simulation to completion without a real-time wait for service.
             game.AdvanceSimulation(10000d);
@@ -958,13 +958,13 @@ namespace ResortEmpire.Gameplay.Tests
             var result = game.CurrentWaveResult;
             Assert.That(result, Is.Not.Null);
             Assert.That(result.WaveId, Is.EqualTo(1));
-            Assert.That(result.ServedUnits, Is.EqualTo(36));
+            Assert.That(result.ServedUnits, Is.EqualTo(22));
             Assert.That(result.Claimed, Is.False);
             Assert.That(game.Resources, Is.EqualTo(initialResources));
             var results = SceneComponent<RectTransform>("WaveComplete");
             var claim = results.GetComponentsInChildren<Button>().Single(button => button.name == "ClaimRewardsButton");
             Assert.That(results.GetComponentsInChildren<TextMeshProUGUI>().Select(label => label.text),
-                Does.Contain("36/36"));
+                Does.Contain("22/22"));
             var claimPosition = Centre(claim);
             var walletUpdates = new List<ResourceSnapshot>();
             game.ResourcesChanged += walletUpdates.Add;
@@ -1159,7 +1159,7 @@ namespace ResortEmpire.Gameplay.Tests
             game.AdvanceSimulation(3d);
             yield return null;
             var label = SceneComponent<TextMeshProUGUI>("ReadyForGuestsText");
-            Assert.That(label.text, Is.EqualTo("LIVE: 0/36 SERVED"));
+            Assert.That(label.text, Is.EqualTo("LIVE: 0/22 SERVED"));
             label.ForceMeshUpdate();
             Assert.That(label.isTextOverflowing, Is.False);
             var tablet = SceneComponent<ResortEmpire.UI.ResponsiveEdgePanel>("WaveNeedsPanel");
@@ -1180,7 +1180,7 @@ namespace ResortEmpire.Gameplay.Tests
             Assert.That(game.CurrentPhase, Is.EqualTo(GamePhase.WAVE_ACTIVE));
             game.AdvanceSimulation(27d);
             Assert.That(game.CurrentWaveSnapshot.CompletedUnits, Is.GreaterThan(0));
-            yield return WaitUntil(() => label.text == $"LIVE: {game.CurrentWaveSnapshot.CompletedUnits}/36 SERVED",
+            yield return WaitUntil(() => label.text == $"LIVE: {game.CurrentWaveSnapshot.CompletedUnits}/22 SERVED",
                 "the live counter to update");
             Tap(TabletButton());
             yield return WaitUntil(() => !tablet.transform.Find("Panel").gameObject.activeSelf, "the tablet to finish closing");
@@ -1282,7 +1282,7 @@ namespace ResortEmpire.Gameplay.Tests
             Assert.That(SummerInstruction().text,
                 Is.EqualTo("This tablet helps you prepare for upcoming waves and manage your resort."));
             var forecastLabel = SceneComponent<TextMeshProUGUI>("ReadyForGuestsText");
-            Assert.That(forecastLabel.text, Is.EqualTo("NEXT: 36 NEEDS"));
+            Assert.That(forecastLabel.text, Is.EqualTo("NEXT: 22 NEEDS"));
             forecastLabel.ForceMeshUpdate();
             Assert.That(forecastLabel.isTextOverflowing, Is.False);
             Tap(SceneComponent<TextMeshProUGUI>("CoinsText").GetComponentInParent<Button>());
@@ -1300,7 +1300,7 @@ namespace ResortEmpire.Gameplay.Tests
                 var openedAt = Time.unscaledTime;
                 Assert.That(TopHandler(Centre(SceneComponent<Button>("RoomsCard"))), Is.Not.EqualTo(GameObject.Find("RoomsCard")));
                 yield return WaitUntil(() => GameObject.Find("TabletStartup") == null, "the tablet startup to finish");
-                var panel = AssertForecast(1, 36, (NeedType.Rooms, 12), (NeedType.Food, 12), (NeedType.Drinks, 12));
+                var panel = AssertForecast(1, 22, (NeedType.Rooms, 8), (NeedType.Food, 6), (NeedType.Drinks, 8));
                 var navigation = UnityEngine.Object.FindAnyObjectByType<ResortUiStateCoordinator>();
                 var repeatedOpenEvents = 0;
                 navigation.WaveForecastOpened += () => repeatedOpenEvents++;
@@ -1725,13 +1725,13 @@ namespace ResortEmpire.Gameplay.Tests
                 .Single(button => button.name == "LaterButton"));
             var forecastButton = SceneComponent<TextMeshProUGUI>("ReadyForGuestsText").GetComponentInParent<Button>();
             Tap(forecastButton);
-            var panel = AssertForecast(4, 54, (NeedType.Rooms, 18), (NeedType.Food, 18), (NeedType.Drinks, 18));
+            var panel = AssertForecast(4, 48, (NeedType.Rooms, 16), (NeedType.Food, 14), (NeedType.Drinks, 18));
 
             var game = Gameplay();
             Assert.That(game.TryPurchaseBuilding(BuildingId.Pool).Succeeded, Is.True);
-            Assert.That(AssertForecast(4, 63,
-                (NeedType.Rooms, 18), (NeedType.Food, 18), (NeedType.Drinks, 18), (NeedType.Relax, 9)), Is.SameAs(panel));
-            StringAssert.Contains("63 NEEDS", forecastButton.GetComponentInChildren<TextMeshProUGUI>().text);
+            Assert.That(AssertForecast(4, 56,
+                (NeedType.Rooms, 16), (NeedType.Food, 14), (NeedType.Drinks, 18), (NeedType.Relax, 8)), Is.SameAs(panel));
+            StringAssert.Contains("56 NEEDS", forecastButton.GetComponentInChildren<TextMeshProUGUI>().text);
             Assert.That(game.TryStartWave().Succeeded, Is.True);
             var tablet = panel.GetComponentInParent<ResortEmpire.UI.ResponsiveEdgePanel>();
             yield return WaitUntil(() => !tablet.IsForecast, "the tablet to switch to Live after closing");
@@ -2130,7 +2130,7 @@ namespace ResortEmpire.Gameplay.Tests
             Assert.That(game.Resources.Coins, Is.EqualTo(balance));
             yield return GuideRoundTrip();
             Tap(SceneComponent<TextMeshProUGUI>("ReadyForGuestsText").GetComponentInParent<Button>());
-            var forecast = AssertForecast(2, 45, (NeedType.Rooms, 15), (NeedType.Food, 15), (NeedType.Drinks, 15));
+            var forecast = AssertForecast(2, 38, (NeedType.Rooms, 12), (NeedType.Food, 10), (NeedType.Drinks, 16));
             Assert.That(forecast, Is.SameAs(panel.transform.Find("Panel")));
             Tap(TabletButton());
             yield return WaitUntil(() => !forecast.gameObject.activeInHierarchy, "the Forecast tablet to finish closing");

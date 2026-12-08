@@ -6,6 +6,7 @@ namespace ResortEmpire.Gameplay.Waves
     public sealed class ActiveWaveCheckpoint
     {
         public int WaveId;
+        public bool UsesScriptedProgression;
         public double ClockTime;
         public double WaveStartTime;
         public double ArrivalElapsed;
@@ -19,6 +20,7 @@ namespace ResortEmpire.Gameplay.Waves
         public ActiveWaveCheckpoint Copy() => new ActiveWaveCheckpoint
         {
             WaveId = WaveId,
+            UsesScriptedProgression = UsesScriptedProgression,
             ClockTime = ClockTime,
             WaveStartTime = WaveStartTime,
             ArrivalElapsed = ArrivalElapsed,
