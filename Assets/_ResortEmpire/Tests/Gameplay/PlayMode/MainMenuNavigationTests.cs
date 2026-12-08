@@ -2400,19 +2400,38 @@ namespace ResortEmpire.Gameplay.Tests
             Assert.That(game.TryAdvanceTutorial(TutorialMilestone.Skipped).Succeeded, Is.True);
             var hotel = SceneComponent<Button>("HotelButton");
             var bar = SceneComponent<Button>("BarButton");
-            var hotelLetter = hotel.GetComponentsInChildren<TextMeshProUGUI>().Single(label => label.name == "HotelLabel");
-            var hotelWorkers = hotel.GetComponentsInChildren<TextMeshProUGUI>().Single(label => label.name == "Building Worker Count");
-            var barWorkers = bar.GetComponentsInChildren<TextMeshProUGUI>().Single(label => label.name == "Building Worker Count");
-            var serviceCount = hotel.GetComponentsInChildren<TextMeshProUGUI>().Single(label => label.name == "Building Service Count");
-            var serviceIcon = hotel.GetComponentsInChildren<Image>().Single(image => image.name == "Service Metric Icon");
-            var capacitySprite = serviceIcon.sprite;
-            Assert.That(capacitySprite, Is.Not.Null);
-            Assert.That(hotel.GetComponentsInChildren<Image>().Single(image => image.name == "Worker Icon").sprite, Is.Not.Null);
+            var detail = hotel.transform.Find("Building Service Detail").gameObject;
+            var hotelLetter = hotel.GetComponentsInChildren<TextMeshProUGUI>(true).Single(label => label.name == "HotelLabel");
+            var hotelWorkers = hotel.GetComponentsInChildren<TextMeshProUGUI>(true).Single(label => label.name == "Building Worker Count");
+            var barWorkers = bar.GetComponentsInChildren<TextMeshProUGUI>(true).Single(label => label.name == "Building Worker Count");
+            Assert.That(detail.GetComponent<RectTransform>().rect.width, Is.EqualTo(70f));
+            Assert.That(hotel.GetComponentsInChildren<TextMeshProUGUI>(true).Any(label => label.name == "Building Service Count"), Is.False);
+            Assert.That(hotel.GetComponentsInChildren<Image>(true).Any(image => image.name == "Service Metric Icon"), Is.False);
+            Assert.That(hotel.GetComponentsInChildren<Image>(true).Single(image => image.name == "Worker Icon").sprite, Is.Not.Null);
             Assert.That(hotelLetter.text, Is.EqualTo("H"));
             Assert.That(hotelWorkers.text, Is.EqualTo("1"));
             Assert.That(barWorkers.text, Is.EqualTo("0"));
-            Assert.That(serviceCount.text, Is.EqualTo("3"));
             Assert.That(hotel.transform.parent.GetSiblingIndex(), Is.Zero, "The marker group should draw before the HUD.");
+            Assert.That(detail.activeSelf, Is.False, "Numbers stay hidden at the overview zoom.");
+            var anchored = hotel.GetComponent("WorldAnchoredUiMarker");
+            var anchorType = anchored.GetType();
+            var worldTarget = (Transform)anchorType.GetField("worldTarget").GetValue(anchored);
+            var worldOffset = (Vector3)anchorType.GetField("worldOffset").GetValue(anchored);
+            var camera = Camera.main;
+            var cameraController = camera.GetComponent("ResortTouchCameraController");
+            var zoom = cameraController.GetType().GetMethod("ZoomAroundScreenPoint");
+            var center = new Vector2(Screen.width * .5f, Screen.height * .5f);
+            zoom.Invoke(cameraController, new object[] { 2.5f, center });
+            yield return WaitUntil(() => detail.activeSelf, "building numbers to appear at a close zoom");
+            yield return new WaitForSecondsRealtime(.6f);
+            var expected = (Vector2)camera.WorldToScreenPoint(worldTarget.position + worldOffset);
+            var canvas = hotel.GetComponentInParent<Canvas>();
+            var uiCamera = canvas.renderMode == RenderMode.ScreenSpaceOverlay ? null : canvas.worldCamera;
+            var actual = RectTransformUtility.WorldToScreenPoint(uiCamera, hotel.transform.position);
+            Assert.That(Vector2.Distance(actual, expected), Is.LessThan(1.5f),
+                "The marker stays attached to its building while the camera zooms.");
+            zoom.Invoke(cameraController, new object[] { .35f, center });
+            yield return WaitUntil(() => !detail.activeSelf, "building numbers to hide after zooming out");
 
             Assert.That(game.TryReassignWorker(BuildingId.Reception, BuildingId.BeachBar).Succeeded, Is.True);
             Assert.That(hotelWorkers.text, Is.EqualTo("0"));
@@ -2420,15 +2439,12 @@ namespace ResortEmpire.Gameplay.Tests
             Assert.That(game.TryStartWave().Succeeded, Is.True);
             yield return WaitUntil(() => hotelLetter.text.EndsWith("/3") && !hotelLetter.text.StartsWith("-"),
                 "occupancy from the wave simulation");
-            Assert.That(serviceIcon.sprite, Is.Not.Null.And.Not.SameAs(capacitySprite));
-            Assert.That(serviceCount.text, Does.Match(@"^\d+$"));
-            Assert.That(hotel.GetComponentsInChildren<Graphic>()
+            Assert.That(hotel.GetComponentsInChildren<Graphic>(true)
                 .Where(graphic => graphic.name.StartsWith("Building ")).All(graphic => !graphic.raycastTarget), Is.True);
 
             game.AdvanceSimulation(10000d);
             Assert.That(game.CurrentPhase, Is.EqualTo(GamePhase.WAVE_COMPLETE));
             yield return WaitUntil(() => hotelLetter.text == "H", "the between-wave indicator");
-            Assert.That(serviceIcon.sprite, Is.SameAs(capacitySprite));
         }
 
         [UnityTest]

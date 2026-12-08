@@ -8,65 +8,6 @@ using UnityEngine;
 
 namespace ResortEmpire.Gameplay.Tests
 {
-    public sealed class IslandMarkerPlacementTests
-    {
-        private static readonly Rect Island = new(0, 0, 480, 270);
-        private static readonly Rect Home = new(180, 90, 75, 58);
-
-        [Test]
-        public void KeepsAnUnobstructedBuildingAtItsAnchor()
-        {
-            Assert.That(Place(Home, System.Array.Empty<Rect>(), System.Array.Empty<Rect>(), out var offset), Is.True);
-            Assert.That(offset, Is.EqualTo(Vector2.zero));
-        }
-
-        [Test]
-        public void RepositionsAnOverlappingNeighborWithoutCoveringTheHud()
-        {
-            var hud = new Rect(0, 155, 480, 115);
-            var neighbor = new Rect(172, 92, 75, 58);
-            Assert.That(Place(Home, new[] { hud }, new[] { neighbor }, out var offset), Is.True);
-            Assert.That(offset, Is.Not.EqualTo(Vector2.zero));
-            var relocated = Home;
-            relocated.position += offset;
-            Assert.That(relocated.Overlaps(hud) || relocated.Overlaps(neighbor), Is.False);
-            Assert.That(Island.Contains(relocated.min) && Island.Contains(relocated.max), Is.True);
-        }
-
-        [Test]
-        public void MovesAnAnchorOutFromUnderTheHud()
-        {
-            var hud = new Rect(0, 140, 480, 130);
-            Assert.That(Place(Home, new[] { hud }, System.Array.Empty<Rect>(), out var offset), Is.True);
-            var relocated = Home;
-            relocated.position += offset;
-            Assert.That(relocated.Overlaps(hud), Is.False);
-        }
-
-        [Test]
-        public void PrefersAReachableCrowdedSpotToHidingTheBuilding()
-        {
-            Assert.That(Place(Home, System.Array.Empty<Rect>(), new[] { Island }, out var offset), Is.True);
-            Assert.That(offset, Is.EqualTo(Vector2.zero));
-        }
-
-        [Test]
-        public void DoesNotPullAnOffscreenBuildingIntoTheHud()
-        {
-            Assert.That(Place(new Rect(-100, 90, 75, 58), System.Array.Empty<Rect>(), System.Array.Empty<Rect>(), out _), Is.False);
-        }
-
-        private static bool Place(Rect home, Rect[] controls, Rect[] neighbors, out Vector2 offset)
-        {
-            var marker = System.Type.GetType("ResortEmpire.UI.WorldAnchoredUiMarker, Assembly-CSharp", true);
-            var method = marker.GetMethod("TryPlace", BindingFlags.Static | BindingFlags.NonPublic);
-            var arguments = new object[] { home, Island, controls, neighbors, Vector2.zero };
-            var visible = (bool)method.Invoke(null, arguments);
-            offset = (Vector2)arguments[4];
-            return visible;
-        }
-    }
-
     public sealed class WaveNeedsPanelSceneTests
     {
         [Test]
