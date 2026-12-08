@@ -966,6 +966,8 @@ namespace ResortEmpire.Gameplay.Tests
             Assert.That(results.GetComponentsInChildren<TextMeshProUGUI>().Select(label => label.text),
                 Does.Contain("36/36"));
             var claimPosition = Centre(claim);
+            Assert.That(results.GetComponentsInChildren<TextMeshProUGUI>().Select(label => label.text),
+                Does.Contain("Needs served"));
             var walletUpdates = new List<ResourceSnapshot>();
             game.ResourcesChanged += walletUpdates.Add;
 
@@ -2272,7 +2274,7 @@ namespace ResortEmpire.Gameplay.Tests
             Assert.That(GameObject.Find("Rio Upgrade Advice"), Is.Null);
             Assert.That(GameObject.Find("Summer Upgrade Advice"), Is.Null);
             var collect = SceneComponent<Button>("ClaimRewardsButton");
-            Assert.That(collect.GetComponentInChildren<TextMeshProUGUI>().text, Is.EqualTo("COLLECT REWARDS"));
+            Assert.That(collect.GetComponentInChildren<TextMeshProUGUI>().text, Is.EqualTo("CLAIM REWARDS"));
             Tap(collect);
             Assert.That(GameObject.Find("UpgradeSuggestionPanel"), Is.Null);
             yield return WaitUntil(() => game.CurrentPhase == GamePhase.AWAITING_WAVE, "the island after collecting Wave 1");

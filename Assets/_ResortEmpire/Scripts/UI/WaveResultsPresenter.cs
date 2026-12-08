@@ -23,12 +23,11 @@ namespace ResortEmpire.UI
         [Tooltip("Used only when the economy configuration is unavailable.")]
         [SerializeField, Min(0f)] private float fallbackPatienceGrace = 10f;
 
-        private static readonly Color GreatChip = new Color32(203, 236, 212, 255);
-        private static readonly Color GreatText = new Color32(29, 82, 72, 255);
-        private static readonly Color BusyChip = new Color32(253, 232, 186, 255);
+        private static readonly Color GreatText = new Color32(52, 94, 79, 255);
+        private static readonly Color BusyChip = new Color32(246, 226, 194, 255);
         private static readonly Color BusyText = new Color32(116, 72, 18, 255);
-        private static readonly Color ProblemChip = new Color32(255, 196, 180, 255);
-        private static readonly Color ProblemText = new Color32(138, 36, 24, 255);
+        private static readonly Color ProblemChip = new Color32(242, 217, 191, 255);
+        private static readonly Color ProblemText = new Color32(125, 67, 33, 255);
         public UnityEvent<string> CommandFailed = new UnityEvent<string>();
 
         public RectTransform ClaimTarget => view?.ClaimButton == null ? null : (RectTransform)view.ClaimButton.transform;
@@ -57,17 +56,16 @@ namespace ResortEmpire.UI
             {
                 if (wait.TotalWait > 0 && (!bottleneck.HasValue || wait.TotalWait > bottleneck.Value.TotalWait)) bottleneck = wait;
             }
-            // Every regular wave completes only after all of its guests were served.
+            // Every regular wave completes after all service needs are fulfilled.
             var report = WaveResultFeedback.FromResult(result, ReadPatienceGrace(), ResortUiText.BuildingName);
             view.SetResults(result.ServedUnits.ToString(CultureInfo.InvariantCulture) + "/" + result.ServedUnits.ToString(CultureInfo.InvariantCulture),
                 result.Satisfaction.ToString("0.#", CultureInfo.InvariantCulture) + "%", report.Review, result.Stars, result.Perfect);
             ShowServices(report);
-            if (view.Tip != null) view.Tip.text = "<b>Tip:</b> " + report.Tip;
+            if (view.Tip != null) view.Tip.text = report.Tip;
             if (view.Heading != null) view.Heading.text = "WAVE " + result.WaveId + " COMPLETE!";
             // The recommendation names the longest total queue wait, the wave's clearest bottleneck.
             if (warning != null)
             {
-                warning.gameObject.SetActive(bottleneck.HasValue);
                 var queue = result.MainQueue;
                 if (queue.HasValue)
                 {
@@ -78,6 +76,8 @@ namespace ResortEmpire.UI
                 }
                 else if (bottleneck.HasValue)
                     warning.text = ResortUiText.BuildingName(bottleneck.Value.BuildingId) + " had the longest queue";
+                else
+                    warning.text = "Next wave";
             }
             if (warningIcon != null) warningIcon.SetActive(bottleneck.HasValue);
             SetAmount(coinsReward, result.Rewards.Coins);
@@ -115,7 +115,7 @@ namespace ResortEmpire.UI
 
                 var line = report.Services[index];
                 var guests = line.ServedUnits == 1 ? "1 guest" : line.ServedUnits.ToString(CultureInfo.InvariantCulture) + " guests";
-                var detail = guests + ", avg wait " + Mathf.RoundToInt((float)line.AverageWait).ToString(CultureInfo.InvariantCulture) + "s";
+                var detail = guests + ", " + Mathf.RoundToInt((float)line.AverageWait).ToString(CultureInfo.InvariantCulture) + "s avg";
                 row.Show(NeedIcon(line.NeedType), ResortUiText.BuildingName(line.BuildingId), detail, StatusLabel(line.Status),
                     ChipColor(line.Status), StatusColor(line.Status), line.HadProblems);
             }
@@ -157,7 +157,7 @@ namespace ResortEmpire.UI
         }
 
         private static Color ChipColor(ServiceResultStatus status) =>
-            status == ServiceResultStatus.Great ? GreatChip : status == ServiceResultStatus.Busy ? BusyChip : ProblemChip;
+            status == ServiceResultStatus.Busy ? BusyChip : ProblemChip;
 
         private static Color StatusColor(ServiceResultStatus status) =>
             status == ServiceResultStatus.Great ? GreatText : status == ServiceResultStatus.Busy ? BusyText : ProblemText;

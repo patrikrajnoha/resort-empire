@@ -31,7 +31,11 @@ namespace ResortEmpire.UI
                 Status.color = statusText;
             }
 
-            if (StatusChip != null) StatusChip.color = chip;
+            if (StatusChip != null)
+            {
+                StatusChip.color = chip;
+                StatusChip.enabled = highlight;
+            }
             // Services with problems get a tinted row so they stand out at a glance.
             if (Highlight != null) Highlight.enabled = highlight;
         }
