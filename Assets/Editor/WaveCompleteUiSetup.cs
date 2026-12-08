@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using ResortEmpire.UI;
 using TMPro;
 using UnityEditor;
@@ -11,11 +12,12 @@ public static class WaveCompleteUiSetup
     private const string PrefabPath = "Assets/_ResortEmpire/Prefabs/UI/WaveComplete.prefab";
     private const string Art = "Assets/_ResortEmpire/Art/";
     private const string Rubik = Art + "Shared/Fonts/rubik/TextMeshPro/Rubik-";
-    private static readonly Color Ink = MenuStyle.Ink;
-    private static readonly Color LagoonInk = new Color32(29, 82, 72, 255);
-    private static readonly Color LagoonBorder = new Color32(67, 117, 124, 255);
-    private static readonly Color LagoonSurface = new Color32(20, 66, 83, 255);
-    private static readonly Color LagoonText = new Color32(198, 239, 218, 255);
+    private const string IconsPath = Art + "UI/WaveComplete/Icons/WaveCompleteIcons.png";
+    private static readonly Color Ink = new Color32(64, 42, 30, 255);
+    private static readonly Color Body = new Color32(99, 87, 76, 255);
+    private static readonly Color Green = new Color32(52, 94, 79, 255);
+    private static readonly Color Panel = new Color32(253, 249, 241, 255);
+    private static readonly Color Divider = new Color32(226, 214, 200, 255);
 
     [MenuItem("Resort Empire/UI/Apply Wave Complete Style")]
     public static void Apply()
@@ -27,219 +29,207 @@ public static class WaveCompleteUiSetup
             var bold = Load<TMP_FontAsset>(Rubik + "Bold SDF.asset");
             var semibold = Load<TMP_FontAsset>(Rubik + "Semibold SDF.asset");
             var regular = Load<TMP_FontAsset>(Rubik + "Regular SDF.asset");
+            var icons = AssetDatabase.LoadAllAssetsAtPath(IconsPath).OfType<Sprite>().ToDictionary(sprite => sprite.name);
             var view = root.GetComponent<ResultsView>();
             var content = (RectTransform)root.transform.Find("Content");
-            // Tall enough for a per-service breakdown, the guest review and a tip while still
-            // leaving a margin on 16:9 to 21:9 Android landscape screens (540 reference height).
-            content.sizeDelta = new Vector2(720, 482);
-            content.GetComponent<DesignStage>().ReferenceSize = new Vector2(960, 540);
-            root.transform.Find("Background").GetComponent<Image>().color = MenuStyle.ModalShade;
-
-            var frame = Node(content, "ResultCard");
-            Stretch(frame);
-            var frameImage = Paint(frame, rounded, MenuStyle.DeepOcean, 1.1f);
-            MenuStyle.StyleModalCard(frameImage, rounded);
-            frameImage.raycastTarget = false;
-            frame.SetAsFirstSibling();
+            content.sizeDelta = new Vector2(960, 500);
+            content.GetComponent<DesignStage>().ReferenceSize = content.sizeDelta;
+            var shade = root.transform.Find("Background").GetComponent<Image>();
+            shade.sprite = null;
+            shade.color = new Color32(10, 28, 35, 209);
 
             var hero = Node(content, "RatingBanner");
-            Place(hero, 24, 18, 672, 88);
-            Paint(hero, rounded, LagoonBorder, 1.1f);
-            hero.SetSiblingIndex(1);
-            var heroFace = Node(hero, "Face");
-            Place(heroFace, 1, 1, 670, 86);
-            Paint(heroFace, rounded, LagoonSurface, 1.15f);
-            heroFace.SetAsFirstSibling();
+            Place(hero, 250, 12, 460, 110);
+            RemoveImage(hero);
+            Remove(hero, "Face");
+            Remove(hero, "ResortEmblem");
+            Remove(hero, "RatingDivider");
+            Remove(hero, "RatingLabel");
+            Remove(content, "Confetti");
+            var confetti = Node(root.transform, "Confetti");
+            Stretch(confetti);
+            confetti.SetSiblingIndex(shade.transform.GetSiblingIndex() + 1);
+            var celebration = root.GetComponent<WaveCompleteCelebration>();
+            celebration.ConfettiLayer = confetti;
+            celebration.Dot = Load<Sprite>(Art + "UI/WaveNeeds/Icons/StatusDot.png");
+            celebration.Twinkle = icons["Twinkle"];
 
-            var emblem = content.Find("ResortEmblem") ?? hero.Find("ResortEmblem");
-            Move(emblem, hero, 14, 8, 72, 72);
-            SetIcon(emblem.GetComponent<Image>(), WaveArt("resort-emblem"));
-            Move(view.Heading.transform, hero, 100, 18, 318, 52);
-            StyleText(view.Heading, bold, 30, MenuStyle.Cream);
-            FitText(view.Heading, 23);
+            Move(view.Heading.transform, hero, 0, 0, 460, 44);
+            StyleText(view.Heading, bold, 30, Color.white, TextAlignmentOptions.Midline);
+            FitText(view.Heading, 26);
             view.Heading.text = "WAVE 1 COMPLETE!";
 
-            var ratingDivider = Node(hero, "RatingDivider");
-            Place(ratingDivider, 426, 14, 1, 60);
-            Paint(ratingDivider, null, MenuStyle.DividerColor);
-            var ratingLabel = Label(hero, "RatingLabel", "GUEST RATING", semibold, 12, LagoonText,
-                444, 6, 204, 20, TextAlignmentOptions.Midline);
-            ratingLabel.characterSpacing = 6;
-
+            var ratingPlate = Node(hero, "RatingPlate");
+            Place(ratingPlate, 117, 44, 226, 43);
+            Paint(ratingPlate, rounded, new Color32(176, 151, 110, 255), 1.2f);
+            var plateFace = Node(ratingPlate, "Face");
+            Place(plateFace, 1, 1, 224, 41);
+            Paint(plateFace, rounded, new Color32(22, 57, 68, 255), 1.3f);
+            plateFace.SetAsFirstSibling();
             var rating = view.Stars;
-            Move(rating.transform, hero, 449, 26, 196, 36);
-            rating.Filled = WaveArt("rating-star");
-            rating.Empty = WaveArt("rating-empty");
+            Move(rating.transform, ratingPlate, 22, 6, 182, 30);
+            rating.Filled = icons["StarFilled"];
+            rating.Empty = icons["StarEmpty"];
             for (var index = 0; index < rating.Stars.Length; index++)
             {
                 var star = rating.Stars[index];
-                Place(star.transform, index * 40, 0, 36, 36);
+                Place(star.transform, index * 38, 0, 30, 30);
                 star.preserveAspect = true;
                 star.raycastTarget = false;
             }
             rating.SetRating(rating.Rating);
 
-            var perfect = view.PerfectStayBadge.transform;
-            Move(perfect, hero, 482, 65, 130, 18);
-            Paint((RectTransform)perfect, rounded, new Color32(255, 232, 169, 255), 2f);
-            Remove(perfect, "Fill");
-            Remove(perfect, "LeftStar");
-            Remove(perfect, "RightStar");
-            Label(perfect, "Label", "PERFECT STAY", bold, 11, Ink, 0, 0, 130, 18, TextAlignmentOptions.Midline);
+            var perfect = (RectTransform)view.PerfectStayBadge.transform;
+            Move(perfect, hero, 168, 92, 124, 16);
+            Paint(perfect, rounded, new Color32(255, 229, 153, 255), 2f);
+            Label(perfect, "Label", "PERFECT STAY", bold, 11, Ink, 0, 0, 124, 16, TextAlignmentOptions.Midline);
+
+            var card = Node(content, "ResultCard");
+            Place(card, 104, 125, 752, 275);
+            Paint(card, rounded, new Color32(209, 185, 157, 255), 1.15f);
+            var cardShadow = card.GetComponent<Shadow>() ?? card.gameObject.AddComponent<Shadow>();
+            cardShadow.effectColor = new Color32(5, 28, 38, 125);
+            cardShadow.effectDistance = new Vector2(0, -7);
+            cardShadow.useGraphicAlpha = true;
+            var face = Node(card, "Face");
+            Place(face, 1, 1, 750, 273);
+            Paint(face, rounded, Panel, 1.2f);
+            card.SetAsFirstSibling();
+
+            var separator = Node(card, "ColumnsDivider");
+            Place(separator, 376, 22, 1, 231);
+            Paint(separator, null, Divider);
 
             var performance = (RectTransform)content.Find("PerformancePanel");
-            Place(performance, 28, 118, 364, 246);
-            Remove(performance, "Fill");
+            Place(performance, 130, 145, 324, 235);
+            Remove(performance, "Face");
             RemoveImage(performance);
-            Label(performance, "Title", "PERFORMANCE", bold, 17, MenuStyle.Cream, 0, 0, 364, 24);
+            Label(performance, "Title", "PERFORMANCE", semibold, 19, Ink, 0, 0, 324, 26);
+            Metric(view.Served, "ServedLabel", "Needs served", 0);
+            Metric(view.Satisfaction, "SatisfactionLabel", "Avg. satisfaction", 166);
+            PlaceDivider(performance, "FeedbackDivider", 100);
 
-            Metric(view.Served, "ServedLabel", "Guests served", 0,
-                new Color32(248, 229, 193, 255), Ink);
-            Metric(view.Satisfaction, "SatisfactionLabel", "Wave satisfaction", 188,
-                new Color32(223, 239, 224, 255), LagoonInk);
-
-            var feedbackDivider = Node(performance, "FeedbackDivider");
-            Place(feedbackDivider, 0, 98, 364, 1);
-            Paint(feedbackDivider, null, MenuStyle.DividerColor);
-
-            // One row per service that had guests: Reception, Restaurant, Beach Bar, Pool, Bungalows.
             var list = Node(performance, "ServicesList");
-            Place(list, 0, 106, 364, 140);
-            view.Services = new ServiceResultRowView[5];
+            Place(list, 0, 109, 324, 125);
+            var sampleNames = new[] { "Reception", "Restaurant", "Beach Bar" };
+            var sampleIcons = new[] { view.NeedIcons[0], view.NeedIcons[2], view.NeedIcons[1] };
             for (var index = 0; index < view.Services.Length; index++)
-                view.Services[index] = ServiceRow(list, index);
-            view.NeedIcons = new[]
             {
-                Load<Sprite>(Art + "UI/WaveNeeds/Icons/Rooms.png"),
-                Load<Sprite>(Art + "UI/WaveNeeds/Icons/Drinks.png"),
-                Load<Sprite>(Art + "UI/WaveNeeds/Icons/Food.png"),
-                Load<Sprite>(Art + "UI/WaveNeeds/Icons/Relax.png"),
-                Load<Sprite>(Art + "UI/WaveNeeds/Icons/OceanView.png")
-            };
-
-            var columnsDivider = Node(content, "ColumnsDivider");
-            Place(columnsDivider, 406, 122, 1, 240);
-            Paint(columnsDivider, null, MenuStyle.DividerColor);
+                var row = view.Services[index];
+                var showSample = index < sampleNames.Length;
+                row.gameObject.SetActive(showSample);
+                Place(row.transform, 0, index * 25, 324, 23);
+                Stretch(row.Highlight.rectTransform);
+                Paint(row.Highlight.rectTransform, rounded, new Color32(249, 238, 224, 255), 2.5f);
+                Place(row.Icon.transform, 4, 3, 17, 17);
+                Move(row.Name.transform, row.transform, 27, 0, 101, 23);
+                StyleText(row.Name, semibold, 13, Ink);
+                FitText(row.Name, 11);
+                Place(row.Detail.transform, 133, 0, 113, 23);
+                StyleText(row.Detail, regular, 12, Body);
+                FitText(row.Detail, 10);
+                Place(row.StatusChip.transform, 250, 3, 71, 17);
+                Place(row.Status.transform, 0, 0, 71, 17);
+                StyleText(row.Status, semibold, 10, Green, TextAlignmentOptions.Midline);
+                if (showSample)
+                {
+                    var queued = index == 1;
+                    row.Name.text = sampleNames[index];
+                    row.Icon.sprite = sampleIcons[index];
+                    row.Detail.text = queued ? "4 guests, 18s avg" : "4 guests, 2s avg";
+                    row.Status.text = queued ? "FULL" : "GREAT";
+                    row.Status.color = queued ? new Color32(125, 67, 33, 255) : Green;
+                    row.StatusChip.color = new Color32(242, 217, 191, 255);
+                    row.StatusChip.enabled = queued;
+                    row.Highlight.enabled = queued;
+                }
+            }
 
             var rewards = (RectTransform)content.Find("RewardsPanel");
-            Place(rewards, 421, 118, 271, 246);
-            Remove(rewards, "Fill");
+            Place(rewards, 506, 145, 324, 235);
+            Remove(rewards, "Face");
             RemoveImage(rewards);
-            Label(rewards, "Title", "REWARDS EARNED", bold, 17, MenuStyle.Cream, 0, 0, 271, 24);
-            Reward("Coins", "Coins", "+270", "CoinsCard/CoinStack.png", 30, new Color32(253, 237, 203, 255), Ink);
-            Reward("Energy", "Energy", "+3", "EnergyCard/EnergyBolt.png", 72, new Color32(223, 239, 224, 255), LagoonInk);
-            Reward("ResortValue", "Resort Value", "+5", "ResortValueCard/ResortStar.png", 114, new Color32(253, 237, 203, 255), Ink);
+            Label(rewards, "Title", "REWARDS EARNED", semibold, 19, Ink, 0, 0, 324, 26);
+            Reward("Coins", "Coins", "+270", 0);
+            Reward("Energy", "Energy", "+3", 108);
+            Reward("ResortValue", "Resort Value", "+5", 216);
+            PlaceDivider(rewards, "ReviewDivider", 100);
 
-            // A guest quote that reflects the wave's best or worst moment.
             var review = Node(rewards, "GuestReview");
-            Place(review, 0, 162, 271, 84);
-            Paint(review, rounded, LagoonSurface, 1.6f);
-            var positiveIcon = (content.Find("PerformancePanel/PositiveIcon") ?? review.Find("PositiveIcon")).GetComponent<Image>();
-            Move(positiveIcon.transform, review, 10, 8, 20, 20);
-            SetIcon(positiveIcon, Load<Sprite>(Art + "UI/WaveComplete/Icons/HappyGuests.png"));
-            var reviewTitle = Label(review, "ReviewTitle", "GUEST REVIEW", semibold, 12, LagoonText, 38, 8, 222, 20);
-            reviewTitle.characterSpacing = 4;
-            Move(view.Feedback.transform, review, 12, 32, 247, 46);
-            StyleText(view.Feedback, regular, 14, MenuStyle.Cream);
-            view.Feedback.fontStyle = FontStyles.Italic;
+            Place(review, 0, 108, 324, 46);
+            RemoveImage(review);
+            Remove(review, "PositiveIcon");
+            Remove(review, "ReviewTitle");
+            Place(view.Feedback.transform, 0, 0, 324, 46);
+            StyleText(view.Feedback, regular, 15, Body);
             view.Feedback.textWrappingMode = TextWrappingModes.Normal;
-            view.Feedback.alignment = TextAlignmentOptions.TopLeft;
-            FitText(view.Feedback, 11);
-            view.Feedback.text = "\u201CThe Restaurant was packed. We waited ages.\u201D";
+            FitText(view.Feedback, 12);
 
-            // The main queue and one concrete recommendation for the next wave.
-            var tipStrip = Node(content, "TipStrip");
-            Place(tipStrip, 28, 370, 664, 40);
-            var warningIcon = (content.Find("PerformancePanel/WarningIcon") ?? tipStrip.Find("WarningIcon")).GetComponent<Image>();
-            Move(warningIcon.transform, tipStrip, 0, 8, 24, 24);
-            SetIcon(warningIcon, Load<Sprite>(Art + "UI/WaveComplete/Icons/GuestQueue.png"));
-            var warning = (content.Find("PerformancePanel/Warning") ?? tipStrip.Find("Warning")).GetComponent<TextMeshProUGUI>();
-            // Warning above, tip below, each across the full width so neither text shrinks.
-            Move(warning.transform, tipStrip, 32, 0, 632, 20);
-            StyleText(warning, semibold, 15, MenuStyle.Gold);
+            var tipStrip = content.Find("TipStrip") ?? rewards.Find("TipStrip");
+            Move(tipStrip, rewards, 0, 160, 324, 73);
+            Paint((RectTransform)tipStrip, rounded, new Color32(246, 238, 224, 255), 1.9f);
+            var warningIcon = tipStrip.Find("WarningIcon").GetComponent<Image>();
+            Place(warningIcon.transform, 12, 12, 17, 17);
+            SetIcon(warningIcon, icons["QueueWarning"]);
+            var warning = tipStrip.Find("Warning").GetComponent<TextMeshProUGUI>();
+            Place(warning.transform, 38, 9, 274, 21);
+            StyleText(warning, semibold, 14, Ink);
             FitText(warning, 12);
-            warning.text = "Restaurant ran out of seats";
-            var tip = Label(tipStrip, "Tip", "<b>Tip:</b> Upgrade the Restaurant for more seats.", regular, 14, LagoonText, 32, 20, 632, 20);
-            tip.richText = true;
-            view.Tip = tip;
+            Place(view.Tip.transform, 38, 34, 274, 34);
+            StyleText(view.Tip, regular, 13, Body, TextAlignmentOptions.TopLeft);
+            view.Tip.textWrappingMode = TextWrappingModes.Normal;
+            FitText(view.Tip, 12);
+            view.Tip.text = "Upgrade the Restaurant for more seats.";
 
             var button = (RectTransform)view.ClaimButton.transform;
-            const int buttonWidth = 300;
-            const int buttonHeight = 48;
-            Place(button, 210, 418, buttonWidth, buttonHeight);
-            Remove(button, "Fill");
-            Remove(button, "CelebrationIcon");
+            Remove(content, "ClaimButtonShadow");
+            button.SetAsLastSibling();
+            const int buttonHeight = 53;
+            Place(button, 340, 423, 280, buttonHeight);
             var buttonImage = Paint(button, null, Color.white);
             buttonImage.raycastTarget = true;
             view.ClaimButton.targetGraphic = buttonImage;
-            Label(button, "Label", "COLLECT REWARDS", bold, 22, Ink, 16, 0, buttonWidth - 32, buttonHeight,
+            var claimIcon = Node(button, "CelebrationIcon");
+            Place(claimIcon, 23, 12, 29, 29);
+            Paint(claimIcon, icons["ClaimRewards"], Color.white).preserveAspect = true;
+            Label(button, "Label", "CLAIM REWARDS", bold, 22, MenuStyle.Ink, 52, 0, 204, buttonHeight,
                 TextAlignmentOptions.Midline);
-            MenuStyle.StyleGradientButton(view.ClaimButton, true, buttonHeight, 17, 22);
-
-            var confetti = (RectTransform)content.Find("Confetti");
-            Stretch(confetti);
-            confetti.SetAsLastSibling();
-            var celebration = root.GetComponent<WaveCompleteCelebration>();
-            celebration.ParticleCount = 24;
-            celebration.ConfettiSprite = WaveArt("confetti");
+            MenuStyle.StyleGradientButton(view.ClaimButton, true, buttonHeight, 18, 22);
 
             if (!PrefabUtility.SaveAsPrefabAsset(root, PrefabPath))
                 throw new InvalidOperationException("Could not save the Wave Complete prefab.");
 
-            void Metric(TextMeshProUGUI value, string labelName, string label, int x, Color fill, Color valueColor)
+            void PlaceDivider(Transform section, string nodeName, int y)
             {
-                const int width = 176;
-                var tile = Node(performance, value.name + "Tile");
-                Place(tile, x, 30, width, 60);
-                Paint(tile, rounded, fill, 1.65f);
-                Move(value.transform, tile, 12, 3, width - 24, 34);
-                StyleText(value, bold, 27, valueColor);
-                FitText(value, 20);
-                var caption = performance.Find(labelName) ?? tile.Find(labelName);
-                Move(caption, tile, 12, 36, width - 24, 20);
-                var captionText = caption.GetComponent<TextMeshProUGUI>();
-                StyleText(captionText, semibold, 13, valueColor);
-                FitText(captionText, 11);
-                captionText.text = label;
+                var divider = Node(section, nodeName);
+                Place(divider, 0, y, 324, 1);
+                Paint(divider, null, Divider);
             }
 
-            void Reward(string name, string label, string sample, string iconPath, int y, Color fill, Color color)
+            void Metric(TextMeshProUGUI value, string labelName, string label, int x)
+            {
+                var tile = (RectTransform)value.transform.parent;
+                Place(tile, x, 35, 156, 59);
+                RemoveImage(tile);
+                Place(value.transform, 0, 0, 156, 34);
+                StyleText(value, bold, 26, Ink);
+                FitText(value, 20);
+                Label(tile, labelName, label, regular, 14, Body, 0, 35, 156, 22);
+            }
+
+            void Reward(string name, string label, string sample, int x)
             {
                 var row = (RectTransform)rewards.Find(name);
-                Place(row, 0, y, 271, 38);
-                Paint(row, rounded, fill, 1.8f);
+                Place(row, x, 30, 108, 65);
+                RemoveImage(row);
                 var item = row.GetComponent<RewardItemView>();
-                SetIcon(item.Icon, Load<Sprite>(Art + "UI/HomeIsland/" + iconPath));
-                Place(item.Icon.transform, 9, 4, 30, 30);
-                Label(row, "RewardName", label, semibold, 15, color, 48, 0, 109, 38);
-                Place(item.Amount.transform, 157, 0, 101, 38);
-                StyleText(item.Amount, bold, 23, color, TextAlignmentOptions.MidlineRight);
-                FitText(item.Amount, 13);
+                SetIcon(item.Icon, icons[name]);
+                Place(item.Icon.transform, 42, 0, 24, 24);
+                Place(item.Amount.transform, 0, 24, 108, 24);
+                StyleText(item.Amount, bold, 20, Ink, TextAlignmentOptions.Midline);
+                FitText(item.Amount, 16);
                 item.Amount.text = sample;
-            }
-
-            ServiceResultRowView ServiceRow(RectTransform parent, int index)
-            {
-                var row = Node(parent, "Service" + index);
-                Place(row, 0, index * 28, 364, 26);
-                if (!row.TryGetComponent<ServiceResultRowView>(out var rowView))
-                    rowView = row.gameObject.AddComponent<ServiceResultRowView>();
-                var highlight = Node(row, "Highlight");
-                Stretch(highlight);
-                rowView.Highlight = Paint(highlight, rounded, new Color32(255, 196, 180, 46), 2.4f);
-                var icon = Node(row, "Icon");
-                Place(icon, 6, 3, 20, 20);
-                if (!icon.TryGetComponent<Image>(out var iconImage))
-                    iconImage = icon.gameObject.AddComponent<Image>();
-                rowView.Icon = iconImage;
-                SetIcon(rowView.Icon, Load<Sprite>(Art + "UI/WaveNeeds/Icons/Rooms.png"));
-                rowView.Name = Label(row, "Name", "Reception", semibold, 14, MenuStyle.Cream, 32, 0, 104, 26);
-                rowView.Detail = Label(row, "Detail", "12 guests, avg wait 2s", regular, 12, LagoonText, 138, 0, 134, 26);
-                var chip = Node(row, "StatusChip");
-                Place(chip, 278, 3, 84, 20);
-                rowView.StatusChip = Paint(chip, rounded, new Color32(203, 236, 212, 255), 2.6f);
-                rowView.Status = Label(chip, "Status", "GREAT", bold, 11, LagoonInk, 0, 0, 84, 20, TextAlignmentOptions.Midline);
-                return rowView;
+                Label(row, "RewardName", label, regular, 12, Body, 0, 48, 108, 17, TextAlignmentOptions.Midline);
             }
         }
         finally
@@ -247,8 +237,6 @@ public static class WaveCompleteUiSetup
             PrefabUtility.UnloadPrefabContents(root);
         }
     }
-
-    private static Sprite WaveArt(string name) => ResortArtCatalog.LoadSprite("WaveComplete", name);
 
     private static T Load<T>(string path) where T : UnityEngine.Object
     {
