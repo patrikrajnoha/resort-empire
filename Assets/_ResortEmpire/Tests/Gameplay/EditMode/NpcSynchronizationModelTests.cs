@@ -23,18 +23,18 @@ namespace ResortEmpire.Gameplay.Tests
         }
 
         [Test]
-        public void GuestsAlreadyInServiceWhenTheIslandAppearsArePlacedWhereTheyAre()
+        public void GuestsAlreadyInServiceWhenTheIslandAppearsEnterFromTheBoat()
         {
             var director = new TouristOccupancyDirector();
             Plan(director, 20, State(BuildingId.Restaurant, inService: 2, capacity: 4));
 
             Assert.That(dispatches, Has.Count.EqualTo(2));
             foreach (var dispatch in dispatches)
-                Assert.That(dispatch.Origin, Is.EqualTo(TouristOrigin.InPlace), "A restored or resumed wave must not replay walks from the pier.");
+                Assert.That(dispatch.Origin, Is.EqualTo(TouristOrigin.Pier));
         }
 
         [Test]
-        public void NewServiceComesFromThePierOrFromTheQueueThatWasWaiting()
+        public void NewServiceAlwaysEntersFromThePier()
         {
             var director = new TouristOccupancyDirector();
             Plan(director, 20, State(BuildingId.Reception, 0, waiting: 0), State(BuildingId.BeachBar, 0, waiting: 2));
@@ -43,7 +43,7 @@ namespace ResortEmpire.Gameplay.Tests
             Plan(director, 20, State(BuildingId.Reception, 1, waiting: 0), State(BuildingId.BeachBar, 1, waiting: 1));
 
             Assert.That(Origin(BuildingId.Reception), Is.EqualTo(TouristOrigin.Pier));
-            Assert.That(Origin(BuildingId.BeachBar), Is.EqualTo(TouristOrigin.Queue));
+            Assert.That(Origin(BuildingId.BeachBar), Is.EqualTo(TouristOrigin.Pier));
         }
 
         [Test]
@@ -97,8 +97,7 @@ namespace ResortEmpire.Gameplay.Tests
             Plan(director, 20, State(BuildingId.Reception, 0, waiting: 3));
             Plan(director, 20, waveId: 2, State(BuildingId.Reception, 1, waiting: 0));
 
-            Assert.That(Origin(BuildingId.Reception), Is.EqualTo(TouristOrigin.InPlace),
-                "The previous wave's queue must not make a new wave's guests come from a queue.");
+            Assert.That(Origin(BuildingId.Reception), Is.EqualTo(TouristOrigin.Pier));
         }
 
         private void Plan(TouristOccupancyDirector director, int free, params BuildingServiceState[] states)

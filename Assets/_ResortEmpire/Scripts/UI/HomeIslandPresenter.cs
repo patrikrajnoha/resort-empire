@@ -116,6 +116,7 @@ namespace ResortEmpire.UI
         private GameObject resourcesBar;
         private float nextLiveStatusRefresh;
         private BoatArrivalSignal boatArrival;
+        private TouristVisualSpawner touristSpawner;
         private ResponsiveEdgePanel liveTablet;
         private PauseMenuController pauseMenu;
         private Vector3 liveButtonRestScale;
@@ -161,6 +162,7 @@ namespace ResortEmpire.UI
             if (navigation == null) navigation = FindAnyObjectByType<ResortUiStateCoordinator>();
             if (buildingInfo == null) buildingInfo = FindAnyObjectByType<BuildingInfoPanelPresenter>(FindObjectsInactive.Include);
             boatArrival = FindAnyObjectByType<BoatArrivalSignal>(FindObjectsInactive.Include);
+            touristSpawner = FindAnyObjectByType<TouristVisualSpawner>(FindObjectsInactive.Include);
             liveTablet = FindAnyObjectByType<ResponsiveEdgePanel>(FindObjectsInactive.Include);
             pauseMenu = FindAnyObjectByType<PauseMenuController>(FindObjectsInactive.Include);
             if (TabletTarget != null) liveButtonRestScale = TabletTarget.localScale;
@@ -505,6 +507,13 @@ namespace ResortEmpire.UI
 
                 var capacity = need?.Capacity ?? building.Capacity;
                 var occupied = live ? need?.InService ?? -2 : -1;
+                if (live && building.BuildingId == BuildingId.BeachBar && occupied >= 0
+                    && touristSpawner != null && touristSpawner.SynchronizeWithService)
+                    occupied = Mathf.Min(occupied, touristSpawner.VisibleBarSeatCount);
+                if (live && building.BuildingId == BuildingId.Restaurant && occupied >= 0
+                    && touristSpawner != null && touristSpawner.SynchronizeWithService
+                    && touristSpawner.HasVisibleRestaurantSeats)
+                    occupied = Mathf.Min(occupied, touristSpawner.VisibleRestaurantSeatCount);
                 var waiting = need?.Waiting ?? -1;
                 var tint = ServiceTint(live, need?.Status, workers, waiting);
                 var now = Time.unscaledTime;

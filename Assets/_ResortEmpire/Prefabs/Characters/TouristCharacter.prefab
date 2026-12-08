@@ -11,6 +11,7 @@ GameObject:
   - component: {fileID: 396356918391479459}
   - component: {fileID: 2707641663772586444}
   - component: {fileID: 6383530086252007039}
+  - component: {fileID: 6383530086252007040}
   m_Layer: 0
   m_Name: TouristCharacter
   m_TagString: Untagged
@@ -75,3 +76,19 @@ MonoBehaviour:
   m_FillOrigin: 0
   m_UseSpriteMesh: 0
   m_PixelsPerUnitMultiplier: 1
+--- !u!114 &6383530086252007040
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 6377718088575244305}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: fc46d8f6b20347b6bea90e39a44b5ee2, type: 3}
+  m_Name:
+  m_EditorClassIdentifier: ResortEmpire.Gameplay.Integration::ResortEmpire.Gameplay.Integration.TouristActivityView
+  phoneSprite: {fileID: 5526031270157831401, guid: 256fa884b3114342b3184789ffa323c2, type: 3}
+  cameraSprite: {fileID: 5526031270157831402, guid: 497ef10f8c7a4d1a897aea3b7ac9ac57, type: 3}
+  drinkSprite: {fileID: 5526031270157831403, guid: 4ee675013d814f8193d2396d12fa9fa9, type: 3}
+  fanSprite: {fileID: 5526031270157831404, guid: 7180a23282da42e098aa69729f873d73, type: 3}

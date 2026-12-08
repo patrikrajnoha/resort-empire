@@ -1,22 +1,26 @@
 # Tourist NPC Synchronization
 
 `TouristVisualSpawner` on `IslandContent/TouristVisuals` has **Synchronize With Service** enabled in
-the Resort scene. In this mode tourists mirror the wave simulation instead of walking an ambient
-loop. Everything is presentation only. The visuals read `CurrentWaveSnapshot`, `NeedCompleted`
-and `WaveCompleted` and never call a gameplay command, so demand, queues, service, satisfaction
-and rewards are unchanged. With the toggle off, the original ambient loop runs as before.
+the Resort scene. The spawner reads `CurrentWaveSnapshot`, `NeedCompleted` and `WaveCompleted`
+to route visitors and display service and queue activity. With the toggle off, tourists follow
+the ambient loop.
 
 ## What the island shows
+
+The regular waves in `DemoEconomy` schedule 12, 18, 24, 26, 34, 40, 42 and 52 visual
+visitors from the docked boat. The visitor schedule uses the wave's 90-second arrival window.
+Service needs have their own per-building totals. Each visitor represents a share of
+that demand, and the same visual walks from the queue into service when admitted.
 
 | Gameplay state | Tourist visuals |
 | --- | --- |
 | Wave incoming, boat not docked | No tourists. |
-| Guest admitted to service | One tourist per occupied service seat. They walk up from the pier, or step in from the building's queue if guests were waiting. |
-| Guests waiting for a seat | The queue line and bubbles from `GuestQueueVisualizer` (see `GuestQueueFeedback.md`). |
+| Guest admitted to service | A visitor disembarks from the docked boat, crosses the pier, and walks to a free seat or steps in from the building's queue. |
+| Guests waiting for a seat | Visitors walk to the queue. `GuestQueueVisualizer` uses simulation demand for the queue bubbles (see `GuestQueueFeedback.md`). |
 | Service finished | That guest leaves the building and walks back to the pier, where the visual is returned to the pool. |
 | Wave paused (pause menu, app in background) | Tourists, queues and bubbles freeze in place. Nothing is added or removed. |
-| Restored active wave (Continue, or after a relaunch) | After Resume the boat docks, then guests still in service appear directly in their seats or inside their building. The restored queue lines appear immediately. No one walks in from the pier, and nobody is duplicated. |
-| Wave complete | Remaining guests walk to the pier. Dissatisfied guests then leave from their building one by one with a sad bubble. |
+| Restored active wave (Continue, or after a relaunch) | After Resume the boat docks, then guests already present are restored in service or queue positions. The remaining scheduled visitors continue to disembark from the boat. |
+| Wave complete | Remaining visitors walk to the pier. Sad bubbles can follow departing visitors. |
 | Results claimed (`UPGRADE` / `AWAITING_WAVE`) | All tourist visuals are cleared. |
 
 Occupants per building are capped by what the art can show:
@@ -28,10 +32,10 @@ Occupants per building are capped by what the art can show:
 | Pool | Loungers for its level |
 | Reception, Bungalows | `hiddenOccupantLimit` (2): guests are hidden inside |
 
-`synchronizedTouristLimit` (12) caps tourists across the island. Buildings take turns, so one
-busy building cannot use every tourist. Every 0.25 s, `TouristOccupancyDirector` compares the
-target with the tourists already assigned. Repeated events, pauses and restores therefore
-settle on the same picture rather than adding tourists.
+`synchronizedTouristLimit` (12) caps the fallback presentation used by configurations
+without scripted guest counts. Scripted waves reuse pooled figures and limit total pier
+arrivals to the configured count. Pause freezes the schedule, and restoring an active
+wave resumes the schedule from its checkpoint.
 
 ## Dissatisfied departures
 
@@ -39,11 +43,9 @@ When the wave completes, `DissatisfiedGuestPlanner` counts the served guests who
 them less than full marks under the economy's own unit score (`WaveRewardCalculator`). Those
 records are the ones the final wave result is computed from. A perfect wave sends nobody.
 
-The count is scaled down to `maxDissatisfiedDepartures` (6) on `GuestQueueVisualizer`. Each
-building keeps its share, and every building with unhappy guests shows at least one. Walkers
-set off `departureInterval` (0.6 s) apart. They don't count against the tourist limit, so
-guests still walking out after their service cannot crowd them out. Departures add no records,
-penalties or score changes.
+The count is scaled down to `maxDissatisfiedDepartures` (6) on `GuestQueueVisualizer`.
+Scripted waves display this feedback using visitors already departing from each building.
+Configurations without scripted guest counts can show a separate farewell walk.
 
 ## New NPC assets (SCRUM-122)
 

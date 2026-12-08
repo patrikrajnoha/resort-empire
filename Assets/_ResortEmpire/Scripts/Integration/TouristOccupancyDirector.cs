@@ -141,13 +141,9 @@ namespace ResortEmpire.Gameplay.Integration
 
         private TouristOrigin OriginFor(BuildingServiceState building, bool warmStart)
         {
-            if (warmStart)
-                return TouristOrigin.InPlace;
-
-            // A guest admitted while others were waiting came from the queue, not from the pier.
-            return previousWaiting.TryGetValue(building.BuildingId, out var waiting) && waiting > 0
-                ? TouristOrigin.Queue
-                : TouristOrigin.Pier;
+            // Every newly created visual must enter through the boat. Queue counts are
+            // simulation state, not proof that a visible character walked to the queue.
+            return TouristOrigin.Pier;
         }
     }
 }

@@ -112,6 +112,36 @@ namespace ResortEmpire.Gameplay.Tests
         }
 
         [Test]
+        public void ResortSceneUsesOneAtlasPerWaveAndRotatesTouristsWhenItReturns()
+        {
+            const string atlasFolder = "Assets/_ResortEmpire/Art/Shared/WorldAndUI/Characters/Tourists/";
+            var atlasNames = new[] { "tourists-atlas.png", "tourists-atlas-2.png", "tourists-atlas-3.png" };
+            var scene = UnityEditor.SceneManagement.EditorSceneManager.OpenPreviewScene("Assets/_ResortEmpire/Scenes/Resort.unity");
+            try
+            {
+                var sceneSpawner = scene.GetRootGameObjects()
+                    .SelectMany(root => root.GetComponentsInChildren<TouristVisualSpawner>(true))
+                    .Single();
+                var groupLeaders = new HashSet<Sprite>();
+                foreach (var waveId in new[] { 4, 2, 1, 7, 5, 8, 3, 6 })
+                {
+                    var expectedAtlas = atlasFolder + atlasNames[(waveId - 1) % atlasNames.Length];
+                    for (var index = 0; index < 12; index++)
+                    {
+                        var sprite = sceneSpawner.GetTouristSprite(waveId, index);
+                        Assert.That(AssetDatabase.GetAssetPath(sprite), Is.EqualTo(expectedAtlas), $"Wave {waveId}, guest {index}");
+                    }
+                    Assert.That(groupLeaders.Add(sceneSpawner.GetTouristSprite(waveId, 0)), Is.True,
+                        $"Wave {waveId} should start with a different tourist even when its atlas returns.");
+                }
+            }
+            finally
+            {
+                UnityEditor.SceneManagement.EditorSceneManager.ClosePreviewScene(scene);
+            }
+        }
+
+        [Test]
         public void WaveLifecycleShowsTouristsDuringActiveAndPausedPhasesThenHidesThem()
         {
             Assert.That(spawner.ActiveTouristCount, Is.Zero);
@@ -153,7 +183,7 @@ namespace ResortEmpire.Gameplay.Tests
         }
 
         [Test]
-        public void TouristsStartSpacedAroundConfiguredSpawnPoint()
+        public void TouristsLeaveFromTheSamePierPointWithoutRandomSpread()
         {
             boatArrivalSignal.NotifyArrived();
             var stateChanged = typeof(TouristVisualSpawner).GetMethod(
@@ -162,18 +192,40 @@ namespace ResortEmpire.Gameplay.Tests
 
             var tourists = containerObject.GetComponentsInChildren<Image>(true);
             Assert.That(tourists, Has.Length.EqualTo(5));
-            var expectedPositions = new[]
-            {
-                spawnPoint.anchoredPosition + new Vector2(-18f, 0f),
-                spawnPoint.anchoredPosition,
-                spawnPoint.anchoredPosition + new Vector2(18f, 0f),
-                spawnPoint.anchoredPosition + new Vector2(-9f, -12f),
-                spawnPoint.anchoredPosition + new Vector2(9f, -12f)
-            };
-
             for (var index = 0; index < tourists.Length; index++)
                 Assert.That(Vector2.Distance(tourists[index].rectTransform.anchoredPosition,
-                    expectedPositions[index]), Is.LessThan(7f));
+                    spawnPoint.anchoredPosition), Is.LessThan(7f));
+        }
+
+        [Test]
+        public void TouristsStartOnTheBoatThenCrossToThePier()
+        {
+            var boat = new GameObject("BoatVisualTest", typeof(RectTransform), typeof(BoatArrivalSignal));
+            try
+            {
+                var boatRect = boat.GetComponent<RectTransform>();
+                boatRect.SetParent(containerObject.transform, false);
+                boatRect.anchoredPosition = spawnPoint.anchoredPosition + new Vector2(-80f, -70f);
+                typeof(TouristVisualSpawner).GetMethod("UnbindFromGameplay", BindingFlags.Instance | BindingFlags.NonPublic)
+                    .Invoke(spawner, null);
+                SetPrivateField(spawner, "boatArrivalSignal", boat.GetComponent<BoatArrivalSignal>());
+                typeof(TouristVisualSpawner).GetMethod("BindToGameplay", BindingFlags.Instance | BindingFlags.NonPublic)
+                    .Invoke(spawner, null);
+
+                boat.GetComponent<BoatArrivalSignal>().NotifyArrived();
+                typeof(TouristVisualSpawner).GetMethod("HandleStateChanged", BindingFlags.Instance | BindingFlags.NonPublic)
+                    .Invoke(spawner, new object[] { GamePhase.AWAITING_WAVE, GamePhase.WAVE_ACTIVE });
+
+                var routine = ((IList)GetPrivateField(spawner, "touristRoutines"))[0];
+                var route = (IList)GetPrivateField(routine, "Route");
+                Assert.That(Vector2.Distance((Vector2)GetPrivateField(routine, "PathPosition"), boatRect.anchoredPosition),
+                    Is.LessThan(1f));
+                Assert.That(Vector2.Distance((Vector2)route[1], spawnPoint.anchoredPosition), Is.LessThan(1f));
+            }
+            finally
+            {
+                Object.DestroyImmediate(boat);
+            }
         }
 
         [Test]
@@ -196,6 +248,115 @@ namespace ResortEmpire.Gameplay.Tests
 
             Assert.That(Vector2.Distance(tourist.GetComponent<RectTransform>().anchoredPosition,
                 startPosition), Is.GreaterThan(1f), "Tourist remained at its spawn point instead of following its route.");
+        }
+
+        [Test]
+        public void TouristUsesItsWholeWalkingStepAcrossWaypointsWithoutBobbingOffThePath()
+        {
+            FindPrivateMethod("SetWaveVisibility", 1).Invoke(spawner, new object[] { true });
+            var routines = (IList)GetPrivateField(spawner, "touristRoutines");
+            var routine = routines[0];
+            var start = new Vector2(10f, 50f);
+            SetLastLeg(routine, start, new Vector2(14f, 50f));
+            ((IList)GetPrivateField(routine, "Route")).Add(new Vector2(100f, 50f));
+            var speed = (float)GetPrivateField(spawner, "walkSpeed");
+
+            FindPrivateMethod("MoveAlongRoutine", 2).Invoke(spawner, new[] { routine, (object)0.25f });
+
+            var pathPosition = (Vector2)GetPrivateField(routine, "PathPosition");
+            var guest = ((GameObject)GetPrivateField(routine, "Tourist")).transform;
+            Assert.That(pathPosition.x, Is.EqualTo(start.x + speed * 0.25f).Within(0.001f));
+            Assert.That(pathPosition.y, Is.EqualTo(start.y));
+            Assert.That(Vector2.Distance(guest.position, containerObject.transform.TransformPoint(pathPosition)), Is.LessThan(0.001f));
+        }
+
+        [Test]
+        public void WalkingGuestsAreSortedByDepthWithoutReorderingAuthoredMarkers()
+        {
+            FindPrivateMethod("SetWaveVisibility", 1).Invoke(spawner, new object[] { true });
+            var routines = (IList)GetPrivateField(spawner, "touristRoutines");
+            var first = ((GameObject)GetPrivateField(routines[0], "Tourist")).GetComponent<RectTransform>();
+            var second = ((GameObject)GetPrivateField(routines[1], "Tourist")).GetComponent<RectTransform>();
+            var draw = FindPrivateMethod("SetWalkingPosition", 2);
+            var markerOrder = spawnPoint.GetSiblingIndex();
+
+            draw.Invoke(spawner, new object[] { first, new Vector2(0f, 0f) });
+            draw.Invoke(spawner, new object[] { second, new Vector2(0f, 20f) });
+            Assert.That(first.GetSiblingIndex(), Is.GreaterThan(second.GetSiblingIndex()));
+
+            draw.Invoke(spawner, new object[] { first, new Vector2(0f, 40f) });
+            Assert.That(first.GetSiblingIndex(), Is.LessThan(second.GetSiblingIndex()));
+            Assert.That(spawnPoint.GetSiblingIndex(), Is.EqualTo(markerOrder));
+        }
+
+        [TestCase(true)]
+        [TestCase(false)]
+        public void BarApproachRendersBetweenBarAndReception(bool obstacleIsChildOfBuilding)
+        {
+            containerObject.transform.SetParent(islandBaseObject.transform, false);
+            var barVisual = new GameObject("BeachBarVisual", typeof(RectTransform)).GetComponent<RectTransform>();
+            barVisual.SetParent(islandBaseObject.transform, false);
+            var barSprite = new GameObject("BeachBarSprite", typeof(RectTransform)).GetComponent<RectTransform>();
+            barSprite.SetParent(barVisual, false);
+            SetPrivateField(spawner, "barNavigationObstacle", barSprite);
+            var receptionVisual = new GameObject("ReceptionVisual", typeof(RectTransform)).transform;
+            receptionVisual.SetParent(islandBaseObject.transform, false);
+            barSeatOverlay.SetParent(islandBaseObject.transform, false);
+            var roofObstacle = new GameObject("Reception", typeof(RectTransform)).GetComponent<RectTransform>();
+            roofObstacle.SetParent(receptionVisual, false);
+
+            boatArrivalSignal.NotifyArrived();
+            FindPrivateMethod("HandleStateChanged", 2).Invoke(spawner,
+                new object[] { GamePhase.AWAITING_WAVE, GamePhase.WAVE_ACTIVE });
+            SetPrivateField(spawner, "receptionNavigationObstacle", obstacleIsChildOfBuilding ? roofObstacle : (RectTransform)receptionVisual);
+            var routines = (IList)GetPrivateField(spawner, "touristRoutines");
+            var atDoor = routines[0];
+            var atBar = routines[1];
+            var behindRoof = routines[2];
+            SetLastLeg(atDoor, new Vector2(105f, 40f), new Vector2(120f, 40f));
+            SetLastLeg(behindRoof, new Vector2(-80f, 120f), new Vector2(120f, 120f));
+            SetPrivateField(behindRoof, "RoutineIndex", 0);
+            var aisle = new Vector2(260f, 20f);
+            SetLastLeg(atBar, new Vector2(230f, 20f), aisle);
+            ((IList)GetPrivateField(atBar, "Route")).Add(new Vector2(260f, 120f));
+
+            var advance = FindPrivateMethod("AdvanceTourists", 1);
+            advance.Invoke(spawner, new object[] { 0.05f });
+
+            var lead = (GameObject)GetPrivateField(atDoor, "Tourist");
+            var barGuest = (GameObject)GetPrivateField(atBar, "Tourist");
+            var other = (GameObject)GetPrivateField(behindRoof, "Tourist");
+            var entryLayer = islandBaseObject.transform.Find("TouristEntryLayer");
+            Assert.That(entryLayer, Is.Not.Null);
+            Assert.That(lead.transform.parent, Is.SameAs(entryLayer));
+            Assert.That(barGuest.transform.parent, Is.SameAs(containerObject.transform));
+            Assert.That(entryLayer.GetSiblingIndex(), Is.GreaterThan(receptionVisual.GetSiblingIndex()));
+            Assert.That(entryLayer.GetSiblingIndex(), Is.LessThan(barSeatOverlay.GetSiblingIndex()));
+            Assert.That(other.transform.parent, Is.SameAs(containerObject.transform));
+            Assert.That(containerObject.transform.GetSiblingIndex(), Is.LessThan(receptionVisual.GetSiblingIndex()));
+
+            SetPrivateField(atBar, "RouteIndex", 1);
+            SetPrivateField(atBar, "PathPosition", aisle);
+            advance.Invoke(spawner, new object[] { 0.05f });
+
+            var barApproachLayer = islandBaseObject.transform.Find("TouristBarApproachLayer");
+            Assert.That(barApproachLayer, Is.Not.Null);
+            Assert.That(barGuest.transform.parent, Is.SameAs(barApproachLayer));
+            Assert.That(barApproachLayer.GetSiblingIndex(), Is.GreaterThan(barVisual.GetSiblingIndex()));
+            Assert.That(barApproachLayer.GetSiblingIndex(), Is.LessThan(receptionVisual.GetSiblingIndex()));
+            Assert.That(barGuest.activeSelf, Is.True);
+            Assert.That(other.transform.parent, Is.SameAs(containerObject.transform));
+        }
+
+        private static void SetLastLeg(object routine, Vector2 position, Vector2 door)
+        {
+            var route = (IList)GetPrivateField(routine, "Route");
+            route.Clear();
+            route.Add(door);
+            SetPrivateField(routine, "RouteIndex", 0);
+            SetPrivateField(routine, "PathPosition", position);
+            SetPrivateField(routine, "StartDelayRemaining", 0f);
+            SetPrivateField(routine, "PortalExitRouteIndex", -1);
         }
 
         [TestCase("PalmObstacle")]
@@ -367,6 +528,17 @@ namespace ResortEmpire.Gameplay.Tests
         [Test]
         public void BarGuestLeavesVisualSeatThroughWalkableAnchorBeforeRestaurantRoute()
         {
+            containerObject.transform.SetParent(islandBaseObject.transform, false);
+            var barVisual = new GameObject("BeachBarVisual", typeof(RectTransform)).GetComponent<RectTransform>();
+            barVisual.SetParent(islandBaseObject.transform, false);
+            var barSprite = new GameObject("BeachBarSprite", typeof(RectTransform)).GetComponent<RectTransform>();
+            barSprite.SetParent(barVisual, false);
+            barSprite.anchoredPosition = new Vector2(-500f, 450f);
+            SetPrivateField(spawner, "barNavigationObstacle", barSprite);
+            barSeatOverlay.SetParent(islandBaseObject.transform, false);
+            var receptionVisual = new GameObject("ReceptionVisual", typeof(RectTransform)).GetComponent<RectTransform>();
+            receptionVisual.SetParent(islandBaseObject.transform, false);
+            SetPrivateField(spawner, "receptionNavigationObstacle", receptionVisual);
             var realMap = AssetDatabase.LoadAssetAtPath<Texture2D>(
                 "Assets/_ResortEmpire/Art/Shared/WorldAndUI/Island/Navigation/island-walkable.png");
             Assert.That(realMap, Is.Not.Null);
@@ -401,6 +573,13 @@ namespace ResortEmpire.Gameplay.Tests
                 "A bar guest should not be dropped when its visual stool is inside blocked art.");
             Assert.That(GetPrivateField(barRoutine, "RoutineIndex"), Is.EqualTo(2));
             Assert.That(GetPrivateField(barRoutine, "AtDestination"), Is.EqualTo(false));
+            var tourist = (GameObject)GetPrivateField(barRoutine, "Tourist");
+            var barApproachLayer = islandBaseObject.transform.Find("TouristBarApproachLayer");
+            Assert.That(barApproachLayer, Is.Not.Null);
+            Assert.That(tourist.transform.parent, Is.SameAs(barApproachLayer),
+                "A guest leaving the stool must be in front of the bar and behind Reception.");
+            Assert.That(barApproachLayer.GetSiblingIndex(), Is.GreaterThan(barVisual.GetSiblingIndex()));
+            Assert.That(barApproachLayer.GetSiblingIndex(), Is.LessThan(receptionVisual.GetSiblingIndex()));
 
             var route = (IList)GetPrivateField(barRoutine, "Route");
             Assert.That(route.Count, Is.GreaterThan(2));
