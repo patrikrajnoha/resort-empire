@@ -120,10 +120,12 @@ namespace ResortEmpire.UI
             home?.RefreshStartWaveVisibility();
             lastIntroductionFocus = FocusesIntroduction;
             SetIntroductionFocus(lastIntroductionFocus, true);
+            RefreshResourceVisibility();
         }
 
         private void OnDisable()
         {
+            if (needs != null) needs.SetTutorialForecastEmphasis(false);
             if (navigation != null)
             {
                 navigation.WorkerAllocationContextChanged -= HideExplanations;
@@ -137,7 +139,7 @@ namespace ResortEmpire.UI
                 gameplay.WorkerAssignmentChanged -= OnTutorialWorkerMoved;
             }
             EndGuidedFocus();
-            overlay?.HideAdvice();
+            if (overlay != null) overlay.HideAdvice();
             if (buildingInfo != null) buildingInfo.Opened -= OnUpgradeDetailsOpened;
             if (tabletStartup != null) tabletStartup.Hide();
             SetWorkerMoveBackdrop(false);
@@ -145,8 +147,17 @@ namespace ResortEmpire.UI
             ResetTabletCloseHint();
             HideCue();
             HideExplanations();
-            home?.RefreshStartWaveVisibility();
+            if (home != null) home.RefreshStartWaveVisibility();
             SetIntroductionFocus(false, true);
+            if (home != null) home.SetTutorialResourcesHidden(false);
+        }
+
+        private void LateUpdate() => RefreshResourceVisibility();
+
+        private void RefreshResourceVisibility()
+        {
+            if (home != null)
+                home.SetTutorialResourcesHidden(HoldsStartWave || overlay != null && overlay.ShowsAutomaticAdvice);
         }
 
         private void Update()
@@ -197,6 +208,10 @@ namespace ResortEmpire.UI
             if (!showingForecastLesson && tabletStartup != null && tabletStartup.gameObject.activeSelf)
                 tabletStartup.Hide();
             if (!showingForecastLesson || !needsPanel.IsFullyOpen) ResetTabletCloseHint();
+            if (needs != null)
+                needs.SetTutorialForecastEmphasis(showingForecastLesson && needsPanel.IsFullyOpen
+                    && !ReducedMotion && !forecastCloseExplained
+                    && (tabletStartup == null || !tabletStartup.isActiveAndEnabled));
 
             if (hudHelpTarget != null)
             {
@@ -211,6 +226,7 @@ namespace ResortEmpire.UI
                 HideIntroduction();
                 if (needsPanel.IsFullyOpen && (tabletStartup == null || !tabletStartup.isActiveAndEnabled))
                     UpdateTabletCloseHint(now);
+                if (forecastCloseExplained && needs != null) needs.SetTutorialForecastEmphasis(false);
                 return;
             }
 
@@ -402,11 +418,14 @@ namespace ResortEmpire.UI
         private void StopBuildingTour()
         {
             if (buildingTourStep < 0) return;
-            if (buildingTourMovesCamera) tutorialCamera?.EndTutorialTour();
+            if (buildingTourMovesCamera && tutorialCamera != null) tutorialCamera.EndTutorialTour();
             buildingTourMovesCamera = false;
             buildingTourStep = -1;
-            overlay?.SetIntroductionArrow(null, -1, ReducedMotion);
-            overlay?.SetIntroductionNextAvailable(true);
+            if (overlay != null)
+            {
+                overlay.SetIntroductionArrow(null, -1, ReducedMotion);
+                overlay.SetIntroductionNextAvailable(true);
+            }
         }
 
         private void AdvanceIntroduction()
@@ -450,8 +469,8 @@ namespace ResortEmpire.UI
 
         private void SetIntroductionFocus(bool focused, bool reduceMotion)
         {
-            home?.SetIntroductionHudHidden(focused);
-            overlay?.SetIntroductionDim(focused, reduceMotion);
+            if (home != null) home.SetIntroductionHudHidden(focused);
+            if (overlay != null) overlay.SetIntroductionDim(focused, reduceMotion);
         }
 
         private void RefreshIntroductionGates()
@@ -494,7 +513,7 @@ namespace ResortEmpire.UI
             tabletCloseReadyAt = 0f;
             if (tabletCloseEndsAt == 0f) return;
             tabletCloseEndsAt = 0f;
-            overlay?.HideTabletCloseAdvice();
+            if (overlay != null) overlay.HideTabletCloseAdvice();
             HideCue();
         }
 
@@ -593,7 +612,7 @@ namespace ResortEmpire.UI
             if (activeIslandTip == IslandTutorialTip.None) return;
             activeIslandTip = IslandTutorialTip.None;
             islandTipAnchor = null;
-            overlay?.HideAdvice();
+            if (overlay != null) overlay.HideAdvice();
             HideCue();
         }
 
@@ -616,12 +635,15 @@ namespace ResortEmpire.UI
         private void HideIntroduction()
         {
             StopBuildingTour();
-            home?.SetTutorialStartWavePulse(false);
-            home?.SetTutorialStartWavePress(0f);
-            home?.SetTutorialStartWaveHandRoom(false);
+            if (home != null)
+            {
+                home.SetTutorialStartWavePulse(false);
+                home.SetTutorialStartWavePress(0f);
+                home.SetTutorialStartWaveHandRoom(false);
+            }
             if (!introductionVisible) return;
             introductionVisible = false;
-            overlay?.HideAdvice();
+            if (overlay != null) overlay.HideAdvice();
         }
 
         private bool ExplanationsBlocked() => ExplanationsBlockedOutsideForecast
@@ -656,7 +678,7 @@ namespace ResortEmpire.UI
         {
             if (hudHelpTarget == null) return;
             hudHelpTarget = null;
-            overlay?.HideAdvice();
+            if (overlay != null) overlay.HideAdvice();
         }
 
         private void HideExplanations()
@@ -720,15 +742,18 @@ namespace ResortEmpire.UI
         {
             if (!currentAdvice.HasValue) return;
             currentAdvice = null;
-            overlay?.HideAdvice();
+            if (overlay != null) overlay.HideAdvice();
         }
 
         private void HideCue()
         {
             showingTabletIntro = false;
             cueEndsAt = 0f;
-            overlay?.HideLiveTabletIntroduction();
-            overlay?.Hide();
+            if (overlay != null)
+            {
+                overlay.HideLiveTabletIntroduction();
+                overlay.Hide();
+            }
         }
 
         private void SaveMilestone(TutorialMilestone milestone) => HandleTutorialSave(gameplay.TryAdvanceTutorial(milestone));

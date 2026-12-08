@@ -135,19 +135,25 @@ namespace ResortEmpire.UI
             Layout(cardBuildings.Count);
 
             var destination = context.Destination;
+            var focus = context.Focus;
+            var sourceName = focus.HasValue && context.IsStaffed(focus.Value)
+                ? ResortUiText.BuildingName(focus.Value)
+                : null;
             if (destination.HasValue)
-                header.text = "Move worker to " + ResortUiText.BuildingName(destination.Value);
+            {
+                var destinationName = ResortUiText.BuildingName(destination.Value);
+                header.text = sourceName != null ? $"{sourceName} to {destinationName}" : $"Move worker to {destinationName}";
+            }
             else
                 header.text = context.Target.HasValue
                     ? ResortUiText.BuildingName(context.Target.Value) + " is staffed"
                     : "All buildings staffed";
 
-            var focus = context.Focus;
             if (moveFeedback != null) subtitle.text = moveFeedback;
             else if (!destination.HasValue) subtitle.text = string.Empty;
             else if (!context.MovesAllowed) subtitle.text = "Worker moves are currently unavailable.";
-            else if (focus.HasValue && context.IsStaffed(focus.Value))
-                subtitle.text = ResortUiText.BuildingName(focus.Value) + " is already staffed. The building you choose will slow down.";
+            else if (sourceName != null)
+                subtitle.text = $"Move the Worker from {sourceName} or pick another staffed building.";
             else subtitle.text = "Pick a staffed building. Moving its Worker slows it down.";
         }
 

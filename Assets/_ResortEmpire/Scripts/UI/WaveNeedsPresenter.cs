@@ -45,6 +45,7 @@ namespace ResortEmpire.UI
             [NonSerialized] public Color BackgroundColor;
             [NonSerialized] public GameObject StatusRow;
             [NonSerialized] public GameObject ActionSlot;
+            [NonSerialized] public Vector3 RestScale;
         }
 
         [SerializeField] private ResortGameplayBootstrap gameplay;
@@ -82,6 +83,11 @@ namespace ResortEmpire.UI
         private int alertWaveId = -1;
         private string observedProfileId;
         private float nextAlertTime;
+        private bool tutorialForecastEmphasis;
+        private float tutorialForecastEmphasisStartedAt;
+        private const float ForecastCardInterval = 0.72f;
+        private const float ForecastCardPulseDuration = 0.58f;
+        private const float ForecastCardScale = 0.055f;
 
         [Header("Feedback toast")]
         [Tooltip("Short contextual messages. Never blocks taps; holds while S3 covers the panel.")]
@@ -154,6 +160,7 @@ namespace ResortEmpire.UI
             if (navigation == null) navigation = FindAnyObjectByType<ResortUiStateCoordinator>();
             foreach (var card in cards)
             {
+                if (card.Root != null) card.RestScale = card.Root.localScale;
                 if (card.Status != null) card.StatusRow = card.Status.transform.parent.gameObject;
                 if (card.Background == null && card.Root != null && card.Root.TryGetComponent<Image>(out var background))
                 {
@@ -184,6 +191,7 @@ namespace ResortEmpire.UI
 
         private void OnDisable()
         {
+            SetTutorialForecastEmphasis(false);
             CloseEnergyVideo();
             IslandWaveProgress = null;
             serviceLesson = null;
@@ -209,6 +217,7 @@ namespace ResortEmpire.UI
 
         private void Update()
         {
+            UpdateTutorialForecastEmphasis();
             UpdateEnergyVideo();
             UpdateFeedback();
             if (Time.unscaledTime < nextRefresh) return;
@@ -224,6 +233,7 @@ namespace ResortEmpire.UI
 
         private void HandleModeChanged()
         {
+            if (IsLive) SetTutorialForecastEmphasis(false);
             if (!IsLive) CloseEnergyVideo();
             scrollToTop = true;
             HideFeedback();
@@ -359,6 +369,49 @@ namespace ResortEmpire.UI
                 SetProgress(card.ProgressFill, service.DemandTotal, maxDemand);
             }
             ResetScrollIfRequested();
+        }
+
+        internal void SetTutorialForecastEmphasis(bool enabled)
+        {
+            enabled &= isActiveAndEnabled && !IsLive;
+            if (tutorialForecastEmphasis == enabled) return;
+            tutorialForecastEmphasis = enabled;
+            if (enabled)
+            {
+                tutorialForecastEmphasisStartedAt = Time.unscaledTime;
+                return;
+            }
+            foreach (var card in cards)
+                if (card?.Root != null) card.Root.localScale = card.RestScale;
+        }
+
+        private void UpdateTutorialForecastEmphasis()
+        {
+            if (!tutorialForecastEmphasis) return;
+            if (IsLive)
+            {
+                SetTutorialForecastEmphasis(false);
+                return;
+            }
+
+            var visibleCount = 0;
+            foreach (var card in cards)
+                if (card?.Root != null && card.Root.gameObject.activeSelf) visibleCount++;
+            if (visibleCount == 0) return;
+
+            var elapsed = Time.unscaledTime - tutorialForecastEmphasisStartedAt;
+            var index = Mathf.FloorToInt(elapsed / ForecastCardInterval) % visibleCount;
+            var phase = elapsed % ForecastCardInterval;
+            var pulse = phase < ForecastCardPulseDuration
+                ? Mathf.Sin(Mathf.PI * phase / ForecastCardPulseDuration) : 0f;
+            var visibleIndex = 0;
+            foreach (var card in cards)
+            {
+                if (card?.Root == null) continue;
+                var active = card.Root.gameObject.activeSelf;
+                card.Root.localScale = card.RestScale * (1f + (active && visibleIndex == index ? ForecastCardScale * pulse : 0f));
+                if (active) visibleIndex++;
+            }
         }
 
         private static WaveForecastDemand? FindForecast(WaveForecast forecast, NeedType need)

@@ -7,13 +7,14 @@ namespace ResortEmpire.UI
 {
     public sealed partial class TutorialController
     {
-        private const string WorkerPracticeCopy = "Let's prepare for the next wave. Tap this building and try moving a Worker.";
+        private const string WorkerPracticeCopy = "Tap a staffed building to move its Worker to a vacant building.";
         private const string WorkerEffectCopy = "Moving Workers changes how quickly your buildings serve guests.";
         private const string UpgradeGuideCopy =
             "Great job completing your first wave! Double-tap a building to see how you can upgrade it.";
         private const float WorkerEffectDuration = 3f;
 
         private BuildingId? guidedWorkerSource;
+        private string guidedWorkerInstruction;
         private float workerEffectVisibleTime;
         [SerializeField] private WorkerAllocationPresenter workerAllocation;
         private BuildingId? guidedUpgradeBuilding;
@@ -85,26 +86,29 @@ namespace ResortEmpire.UI
 
             if (!guidedWorkerSource.HasValue)
             {
-                guidedWorkerSource = ChooseWorkerSource();
+                var context = WorkerAllocationContext.Capture(gameplay, null, null);
+                guidedWorkerSource = ChooseWorkerSource(context);
                 if (!guidedWorkerSource.HasValue)
                 {
                     FinishWorkerGuide();
                     return true;
                 }
+                var sourceName = ResortUiText.BuildingName(guidedWorkerSource.Value);
+                var destinationName = ResortUiText.BuildingName(context.Destination.Value);
+                guidedWorkerInstruction = $"Tap {sourceName} to move its Worker to {destinationName}.";
                 FocusGuidedBuilding(guidedWorkerSource.Value, now);
             }
 
             if (guidedFocusActive && now < guidedFocusEndsAt) return true;
-            introductionVisible = overlay.ShowSummerLesson(startTarget, WorkerPracticeCopy, FinishWorkerGuide, ReducedMotion,
+            introductionVisible = overlay.ShowSummerLesson(startTarget, guidedWorkerInstruction, FinishWorkerGuide, ReducedMotion,
                 nextLabel: "Skip");
             PointAtBuilding(guidedWorkerSource.Value, "Tutorial Worker Building Hand");
             return true;
         }
 
-        private BuildingId? ChooseWorkerSource()
+        private BuildingId? ChooseWorkerSource(WorkerAllocationContext context)
         {
             if (buildingSelection == null) return null;
-            var context = WorkerAllocationContext.Capture(gameplay, null, null);
             var forecast = gameplay.NextWaveForecast;
             if (!context.Destination.HasValue || !forecast.HasWave) return null;
 
@@ -296,7 +300,7 @@ namespace ResortEmpire.UI
 
         private void EndGuidedFocus()
         {
-            if (guidedFocusActive) tutorialCamera?.EndTutorialTour();
+            if (guidedFocusActive && tutorialCamera != null) tutorialCamera.EndTutorialTour();
             guidedFocusActive = guidedFocusReturning = false;
             guidedFocusEndsAt = 0f;
         }

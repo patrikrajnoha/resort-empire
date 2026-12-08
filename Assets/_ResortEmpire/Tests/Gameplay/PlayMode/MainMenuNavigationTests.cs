@@ -1013,7 +1013,9 @@ namespace ResortEmpire.Gameplay.Tests
             var arrowNames = new[] { "Summer Arrow Reception", "Summer Arrow Restaurant", "Summer Arrow BeachBar" };
             Assert.That(arrowNames.All(name => GameObject.Find(name) == null), Is.True);
             var hud = SceneComponent<RectTransform>("HomeIslandView").GetComponent<CanvasGroup>();
+            var resourcesBar = hud.GetComponentsInChildren<RectTransform>(true).Single(rect => rect.name == "ResourcesBar");
             Assert.That(hud.alpha, Is.Zero);
+            Assert.That(resourcesBar.gameObject.activeSelf, Is.False);
             Assert.That(hud.blocksRaycasts, Is.False);
             Assert.That(GameObject.Find("Summer Island Dim"), Is.Not.Null);
             var first = portrait.sprite;
@@ -1068,12 +1070,16 @@ namespace ResortEmpire.Gameplay.Tests
             Assert.That(GameObject.Find("Summer Upgrade Advice"), Is.Null);
             yield return TapSummerNext();
             yield return WaitUntil(() => GameObject.Find("Summer Worker Advice") != null, "Summer's practice prompt");
-            Assert.That(text.text, Does.Contain("try moving a Worker"));
+            Assert.That(text.text, Does.Contain("its Worker to Beach Bar"));
+            yield return WaitUntil(() => !resourcesBar.gameObject.activeSelf,
+                "the resources bar to hide behind Summer's Worker prompt");
+            Assert.That(TabletButton().gameObject.activeInHierarchy, Is.True);
             Assert.That(GameObject.Find("StartWaveButton"), Is.Null);
             Assert.That(SceneComponent<Button>("Summer Next Button").GetComponentInChildren<TextMeshProUGUI>().text, Is.EqualTo("Skip"));
             yield return TapSummerNext();
             yield return WaitUntil(() => text.text.Contains("Tap Start Wave"), "the start-wave prompt after skipping practice");
             yield return WaitUntil(() => GameObject.Find("StartWaveButton") != null, "Start Wave to appear after Summer's prompt");
+            yield return WaitUntil(() => resourcesBar.gameObject.activeSelf, "the resources bar to return after worker practice");
             var start = SceneComponent<Button>("StartWaveButton");
             Assert.That(start.GetComponent<CanvasGroup>().alpha, Is.LessThan(1f));
             Assert.That(Gameplay().TutorialWorkerPracticed, Is.False);
@@ -1116,6 +1122,10 @@ namespace ResortEmpire.Gameplay.Tests
             Tap(Menu().NewGameButton);
             yield return WaitForGameplay();
             yield return FinishSummerIntroduction();
+            yield return TapSummerNext();
+            yield return WaitUntil(() => GameObject.Find("Summer Worker Advice") != null, "Summer's practice prompt");
+            yield return TapSummerNext();
+            yield return WaitUntil(() => GameObject.Find("ResourcesBar") != null, "the Resources bar to return after worker practice");
             var game = Gameplay();
             var resources = game.Resources;
             var resourcesBar = SceneComponent<RectTransform>("ResourcesBar");
@@ -1285,9 +1295,9 @@ namespace ResortEmpire.Gameplay.Tests
             Assert.That(forecastLabel.text, Is.EqualTo("NEXT: 22 NEEDS"));
             forecastLabel.ForceMeshUpdate();
             Assert.That(forecastLabel.isTextOverflowing, Is.False);
-            Tap(SceneComponent<TextMeshProUGUI>("CoinsText").GetComponentInParent<Button>());
-            Assert.That(GameObject.Find("Rio HUD Advice"), Is.Not.Null);
-            Assert.That(GameObject.Find("Captain Summer Introduction"), Is.Null);
+            var resourcesBar = UnityEngine.Object.FindObjectsByType<RectTransform>(FindObjectsInactive.Include)
+                .Single(rect => rect.name == "ResourcesBar");
+            Assert.That(resourcesBar.gameObject.activeSelf, Is.False, "The resource bar stays hidden during the guided Forecast prompt.");
 
             using (var input = new SimulatedTouchscreen())
             {
@@ -1338,12 +1348,14 @@ namespace ResortEmpire.Gameplay.Tests
 
             Assert.That(GameObject.Find("WaveNeedsPanel"), Is.Null);
             yield return WaitUntil(() => GameObject.Find("Tutorial Worker Building Hand") != null, "the Worker practice target");
-            Assert.That(SummerLessonText("Summer Worker Advice"), Is.EqualTo(
-                "Let's prepare for the next wave. Tap this building and try moving a Worker."));
             var navigationAfterForecast = UnityEngine.Object.FindAnyObjectByType<ResortUiStateCoordinator>();
             var chosen = GuidedBuilding("guidedWorkerSource");
             Assert.That(chosen.HasValue, Is.True);
-            Assert.That(navigationAfterForecast.CaptureWorkerAllocationContext().CanMoveFrom(chosen.Value), Is.True);
+            var allocation = navigationAfterForecast.CaptureWorkerAllocationContext();
+            Assert.That(allocation.CanMoveFrom(chosen.Value), Is.True);
+            var sourceName = WorkerBuildingLabel(chosen.Value);
+            var destinationName = WorkerBuildingLabel(allocation.Destination.Value);
+            Assert.That(SummerLessonText("Summer Worker Advice"), Is.EqualTo($"Tap {sourceName} to move its Worker to {destinationName}."));
             Assert.That(SceneComponent<Image>("Tutorial Worker Building Hand").raycastTarget, Is.False);
             Assert.That(game.Resources, Is.EqualTo(resources));
             Assert.That(game.CurrentPhase, Is.EqualTo(GamePhase.AWAITING_WAVE));
@@ -1531,6 +1543,9 @@ namespace ResortEmpire.Gameplay.Tests
 
         private static string SummerLessonText(string name) =>
             GameObject.Find(name)?.transform.Find("Rio Instruction").GetComponent<TextMeshProUGUI>().text ?? "";
+
+        private static string WorkerBuildingLabel(BuildingId building) =>
+            building == BuildingId.BeachBar ? "Beach Bar" : building.ToString();
 
         private static Button MoveButton(RectTransform sheet, BuildingId source)
         {
@@ -2018,6 +2033,9 @@ namespace ResortEmpire.Gameplay.Tests
             var navigation = UnityEngine.Object.FindAnyObjectByType<ResortUiStateCoordinator>();
             Assert.That(navigation.WorkerAllocationFocus, Is.EqualTo(source));
             Assert.That(navigation.CaptureWorkerAllocationContext().Destination, Is.EqualTo(vacant));
+            var sourceName = WorkerBuildingLabel(source);
+            var destinationName = WorkerBuildingLabel(vacant);
+            Assert.That(sheet.GetComponentsInChildren<TextMeshProUGUI>().Any(label => label.text == $"{sourceName} to {destinationName}"), Is.True);
             var move = MoveButton(sheet, source);
             yield return WaitUntil(() => TopHandler(Centre(move)) == move.gameObject, "the Worker sheet to receive taps");
             Tap(move);
