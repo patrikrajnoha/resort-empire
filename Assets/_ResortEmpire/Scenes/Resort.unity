@@ -18142,6 +18142,8 @@ MonoBehaviour:
   receptionExitPoint: {fileID: 3100000041}
   barSeatPoint: {fileID: 3100000031}
   barSeatOverlay: {fileID: 1943521883}
+  sleepingBarCatSprite: {fileID: 21300000, guid: ce87037c4a2442848ad75ea98a1a1903, type: 3}
+  barCatSleepFont: {fileID: 11400000, guid: 2ff510e7f9525334db4b32d6a917d489, type: 2}
   restaurantPoint: {fileID: 3100000033}
   poolEntrancePoint: {fileID: 1226950075}
   poolSeatLayouts:

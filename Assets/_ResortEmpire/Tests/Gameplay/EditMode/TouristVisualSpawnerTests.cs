@@ -275,9 +275,14 @@ namespace ResortEmpire.Gameplay.Tests
                 "Restaurant guests must use the authored route behind Reception.");
         }
 
-        [Test]
-        public void LevelOneBarReservesAtMostItsFourAuthoredStools()
+        [TestCase(-1)]
+        [TestCase(0)]
+        [TestCase(1)]
+        [TestCase(2)]
+        [TestCase(3)]
+        public void LevelOneBarOnlyReservesStoolsAvailableToGuests(int catSeatIndex)
         {
+            SetPrivateField(spawner, "barCatSeatIndex", catSeatIndex);
             boatArrivalSignal.NotifyArrived();
             var stateChanged = typeof(TouristVisualSpawner).GetMethod(
                 "HandleStateChanged", BindingFlags.Instance | BindingFlags.NonPublic);
@@ -308,8 +313,11 @@ namespace ResortEmpire.Gameplay.Tests
                     waitingGuests++;
             }
 
-            Assert.That(reservedSeats.Count, Is.EqualTo(4));
-            Assert.That(waitingGuests, Is.EqualTo(1));
+            var guestCapacity = catSeatIndex < 0 ? 4 : 3;
+            Assert.That(FindPrivateMethod("GetBarSeatCapacity", 0).Invoke(spawner, null), Is.EqualTo(guestCapacity));
+            Assert.That(reservedSeats.Count, Is.EqualTo(guestCapacity));
+            Assert.That(reservedSeats.Contains(catSeatIndex), Is.False);
+            Assert.That(waitingGuests, Is.EqualTo(5 - guestCapacity));
         }
 
         [TestCase(1)]
@@ -326,6 +334,7 @@ namespace ResortEmpire.Gameplay.Tests
 
             if (level > 1)
             {
+                SetPrivateField(spawner, "barCatSeatIndex", 0);
                 var stool = CreateDestination($"BarSeatEntry_Lvl{level}_01", new Vector2(240f, 86f));
                 ((IList)GetPrivateField(spawner, "barSeatEntryPoints")).Add(stool);
             }

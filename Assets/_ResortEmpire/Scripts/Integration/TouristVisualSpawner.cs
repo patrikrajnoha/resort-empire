@@ -252,6 +252,7 @@ namespace ResortEmpire.Gameplay.Integration
         {
             ResortDebugLevelOverride.Changed += HandleDebugLevelChanged;
             BindToGameplay();
+            RefreshBarCat();
             SynchronizeImmediately();
         }
 
@@ -262,6 +263,7 @@ namespace ResortEmpire.Gameplay.Integration
 
         private void Step(float deltaTime)
         {
+            AdvanceBarCat(deltaTime);
             if (synchronizeWithService)
                 StepSynchronized(deltaTime);
             if (ActiveTouristCount == 0 && !presentingWave)
@@ -275,12 +277,16 @@ namespace ResortEmpire.Gameplay.Integration
             ResortDebugLevelOverride.Changed -= HandleDebugLevelChanged;
             UnbindFromGameplay();
             DeactivateTourists();
+            if (sleepingBarCat != null)
+                sleepingBarCat.gameObject.SetActive(false);
             navigationMap = null;
             restaurantRouteMap = null;
         }
 
         private void OnDestroy()
         {
+            if (sleepingBarCat != null && Application.isPlaying)
+                Destroy(sleepingBarCat.gameObject);
             UnbindFromGameplay();
         }
 
@@ -466,6 +472,7 @@ namespace ResortEmpire.Gameplay.Integration
             gameplayFacade = gameplayBootstrap;
             gameplayFacade.StateChanged += HandleStateChanged;
             gameplayFacade.NeedCompleted += HandleNeedCompleted;
+            gameplayFacade.BuildingsChanged += HandleBarCatBuildingsChanged;
             if (boatArrivalSignal != null)
                 boatArrivalSignal.Arrived += HandleBoatArrived;
             subscribed = true;
@@ -478,6 +485,7 @@ namespace ResortEmpire.Gameplay.Integration
 
             gameplayFacade.StateChanged -= HandleStateChanged;
             gameplayFacade.NeedCompleted -= HandleNeedCompleted;
+            gameplayFacade.BuildingsChanged -= HandleBarCatBuildingsChanged;
             if (boatArrivalSignal != null)
                 boatArrivalSignal.Arrived -= HandleBoatArrived;
             gameplayFacade = null;
@@ -518,6 +526,7 @@ namespace ResortEmpire.Gameplay.Integration
 
         private void RefreshBarSeatAssignments()
         {
+            RefreshBarCat();
             if (touristRoutines.Count == 0)
                 return;
 
@@ -1590,16 +1599,20 @@ namespace ResortEmpire.Gameplay.Integration
             tourist.SetParent(barSeatOverlay, false);
             routine.PathPosition = barSeatOverlay.InverseTransformPoint(seatWorldPosition);
             SetTouristPosition(routine);
+            SortBarSeatVisual(tourist);
+        }
 
+        private void SortBarSeatVisual(Transform visual)
+        {
             // Canvas siblings drawn later appear in front. Keep stools ordered
-            // from left to right regardless of which guest sat down first.
-            tourist.SetAsLastSibling();
+            // from left to right regardless of which seat was occupied first.
+            visual.SetAsLastSibling();
             for (var index = 0; index < barSeatOverlay.childCount - 1; index++)
             {
-                if (barSeatOverlay.GetChild(index).localPosition.x <= routine.PathPosition.x)
+                if (barSeatOverlay.GetChild(index).localPosition.x <= visual.localPosition.x)
                     continue;
 
-                tourist.SetSiblingIndex(index);
+                visual.SetSiblingIndex(index);
                 break;
             }
         }
@@ -1750,6 +1763,14 @@ namespace ResortEmpire.Gameplay.Integration
         private int GetBarSeatCapacity()
         {
             var level = GetBarLevel();
+            return CountBarStools(level) - (level == 1 && barCatSeatIndex >= 0 ? 1 : 0);
+        }
+
+        private int CountBarStools(int level)
+        {
+            if (level == 1)
+                return BarSeatVisualOffsets.Length;
+
             var capacity = 0;
             for (var index = 0; index < barSeatEntryPoints.Count; index++)
             {
@@ -1757,11 +1778,7 @@ namespace ResortEmpire.Gameplay.Integration
                     capacity++;
             }
 
-            // Level 1 uses the four existing authored offsets rather than
-            // scene markers. Higher levels must declare their own stools.
-            return level == 1
-                ? BarSeatVisualOffsets.Length
-                : capacity;
+            return capacity;
         }
 
         private bool TryReserveBarSeat(TouristRoutineState routine)
@@ -1769,7 +1786,8 @@ namespace ResortEmpire.Gameplay.Integration
             if (routine.BarSeatIndex >= 0)
                 return true;
 
-            var capacity = GetBarSeatCapacity();
+            var level = GetBarLevel();
+            var capacity = CountBarStools(level);
             if (capacity <= 0)
                 return false;
 
@@ -1779,6 +1797,9 @@ namespace ResortEmpire.Gameplay.Integration
             for (var offset = 0; offset < capacity; offset++)
             {
                 var candidate = (preferredSeat + offset) % capacity;
+                if (level == 1 && candidate == barCatSeatIndex)
+                    continue;
+
                 var occupied = false;
                 for (var index = 0; index < touristRoutines.Count; index++)
                 {
