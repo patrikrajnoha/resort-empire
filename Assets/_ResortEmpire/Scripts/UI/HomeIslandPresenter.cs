@@ -120,6 +120,7 @@ namespace ResortEmpire.UI
         private bool startWaveHandRoom;
         private float startWaveOriginalY;
         private CanvasGroup introductionHud;
+        private GameObject resourcesBar;
         private float nextLiveStatusRefresh;
         private BoatArrivalSignal boatArrival;
         private ResponsiveEdgePanel liveTablet;
@@ -206,6 +207,7 @@ namespace ResortEmpire.UI
             if (liveTablet != null) liveTablet.Opening -= OnLiveTabletOpening;
             ResetLiveButtonScale();
             SetIntroductionHudHidden(false);
+            SetTutorialResourcesHidden(false);
             SetTutorialStartWavePulse(false);
             SetTutorialStartWaveHandRoom(false);
             EndWaveButtonEntrance();
@@ -688,6 +690,18 @@ namespace ResortEmpire.UI
             introductionHud.alpha = hidden ? 0f : 1f;
             introductionHud.interactable = !hidden;
             introductionHud.blocksRaycasts = !hidden;
+        }
+
+        internal void SetTutorialResourcesHidden(bool hidden)
+        {
+            if (resourcesBar == null && coinsText != null)
+            {
+                var bar = coinsText.transform.parent?.parent;
+                if (bar != null && bar.name == "ResourcesBar") resourcesBar = bar.gameObject;
+            }
+
+            if (resourcesBar != null && resourcesBar.activeSelf == hidden)
+                resourcesBar.SetActive(!hidden);
         }
 
         internal void RevealTutorialStartWave(bool reduceMotion)

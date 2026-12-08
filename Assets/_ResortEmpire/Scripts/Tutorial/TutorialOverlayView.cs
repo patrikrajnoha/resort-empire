@@ -61,6 +61,9 @@ namespace ResortEmpire.UI
         private enum AdvicePlacement { Tablet, LiveTabletIntroduction, TabletClose, Hud, Introduction, Upgrade, AreaUnlock, SummerWorker, SummerUpgrade }
         private AdvicePlacement advicePlacement;
 
+        internal bool ShowsAutomaticAdvice => advice != null && advice.gameObject.activeInHierarchy
+            && advicePlacement is not (AdvicePlacement.Hud or AdvicePlacement.Introduction);
+
         internal bool SummerAdviceEntranceFinished => Time.unscaledTime >= introductionAnimationAt + introductionAnimationDuration;
 
         internal bool ShowTabletCue(RectTransform target)
