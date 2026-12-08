@@ -2440,7 +2440,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: ResortEmpire.Gameplay.Integration::ResortEmpire.UI.ResponsiveEdgePanel
   panel: {fileID: 7334904546376005358}
-  widthRatio: 0.32
+  widthRatio: 0.346
   minimumWidth: 420
   maximumWidth: 760
   heightRatio: 0.94
