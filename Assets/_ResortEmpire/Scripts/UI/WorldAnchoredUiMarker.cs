@@ -83,7 +83,7 @@ namespace ResortEmpire.UI
         {
             if (TryGetAnchor(out var localPoint))
             {
-                markerRect.anchoredPosition = localPoint;
+                markerRect.localPosition = new Vector3(localPoint.x, localPoint.y, markerRect.localPosition.z);
                 SetVisible(true);
             }
         }

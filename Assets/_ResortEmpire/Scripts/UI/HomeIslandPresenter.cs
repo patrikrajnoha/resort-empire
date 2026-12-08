@@ -42,8 +42,6 @@ namespace ResortEmpire.UI
         [Tooltip("Bungalows Worker marker; shown only after Bungalows ownership is confirmed.")]
         [SerializeField] private Button bungalowsWorkerMarker;
         [SerializeField] private Sprite indicatorWorkerIcon;
-        [SerializeField] private Sprite indicatorCapacityIcon;
-        [SerializeField] private Sprite indicatorQueueIcon;
         [SerializeField] private Sprite indicatorVacancyIcon;
         [SerializeField] private Sprite indicatorCapacityWarningIcon;
         [SerializeField] private Sprite indicatorRecoveryIcon;
@@ -56,18 +54,17 @@ namespace ResortEmpire.UI
             new List<(Button, UnityAction)>();
         private readonly List<(Button Button, UnityAction Open)> buildingMarkerBindings = new();
         private readonly Dictionary<BuildingId, BuildingIndicator> buildingIndicators = new();
-        private readonly List<WorldAnchoredUiMarker> positionedIndicators = new();
-        private readonly List<Rect> positionedIndicatorBounds = new();
-        private readonly List<RectTransform> indicatorObstacles = new();
-        private int tabletObstacleIndex;
         private WaveNeedsPresenter waveNeeds;
         private float nextIndicatorRefresh;
+        [SerializeField, Min(.01f)] private float indicatorDetailsZoomSize = 4.2f;
+        private Camera indicatorWorldCamera;
 
         private sealed class BuildingIndicator
         {
             public Button Button;
             public TextMeshProUGUI Label;
             public string Letter;
+            public GameObject DetailPanel;
             public BuildingIndicatorGradient Face;
             public BuildingIndicatorGradient Detail;
             public bool IdleAutoSize;
@@ -77,14 +74,11 @@ namespace ResortEmpire.UI
             public Image WorkerIcon;
             public Image VacancyIcon;
             public TextMeshProUGUI WorkerCount;
-            public Image ServiceIcon;
             public Image CapacityWarning;
             public Image Recovery;
-            public TextMeshProUGUI Service;
             public int Workers = -1;
             public int Occupied = -1;
             public int Capacity = -1;
-            public int Waiting = -1;
             public bool CapacityBottleneck;
             public bool Recovering;
             public Color TintFrom;
@@ -94,7 +88,6 @@ namespace ResortEmpire.UI
             public bool HasTint;
             public float OccupancyChangedAt = float.NegativeInfinity;
             public float StaffingChangedAt = float.NegativeInfinity;
-            public float DetailChangedAt = float.NegativeInfinity;
         }
 
         private const float IndicatorColorDuration = .38f;
@@ -383,22 +376,6 @@ namespace ResortEmpire.UI
         {
             waveNeeds = FindAnyObjectByType<WaveNeedsPresenter>(FindObjectsInactive.Include);
             ResolveIndicatorArtwork();
-            var menu = FindAnyObjectByType<ReturnToMainMenuButton>(FindObjectsInactive.Include);
-            indicatorObstacles.Clear();
-            indicatorObstacles.AddRange(new[]
-            {
-                coinsText?.transform.parent as RectTransform,
-                energyText?.transform.parent as RectTransform,
-                resortValueText?.transform.parent as RectTransform,
-                TabletTarget,
-                StartWaveTarget,
-                menu?.transform as RectTransform
-            });
-            tabletObstacleIndex = indicatorObstacles.Count;
-            indicatorObstacles.Add(null);
-            foreach (var plot in plots ?? Array.Empty<PlotMarkerTarget>())
-                if (plot?.Button != null)
-                    indicatorObstacles.Add(plot.Button.transform as RectTransform);
             var skin = FindAnyObjectByType<LearningUi>(FindObjectsInactive.Include);
             foreach (var id in Enum.GetValues(typeof(BuildingId)))
             {
@@ -417,7 +394,7 @@ namespace ResortEmpire.UI
                 var detail = skin != null ? skin.Surface(marker, "Building Service Detail", Color.white)
                     : LearningUi.Rect(marker, "Building Service Detail").gameObject.AddComponent<Image>();
                 detail.raycastTarget = false;
-                LearningUi.Place(detail.rectTransform, new Vector2(.5f, 0f), new Vector2(.5f, 1f), 0, 3, 116, 35);
+                LearningUi.Place(detail.rectTransform, new Vector2(.5f, 0f), new Vector2(.5f, 1f), 0, 3, 70, 35);
                 var rim = detail.gameObject.AddComponent<Outline>();
                 rim.effectColor = new Color32(98, 62, 33, 155);
                 rim.effectDistance = new Vector2(1f, -1.5f);
@@ -430,13 +407,6 @@ namespace ResortEmpire.UI
                 vacancy.canvasRenderer.SetAlpha(0f);
                 var count = CreateIndicatorLabel(detail.transform, label, "Building Worker Count", 22);
                 LearningUi.Place(count.rectTransform, middleLeft, middleLeft, 39, 0, 19, 30);
-                var serviceIcon = CreateIndicatorIcon(detail.transform, "Service Metric Icon", indicatorCapacityIcon,
-                    middleLeft, 75, 0, 30);
-                var service = CreateIndicatorLabel(detail.transform, label, "Building Service Count", 22);
-                LearningUi.Fill(service.rectTransform, 91, 0, 3, 0);
-                service.enableAutoSizing = true;
-                service.fontSizeMin = 16f;
-                service.fontSizeMax = 22f;
                 var capacityWarning = CreateIndicatorIcon(marker, "Capacity Bottleneck Icon",
                     indicatorCapacityWarningIcon, new Vector2(.78f, .8f), 0, 0, 23);
                 capacityWarning.canvasRenderer.SetAlpha(0f);
@@ -448,20 +418,18 @@ namespace ResortEmpire.UI
 
                 buildingIndicators.Add(building, new BuildingIndicator
                 {
-                    Button = button, Label = label, Letter = label.text,
+                    Button = button, Label = label, Letter = label.text, DetailPanel = detail.gameObject,
                     Face = face.gameObject.AddComponent<BuildingIndicatorGradient>(),
                     Detail = detail.gameObject.AddComponent<BuildingIndicatorGradient>(),
                     IdleAutoSize = label.enableAutoSizing, IdleFontSize = label.fontSize,
                     IdleMinSize = label.fontSizeMin, IdleMaxSize = label.fontSizeMax,
                     WorkerIcon = workerIcon, VacancyIcon = vacancy, WorkerCount = count,
-                    ServiceIcon = serviceIcon, CapacityWarning = capacityWarning, Recovery = recovery, Service = service
+                    CapacityWarning = capacityWarning, Recovery = recovery
                 });
                 label.raycastTarget = false;
                 if (marker.TryGetComponent<WorldAnchoredUiMarker>(out var anchored))
-                {
-                    anchored.UseGroupedPlacement(detail.rectTransform);
-                    positionedIndicators.Add(anchored);
-                }
+                    indicatorWorldCamera ??= anchored.worldCamera;
+                detail.gameObject.SetActive(false);
             }
         }
 
@@ -469,9 +437,6 @@ namespace ResortEmpire.UI
         {
             // These panels also provide the icon artwork when an already loaded scene has no new bindings yet.
             if (indicatorWorkerIcon == null) indicatorWorkerIcon = FindPanelIcon(buildingInfo, "Workers Icon");
-            if (indicatorCapacityIcon == null) indicatorCapacityIcon = FindPanelIcon(buildingInfo, "CapacityIcon");
-            if (indicatorQueueIcon == null)
-                indicatorQueueIcon = FindPanelIcon(FindAnyObjectByType<WaveResultsPresenter>(FindObjectsInactive.Include), "WarningIcon");
             if (indicatorVacancyIcon == null)
                 indicatorVacancyIcon = FindPanelIcon(FindAnyObjectByType<WorkerAllocationPresenter>(FindObjectsInactive.Include), "CloseButton");
             if (indicatorRecoveryIcon == null) indicatorRecoveryIcon = FindPanelIcon(buildingInfo, "CapacityArrow");
@@ -567,22 +532,11 @@ namespace ResortEmpire.UI
                     else if (live) view.Label.SetText("-/{0}", capacity);
                     else view.Label.text = view.Letter;
                     view.Label.enableAutoSizing = live || view.IdleAutoSize;
-                    view.Label.fontSizeMin = live ? 16f : view.IdleMinSize;
-                    view.Label.fontSizeMax = live ? 27f : view.IdleMaxSize;
-                    view.Label.fontSize = live ? 27f : view.IdleFontSize;
+                    view.Label.fontSizeMin = live ? 14f : view.IdleMinSize;
+                    view.Label.fontSizeMax = live ? 21f : view.IdleMaxSize;
+                    view.Label.fontSize = live ? 21f : view.IdleFontSize;
                     if (view.HasTint) view.OccupancyChangedAt = now;
                     view.Occupied = occupied;
-                }
-                var serviceArt = live ? indicatorQueueIcon : indicatorCapacityIcon;
-                if (view.ServiceIcon.sprite != serviceArt || view.Waiting != waiting || view.Capacity != capacity)
-                {
-                    view.ServiceIcon.sprite = serviceArt;
-                    view.ServiceIcon.enabled = serviceArt != null;
-                    if (!live) view.Service.SetText("{0}", capacity);
-                    else if (waiting < 0) view.Service.text = "–";
-                    else view.Service.SetText("{0}", waiting);
-                    if (view.HasTint) view.DetailChangedAt = now;
-                    view.Waiting = waiting;
                     view.Capacity = capacity;
                 }
                 if (!view.HasTint || view.TintTo != tint)
@@ -605,12 +559,12 @@ namespace ResortEmpire.UI
 
         private void LateUpdate()
         {
-            if (positionedIndicators.Count == 0) return;
-            indicatorObstacles[tabletObstacleIndex] = liveTablet != null ? liveTablet.VisibleTablet : null;
-            positionedIndicatorBounds.Clear();
-            foreach (var marker in positionedIndicators)
-                if (marker != null)
-                    marker.PlaceInGroup(indicatorObstacles, positionedIndicatorBounds);
+            var camera = indicatorWorldCamera;
+            var showDetails = camera != null && camera.orthographic
+                && camera.orthographicSize <= indicatorDetailsZoomSize;
+            foreach (var view in buildingIndicators.Values)
+                if (view.DetailPanel != null && view.DetailPanel.activeSelf != showDetails)
+                    view.DetailPanel.SetActive(showDetails);
         }
 
         private static void AnimateBuildingIndicator(BuildingIndicator view, float now, bool reducedMotion)
@@ -626,7 +580,6 @@ namespace ResortEmpire.UI
             view.WorkerCount.color = workerColor;
             // Preserve the supplied icon artwork and animate only its opacity.
             view.WorkerIcon.color = new Color(1f, 1f, 1f, workerColor.a);
-            view.Service.color = IndicatorTextColor(LearningUi.Ink, view.DetailChangedAt, now, reducedMotion);
         }
 
         private static Color IndicatorTextColor(Color ink, float changedAt, float now, bool reducedMotion)
