@@ -100,16 +100,17 @@ namespace ResortEmpire
         private Vector2 presentationOffset;
         private float zoomBeforeWavePresentation = -1f;
         private bool wavePresentationZoomActive;
-        private bool tutorialTourActive;
-        private bool tutorialShotControlsCamera;
-        private Vector3 tutorialOverviewPosition;
-        private float tutorialOverviewZoom;
-        private Vector3 tutorialShotFrom;
-        private Vector3 tutorialShotTo;
-        private float tutorialZoomFrom;
-        private float tutorialZoomTo;
-        private float tutorialShotAt;
-        private float tutorialShotDuration;
+        private enum CameraSequence { None, Tutorial, AreaReveal }
+        private CameraSequence cameraSequence;
+        private bool cameraShotControlsCamera;
+        private Vector3 sequenceOverviewPosition;
+        private float sequenceOverviewZoom;
+        private Vector3 cameraShotFrom;
+        private Vector3 cameraShotTo;
+        private float cameraZoomFrom;
+        private float cameraZoomTo;
+        private float cameraShotAt;
+        private float cameraShotDuration;
         private bool subscribed;
 
         private void Awake()
@@ -176,7 +177,7 @@ namespace ResortEmpire
 
         private void OnDisable()
         {
-            EndTutorialTour();
+            EndCameraSequence();
             UnbindFromGameplay();
             SetWavePresentation(false);
         }
@@ -218,85 +219,118 @@ namespace ResortEmpire
 
         private void HandleStateChanged(GamePhase previousState, GamePhase nextState)
         {
-            if (nextState != GamePhase.AWAITING_WAVE) EndTutorialTour();
+            if (nextState != GamePhase.AWAITING_WAVE) EndCameraSequence();
             SetWavePresentation(IsWaveFocusPhase(nextState));
         }
 
         internal bool BeginTutorialTour()
         {
-            if (!isActiveAndEnabled || targetCamera == null || !targetCamera.orthographic || !IsViewportReady())
-                return false;
-            if (tutorialTourActive) return true;
-            tutorialOverviewPosition = targetCamera.transform.position;
-            tutorialOverviewZoom = targetCamera.orthographicSize;
-            tutorialTourActive = true;
-            SetTutorialShot(tutorialOverviewPosition, tutorialOverviewZoom, 0f);
-            ClearTutorialGesture();
-            return true;
+            return cameraSequence == CameraSequence.Tutorial || BeginCameraSequence(CameraSequence.Tutorial);
         }
 
         internal void FocusTutorialTour(Vector3 worldPoint, float duration)
         {
-            if (!tutorialTourActive) return;
-            var zoom = Mathf.Clamp(tutorialOverviewZoom * .52f, minOrthographicSize, maxOrthographicSize);
+            if (cameraSequence != CameraSequence.Tutorial) return;
+            FocusCameraShot(worldPoint, duration, .20f);
+        }
+
+        internal bool BeginAreaReveal(Vector3 worldPoint, float duration)
+        {
+            if (!BeginCameraSequence(CameraSequence.AreaReveal)) return false;
+            FocusCameraShot(worldPoint, duration, 0f);
+            return true;
+        }
+
+        internal void ReturnFromAreaReveal(float duration)
+        {
+            if (cameraSequence == CameraSequence.AreaReveal)
+                SetCameraShot(sequenceOverviewPosition, sequenceOverviewZoom, duration);
+        }
+
+        internal void EndAreaReveal()
+        {
+            if (cameraSequence == CameraSequence.AreaReveal) EndCameraSequence();
+        }
+
+        private bool BeginCameraSequence(CameraSequence sequence)
+        {
+            if (cameraSequence != CameraSequence.None || !isActiveAndEnabled || targetCamera == null
+                || !targetCamera.orthographic || !IsViewportReady())
+                return false;
+            sequenceOverviewPosition = targetCamera.transform.position;
+            sequenceOverviewZoom = targetCamera.orthographicSize;
+            cameraSequence = sequence;
+            SetCameraShot(sequenceOverviewPosition, sequenceOverviewZoom, 0f);
+            ClearShotGesture();
+            return true;
+        }
+
+        private void FocusCameraShot(Vector3 worldPoint, float duration, float verticalOffset)
+        {
+            var zoom = Mathf.Clamp(sequenceOverviewZoom * .52f, minOrthographicSize, maxOrthographicSize);
             var cameraTransform = targetCamera.transform;
             var offset = worldPoint - cameraTransform.position;
             var framed = cameraTransform.position
                 + cameraTransform.right * Vector3.Dot(offset, cameraTransform.right)
-                + cameraTransform.up * (Vector3.Dot(offset, cameraTransform.up) - zoom * .20f);
-            SetTutorialShot(framed, zoom, duration);
+                + cameraTransform.up * (Vector3.Dot(offset, cameraTransform.up) - zoom * verticalOffset);
+            SetCameraShot(framed, zoom, duration);
         }
 
         internal void ReleaseTutorialFocus()
         {
-            if (!tutorialTourActive) return;
-            UpdateTutorialShot();
+            if (cameraSequence != CameraSequence.Tutorial) return;
+            UpdateCameraShot();
             targetCameraPosition = targetCamera.transform.position;
             targetZoomValue = targetCamera.orthographicSize;
-            tutorialShotControlsCamera = false;
-            ClearTutorialGesture();
+            cameraShotControlsCamera = false;
+            ClearShotGesture();
         }
 
         internal void ReturnTutorialTour(float duration)
         {
-            if (!tutorialTourActive) return;
-            SetTutorialShot(tutorialOverviewPosition, tutorialOverviewZoom, duration);
+            if (cameraSequence != CameraSequence.Tutorial) return;
+            SetCameraShot(sequenceOverviewPosition, sequenceOverviewZoom, duration);
         }
 
         internal void EndTutorialTour()
         {
-            if (!tutorialTourActive) return;
-            tutorialTourActive = false;
-            targetZoomValue = Mathf.Clamp(tutorialOverviewZoom, minOrthographicSize, maxOrthographicSize);
-            targetCameraPosition = ClampCameraPosition(tutorialOverviewPosition, targetZoomValue);
+            if (cameraSequence == CameraSequence.Tutorial) EndCameraSequence();
+        }
+
+        private void EndCameraSequence()
+        {
+            if (cameraSequence == CameraSequence.None) return;
+            cameraSequence = CameraSequence.None;
+            targetZoomValue = Mathf.Clamp(sequenceOverviewZoom, minOrthographicSize, maxOrthographicSize);
+            targetCameraPosition = ClampCameraPosition(sequenceOverviewPosition, targetZoomValue);
             targetCamera.transform.position = targetCameraPosition;
             targetCamera.orthographicSize = targetZoomValue;
-            ClearTutorialGesture();
+            ClearShotGesture();
         }
 
-        private void SetTutorialShot(Vector3 position, float zoom, float duration)
+        private void SetCameraShot(Vector3 position, float zoom, float duration)
         {
-            tutorialShotControlsCamera = true;
-            tutorialShotFrom = targetCamera.transform.position;
-            tutorialZoomFrom = targetCamera.orthographicSize;
-            tutorialShotTo = ClampCameraPosition(position, zoom);
-            tutorialZoomTo = zoom;
-            tutorialShotAt = Time.unscaledTime;
-            tutorialShotDuration = duration;
+            cameraShotControlsCamera = true;
+            cameraShotFrom = targetCamera.transform.position;
+            cameraZoomFrom = targetCamera.orthographicSize;
+            cameraShotTo = ClampCameraPosition(position, zoom);
+            cameraZoomTo = zoom;
+            cameraShotAt = Time.unscaledTime;
+            cameraShotDuration = duration;
         }
 
-        private void UpdateTutorialShot()
+        private void UpdateCameraShot()
         {
-            var elapsed = Time.unscaledTime - tutorialShotAt;
-            var progress = tutorialShotDuration <= 0f ? 1f : Mathf.Clamp01(elapsed / tutorialShotDuration);
+            var elapsed = Time.unscaledTime - cameraShotAt;
+            var progress = cameraShotDuration <= 0f ? 1f : Mathf.Clamp01(elapsed / cameraShotDuration);
             var eased = Mathf.SmoothStep(0f, 1f, progress);
-            var zoom = Mathf.Lerp(tutorialZoomFrom, tutorialZoomTo, eased);
-            var position = Vector3.LerpUnclamped(tutorialShotFrom, tutorialShotTo, eased);
+            var zoom = Mathf.Lerp(cameraZoomFrom, cameraZoomTo, eased);
+            var position = Vector3.LerpUnclamped(cameraShotFrom, cameraShotTo, eased);
             targetCamera.orthographicSize = zoom;
             targetCamera.transform.position = ClampCameraPosition(position, zoom);
         }
 
-        private void ClearTutorialGesture()
+        private void ClearShotGesture()
         {
             ResetGestureState();
             mouseDragging = mouseDragStarted = mouseTapEligible = false;
@@ -390,9 +424,9 @@ namespace ResortEmpire
                 lastCameraAspect = targetCamera.aspect;
             }
 
-            if (tutorialTourActive && tutorialShotControlsCamera)
+            if (cameraSequence != CameraSequence.None && cameraShotControlsCamera)
             {
-                UpdateTutorialShot();
+                UpdateCameraShot();
                 return;
             }
 

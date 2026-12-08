@@ -147,7 +147,8 @@ namespace ResortEmpire.UI
                 return null;
             }
         }
-        internal BuildingId? AvailableArea { get; private set; }
+        private BuildingId? availableArea;
+        internal BuildingId? AvailableArea => navigation != null && navigation.IsAreaRevealPlaying ? null : availableArea;
 
         public RectTransform WorkerMarker(BuildingId building)
         {
@@ -360,7 +361,7 @@ namespace ResortEmpire.UI
 
         private void RefreshPlotMarkers(GamePhase phase)
         {
-            AvailableArea = null;
+            availableArea = null;
             foreach (var plot in plots ?? Array.Empty<PlotMarkerTarget>())
             {
                 if (plot?.Button == null) continue;
@@ -375,7 +376,7 @@ namespace ResortEmpire.UI
                         }
                 }
                 plot.Button.gameObject.SetActive(show);
-                if (show) AvailableArea ??= plot.Building;
+                if (show) availableArea ??= plot.Building;
             }
         }
 
