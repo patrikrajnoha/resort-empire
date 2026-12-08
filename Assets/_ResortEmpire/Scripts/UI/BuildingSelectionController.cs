@@ -203,7 +203,7 @@ namespace ResortEmpire.UI
 
         private bool InputBlocked() => DebugModalState.BlocksInput
             || (tutorial != null && tutorial.FocusesIntroduction) || (pauseMenu != null && pauseMenu.IsPaused)
-            || (navigation != null && (navigation.IsPreviewOverrideActive || navigation.IsAreaUnlockOpen
+            || (navigation != null && (navigation.IsPreviewOverrideActive || navigation.IsAreaRevealPlaying || navigation.IsAreaUnlockOpen
                 || navigation.IsWorkerAllocationOpen || navigation.IsWaveForecastOpen || navigation.IsUpgradeSuggestionOpen));
 
         private BuildingTarget TargetAt(Vector2 screenPosition, out bool pointerOverBlockingUi)

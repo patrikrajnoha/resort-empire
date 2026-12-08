@@ -40,6 +40,25 @@ namespace ResortEmpire.UI
         private BuildingId? selectedArea;
         private Color affordableCost = Color.white;
         private bool closePending;
+        private readonly List<HiddenHudGroup> hiddenSiblingHud = new List<HiddenHudGroup>();
+
+        private readonly struct HiddenHudGroup
+        {
+            public readonly CanvasGroup Group;
+            public readonly float Alpha;
+            public readonly bool Interactable;
+            public readonly bool BlocksRaycasts;
+            public readonly bool Added;
+
+            public HiddenHudGroup(CanvasGroup group, bool added)
+            {
+                Group = group;
+                Alpha = group.alpha;
+                Interactable = group.interactable;
+                BlocksRaycasts = group.blocksRaycasts;
+                Added = added;
+            }
+        }
         internal BuildingId? OfferedBuilding => offered;
         internal RectTransform UnlockTarget => unlockButton != null ? (RectTransform)unlockButton.transform : null;
 
@@ -62,6 +81,7 @@ namespace ResortEmpire.UI
 
         private void OnEnable()
         {
+            HideSiblingHud();
             FindAnyObjectByType<HomeIslandPresenter>()?.RefreshWaveStartAvailability();
             if (gameplay == null) gameplay = FindAnyObjectByType<ResortGameplayBootstrap>();
             if (unlockButton != null) unlockButton.onClick.AddListener(Unlock);
@@ -74,6 +94,7 @@ namespace ResortEmpire.UI
 
         private void OnDisable()
         {
+            RestoreSiblingHud();
             selectedArea = null;
             offered = null;
             closePending = false;
@@ -83,6 +104,43 @@ namespace ResortEmpire.UI
             if (gameplay == null) return;
             gameplay.ResourcesChanged -= HandleResourcesChanged;
             gameplay.BuildingsChanged -= HandleBuildingsChanged;
+        }
+
+        private void HideSiblingHud()
+        {
+            var parent = transform.parent;
+            if (parent == null) return;
+
+            foreach (Transform sibling in parent)
+            {
+                if (sibling == transform) continue;
+
+                var group = sibling.GetComponent<CanvasGroup>();
+                var added = group == null;
+                if (added) group = sibling.gameObject.AddComponent<CanvasGroup>();
+                if (group == null) continue;
+
+                hiddenSiblingHud.Add(new HiddenHudGroup(group, added));
+                group.alpha = 0f;
+                group.interactable = false;
+                group.blocksRaycasts = false;
+            }
+        }
+
+        private void RestoreSiblingHud()
+        {
+            foreach (var state in hiddenSiblingHud)
+            {
+                var group = state.Group;
+                if (group == null) continue;
+                group.alpha = state.Alpha;
+                group.interactable = state.Interactable;
+                group.blocksRaycasts = state.BlocksRaycasts;
+                if (!state.Added) continue;
+                if (Application.isPlaying) Destroy(group);
+                else DestroyImmediate(group);
+            }
+            hiddenSiblingHud.Clear();
         }
 
         private void HandleResourcesChanged(ResourceSnapshot resources) => Render();

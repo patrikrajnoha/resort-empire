@@ -1494,7 +1494,7 @@ namespace ResortEmpire.Gameplay.Tests
             Assert.That(camera.orthographicSize, Is.EqualTo(overviewZoom).Within(.02f));
             Assert.That(Vector3.Distance(camera.transform.position, overviewPosition), Is.LessThan(.04f));
             var control = camera.GetComponents<MonoBehaviour>().Single(item => item.GetType().Name == "ResortTouchCameraController");
-            Assert.That(PrivateField<bool>(control, "tutorialTourActive"), Is.False);
+            Assert.That(PrivateField<Enum>(control, "cameraSequence").ToString(), Is.EqualTo("None"));
         }
 
         [UnityTest]
@@ -2466,11 +2466,11 @@ namespace ResortEmpire.Gameplay.Tests
         }
 
         [UnityTest]
-        public IEnumerator NewGameAndReloadShowNonInteractiveLockedPlotBubbles()
+        public IEnumerator NewGameAndReloadHideLockedPlots()
         {
             Tap(Menu().NewGameButton);
             yield return WaitForGameplay();
-            AssertLockedPlotBubbles();
+            AssertLockedPlotsHidden();
 
             Assert.That(Gameplay().TryAdvanceTutorial(TutorialMilestone.Skipped).Succeeded, Is.True);
             var menuButton = MenuButton();
@@ -2480,29 +2480,74 @@ namespace ResortEmpire.Gameplay.Tests
             yield return WaitForMainMenu();
             Tap(Menu().ContinueButton);
             yield return WaitForGameplay();
-            AssertLockedPlotBubbles();
+            AssertLockedPlotsHidden();
         }
 
-        private static void AssertLockedPlotBubbles()
+        private static void AssertLockedPlotsHidden()
         {
-            foreach (var (plot, wave) in new[] { ("PoolLockedSprite", 3), ("BungalowsLockedSprite", 6) })
-            {
-                var art = SceneComponent<Image>(plot);
-                var decorations = art.transform.Find("Locked Plot Decorations");
-                Assert.That(decorations, Is.Not.Null);
-                Assert.That(decorations.childCount, Is.EqualTo(1));
-                var thought = decorations.Find("Locked Plot Thought Cloud");
-                Assert.That(thought, Is.Not.Null);
-                var face = thought.Find("White Thought Cloud");
-                Assert.That(face.GetComponent<Image>().color, Is.EqualTo(Color.white));
-                Assert.That(decorations.GetComponentsInChildren<TextMeshProUGUI>(), Has.Length.EqualTo(1));
-                var number = face.Find("Closed Lock/Lock Body/Unlock Number").GetComponent<TextMeshProUGUI>();
-                Assert.That(number.text, Is.EqualTo(wave.ToString()));
-                Assert.That(decorations.GetComponent<CanvasGroup>().blocksRaycasts, Is.False);
-                Assert.That(decorations.GetComponentsInChildren<Graphic>().All(graphic => !graphic.raycastTarget), Is.True);
-            }
+            Assert.That(GameObject.Find("PoolLockedSprite"), Is.Null);
+            Assert.That(GameObject.Find("BungalowsLockedSprite"), Is.Null);
             Assert.That(GameObject.Find("Pool Purchase Marker"), Is.Null);
             Assert.That(GameObject.Find("Bungalows Purchase Marker"), Is.Null);
+        }
+
+        [UnityTest]
+        public IEnumerator UnlockingEachPlotZoomsInAndRevealsItThroughSmokeBeforeTheOffer()
+        {
+            var config = Economy();
+            Assert.That(MainMenuSaves.TryCreateNewGame(root, 1, config, out var error), Is.True, error);
+            var slot = new JsonFileProgressionPersistence(SaveSlotStorage.GetSlotPath(root, 1));
+            using (var seeded = new ResortProgressionRuntime(config, slot))
+            {
+                Assert.That(seeded.TryAdvanceTutorial(TutorialMilestone.Skipped), Is.True);
+                for (var wave = 1; wave <= 2; wave++)
+                {
+                    Assert.That(seeded.TryStartWave(), Is.True);
+                    seeded.Waves.Advance(10000d);
+                    Assert.That(seeded.TryClaimWaveReward(seeded.CurrentWaveResult.RewardId), Is.True);
+                    Assert.That(seeded.TryContinueAfterResults(), Is.True);
+                }
+            }
+
+            yield return LoadMainMenu();
+            Tap(Menu().ContinueButton);
+            yield return WaitForGameplay();
+            AssertLockedPlotsHidden();
+
+            var game = Gameplay();
+            var camera = Camera.main;
+            var navigation = UnityEngine.Object.FindAnyObjectByType<ResortUiStateCoordinator>();
+            for (var wave = 3; wave <= 6; wave++)
+            {
+                var plot = wave == 3 ? "PoolLockedSprite" : wave == 6 ? "BungalowsLockedSprite" : null;
+                Assert.That(game.TryStartWave().Succeeded, Is.True);
+                game.AdvanceSimulation(10000d);
+                Assert.That(game.CurrentPhase, Is.EqualTo(GamePhase.WAVE_COMPLETE));
+                Assert.That(game.TryClaimWaveReward(game.CurrentWaveResult.RewardId).Succeeded, Is.True);
+                if (plot != null) Assert.That(GameObject.Find(plot), Is.Null);
+                var overviewZoom = camera.orthographicSize;
+                Assert.That(game.TryContinueAfterResults().Succeeded, Is.True);
+                if (plot == null) continue;
+
+                Assert.That(GameObject.Find(plot), Is.Null, "The shot approaches while the plot is still hidden.");
+                yield return WaitUntil(() => GameObject.Find("Plot Reveal Smoke") != null, "construction smoke");
+                var art = SceneComponent<Image>(plot);
+                Assert.That(art.enabled, Is.False);
+                Assert.That(camera.orthographicSize, Is.LessThan(overviewZoom));
+                Assert.That(navigation.IsAreaUnlockOpen, Is.False);
+
+                yield return WaitUntil(() => art.isActiveAndEnabled, "the construction sprite");
+                Assert.That(art.sprite.name, Does.Contain("construction-site"));
+                Assert.That(navigation.IsAreaUnlockOpen, Is.False);
+                yield return WaitUntil(() => navigation.IsAreaUnlockOpen, "the offer after the cutscene");
+                Assert.That(camera.orthographicSize, Is.EqualTo(overviewZoom).Within(.02f));
+                Assert.That(GameObject.Find("Plot Reveal Smoke"), Is.Null);
+                var later = SceneComponent<Button>("LaterButton");
+                yield return WaitUntil(() => later.IsInteractable() && TopHandler(Centre(later)) == later.gameObject,
+                    "the Later button after the purchase offer opens");
+                Tap(later);
+                yield return null;
+            }
         }
 
         [UnityTest]
@@ -2527,6 +2572,7 @@ namespace ResortEmpire.Gameplay.Tests
             Tap(Menu().ContinueButton);
             yield return WaitForGameplay();
             yield return WaitUntil(() => GameObject.Find("AreaUnlockPanel") != null, "the initial purchase offer");
+            Assert.That(GameObject.Find("Plot Reveal Smoke"), Is.Null, "Already eligible plots load without a cutscene.");
             Tap(SceneComponent<Button>("LaterButton"));
             yield return null;
 
