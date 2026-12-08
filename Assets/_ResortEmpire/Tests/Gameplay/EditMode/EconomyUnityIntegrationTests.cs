@@ -41,9 +41,64 @@ namespace ResortEmpire.Gameplay.Tests
             var config = asset.CreateRuntimeConfig();
             Assert.DoesNotThrow(config.Validate);
             Assert.That(config.Capacities, Is.EqualTo(new[] { 3, 5, 7 }));
-            Assert.That(config.BaseDemand, Is.EqualTo(new[] { 12, 15, 18, 18, 21, 24, 24, 27 }));
+            Assert.That(config.ScriptedWaves.Select(wave => wave.Guests), Is.EqualTo(new[] { 12, 18, 24, 26, 34, 40, 42, 52 }));
             Assert.That(config.UnlockWaves, Is.EqualTo(new[] { 0, 0, 0, 3, 6 }));
             Assert.That(config.CoinMultipliers, Is.EqualTo(new[] { 0.6, 0.8, 1, 1.2, 1.5 }));
+        }
+
+        [TestCase(1, 12, 8, 8, 6, 0, 0)]
+        [TestCase(2, 18, 12, 16, 10, 0, 0)]
+        [TestCase(3, 24, 16, 18, 14, 0, 0)]
+        [TestCase(4, 26, 16, 18, 14, 8, 0)]
+        [TestCase(5, 34, 20, 22, 18, 16, 0)]
+        [TestCase(6, 40, 25, 28, 22, 20, 0)]
+        [TestCase(7, 42, 25, 28, 22, 20, 10)]
+        [TestCase(8, 52, 31, 35, 28, 25, 16)]
+        public void ScriptedProgressionDefinesGuestAndNeedCounts(int wave, int guests, int rooms, int drinks, int food, int relax, int oceanView)
+        {
+            var asset = AssetDatabase.LoadAssetAtPath<ResortEconomyConfig>("Assets/_ResortEmpire/Data/Progression/DemoEconomy.asset");
+            var config = asset.CreateRuntimeConfig();
+            config.InitialCoins = 1000;
+            var checkpoint = ResortProgressionRuntime.CreateDebugWavePreset(config, wave);
+            using var runtime = new ResortProgressionRuntime(config, new TestProgressionPersistence { Data = checkpoint });
+            if (relax > 0)
+                Assert.That(runtime.TryPurchaseBuilding(BuildingId.Pool), Is.True);
+            if (oceanView > 0)
+                Assert.That(runtime.TryPurchaseBuilding(BuildingId.Bungalows), Is.True);
+
+            var definition = runtime.GetNextWave();
+            var demand = definition.Demand.ToDictionary(need => need.NeedType, need => need.DemandTotal);
+            Assert.That(definition.VisualGuestCount, Is.EqualTo(guests));
+            Assert.That(definition.ArrivalDuration, Is.EqualTo(90));
+            Assert.That(demand[NeedType.Rooms], Is.EqualTo(rooms));
+            Assert.That(demand[NeedType.Drinks], Is.EqualTo(drinks));
+            Assert.That(demand[NeedType.Food], Is.EqualTo(food));
+            Assert.That(demand.TryGetValue(NeedType.Relax, out var poolDemand) ? poolDemand : 0, Is.EqualTo(relax));
+            Assert.That(demand.TryGetValue(NeedType.OceanView, out var bungalowDemand) ? bungalowDemand : 0, Is.EqualTo(oceanView));
+        }
+
+        [TestCase(false, 36, 0)]
+        [TestCase(true, 22, 12)]
+        public void ActiveWaveRestoresWithTheProgressionItStartedWith(bool scripted, int needs, int guests)
+        {
+            var config = AssetDatabase.LoadAssetAtPath<ResortEconomyConfig>(
+                "Assets/_ResortEmpire/Data/Progression/DemoEconomy.asset").CreateRuntimeConfig();
+            var startingConfig = config.Copy();
+            if (!scripted)
+                startingConfig.ScriptedWaves = null;
+            var store = new TestProgressionPersistence();
+            using (var started = new ResortProgressionRuntime(startingConfig, store))
+            {
+                Assert.That(started.TryStartWave(), Is.True);
+                started.Waves.Advance(45);
+                Assert.That(started.TrySaveProgress(), Is.True);
+            }
+
+            using var restored = new ResortProgressionRuntime(config, store);
+            var wave = restored.Waves.CaptureSnapshot();
+            Assert.That(wave.DemandTotal, Is.EqualTo(needs));
+            Assert.That(wave.VisualGuestCount, Is.EqualTo(guests));
+            Assert.That(wave.ArrivalElapsed, Is.EqualTo(43));
         }
 
         [Test]

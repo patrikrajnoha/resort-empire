@@ -75,7 +75,8 @@ namespace ResortEmpire.Gameplay.Waves
 
             return new ActiveWaveCheckpoint
             {
-                WaveId = CurrentWaveId, ClockTime = clock.CurrentTime, WaveStartTime = waveStartTime,
+                WaveId = CurrentWaveId, UsesScriptedProgression = definition.VisualGuestCount > 0,
+                ClockTime = clock.CurrentTime, WaveStartTime = waveStartTime,
                 ArrivalElapsed = waveElapsed, NextUnitId = nextNeedUnitId, BaseArrivals = baseArrivals.ToArray(),
                 ScheduledArrivals = events.ToArray(), Units = units.ToArray(), Boosts = boosts.ToArray(),
                 QueueWaits = buildings.ConvertAll(building => GetQueueWait(building.BuildingId)).ToArray()

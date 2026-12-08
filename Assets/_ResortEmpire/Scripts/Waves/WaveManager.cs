@@ -65,6 +65,9 @@ namespace ResortEmpire.Gameplay.Waves
     {
         internal WaveSnapshot(
             int waveId,
+            int visualGuestCount,
+            double arrivalDuration,
+            double arrivalElapsed,
             GamePhase lifecycle,
             bool isArrivalPhase,
             bool arrivalsClosed,
@@ -78,6 +81,9 @@ namespace ResortEmpire.Gameplay.Waves
             IReadOnlyList<NeedCompletionRecord> completionRecords)
         {
             WaveId = waveId;
+            VisualGuestCount = visualGuestCount;
+            ArrivalDuration = arrivalDuration;
+            ArrivalElapsed = arrivalElapsed;
             Lifecycle = lifecycle;
             IsArrivalPhase = isArrivalPhase;
             ArrivalsClosed = arrivalsClosed;
@@ -93,6 +99,9 @@ namespace ResortEmpire.Gameplay.Waves
         }
 
         public int WaveId { get; }
+        public int VisualGuestCount { get; }
+        public double ArrivalDuration { get; }
+        public double ArrivalElapsed { get; }
         public GamePhase Lifecycle { get; }
         public bool IsArrivalPhase { get; }
         public bool ArrivalsClosed { get; }
@@ -345,6 +354,9 @@ namespace ResortEmpire.Gameplay.Waves
                 : Array.Empty<NeedCompletionRecord>();
             return new WaveSnapshot(
                 CurrentWaveId,
+                definition?.VisualGuestCount ?? 0,
+                definition?.ArrivalDuration ?? 0d,
+                waveElapsed,
                 gameState.CurrentState,
                 gameState.CurrentState == GamePhase.WAVE_INCOMING
                     || gameState.CurrentState == GamePhase.WAVE_ACTIVE && !arrivalsClosed,
