@@ -1,4 +1,6 @@
+using System.Collections;
 using System.Collections.Generic;
+using System.Linq;
 using System.Reflection;
 using NUnit.Framework;
 using ResortEmpire.Gameplay;
@@ -32,7 +34,6 @@ namespace ResortEmpire.Gameplay.Tests
             ResortDebugLevelOverride.Clear();
             bootstrapObject = new GameObject("GuestQueueBootstrapTest");
             bootstrap = bootstrapObject.AddComponent<ResortGameplayBootstrap>();
-            Assert.That(bootstrap.TryConfigure(new QueueDependencies()), Is.True);
 
             islandObject = new GameObject("IslandContent", typeof(RectTransform));
             var islandBase = new GameObject("IslandBase", typeof(RectTransform)).GetComponent<RectTransform>();
@@ -160,6 +161,107 @@ namespace ResortEmpire.Gameplay.Tests
                     Assert.That(Vector2.Distance(slots[first], slots[second]), Is.GreaterThan(20f), "Waiting guests must not stand on each other.");
         }
 
+        [TestCase(NeedType.Rooms, BuildingId.Reception, "tourist-phone")]
+        [TestCase(NeedType.Food, BuildingId.Restaurant, "tourist-camera")]
+        [TestCase(NeedType.Drinks, BuildingId.BeachBar, "tourist-fan")]
+        public void WaitingGuestPropsUseTheScenePrefabAndFreezeWithTheWave(NeedType need, BuildingId building, string spriteName)
+        {
+            var prefab = AssetDatabase.LoadAssetAtPath<GameObject>("Assets/_ResortEmpire/Prefabs/Characters/TouristCharacter.prefab");
+            Assert.That(prefab, Is.Not.Null);
+            Set(spawner, "touristPrefab", prefab);
+            var container = containerObject.GetComponent<RectTransform>();
+            SetQueueLine(building, CreateLine(container, new Vector2(-200f, 100f), new Vector2(-200f, -60f)));
+
+            StartWaveWithArrivedBoat(need);
+            bootstrap.AdvanceSimulation(2d);
+            Image prop = null;
+            for (var frame = 0; frame < 60 && prop == null; frame++)
+            {
+                Step(0.1f);
+                prop = containerObject.GetComponentsInChildren<Image>()
+                    .FirstOrDefault(image => image.enabled && image.sprite != null && image.sprite.name == spriteName);
+            }
+
+            Assert.That(prop, Is.Not.Null, $"A waiting guest should display {spriteName}.");
+            Assert.That(prop.raycastTarget, Is.False);
+            Assert.That(bootstrap.TryPauseWave().Succeeded, Is.True);
+            var handPosition = prop.rectTransform.anchoredPosition;
+            Step(4f);
+            Assert.That(prop.enabled, Is.True);
+            Assert.That(prop.rectTransform.anchoredPosition, Is.EqualTo(handPosition));
+
+            Assert.That(bootstrap.TryResumeWave().Succeeded, Is.True);
+            bootstrap.AdvanceSimulation(100d);
+            Step(0.3f);
+            Assert.That(prop.isActiveAndEnabled, Is.False, "A released guest should return to the pool without the prop.");
+        }
+
+        [Test]
+        public void QueueGesturesTakeTurnsWithoutMovingTheWaitingSlots()
+        {
+            var container = containerObject.GetComponent<RectTransform>();
+            SetQueueLine(BuildingId.Reception, CreateLine(container, new Vector2(-200f, 100f), new Vector2(-200f, -60f)));
+            StartWaveWithArrivedBoat(serviceDuration: 30d);
+            bootstrap.AdvanceSimulation(2d);
+            var simulationTime = bootstrap.SimulationTime;
+            Step(0.1f);
+            var slots = visualizer.GetQueueSlots(BuildingId.Reception).ToArray();
+            var queue = ((IDictionary)Get(visualizer, "views"))[BuildingId.Reception];
+            var line = (IList)Get(queue, "Line");
+            Assert.That(line.Count, Is.GreaterThanOrEqualTo(2));
+
+            var sawPeek = false;
+            var sawConversation = false;
+            for (var frame = 0; frame < 110; frame++)
+            {
+                Step(0.1f);
+                var gesture = Get(queue, "Gesture").ToString();
+                var actor = Get(queue, "GestureActor");
+                var partner = Get(queue, "GesturePartner");
+                if (gesture == "Peek")
+                {
+                    var rect = (RectTransform)Get(actor, "Rect");
+                    var position = (Vector2)Get(actor, "Position");
+                    sawPeek |= Mathf.Abs(rect.anchoredPosition.x - position.x) > 4f;
+                }
+                if (gesture == "Talk")
+                {
+                    Assert.That(line.IndexOf(partner) - line.IndexOf(actor), Is.EqualTo(1).Or.EqualTo(-1));
+                    var actorRect = (RectTransform)Get(actor, "Rect");
+                    var partnerRect = (RectTransform)Get(partner, "Rect");
+                    sawConversation |= actorRect.localScale.x * partnerRect.localScale.x < 0f;
+                }
+                else
+                {
+                    Assert.That(partner, Is.Null, "Only a conversation reserves two guests.");
+                }
+                Assert.That(gesture, Is.Not.EqualTo("Fidget"), "No one has waited past their patience while simulation time is fixed.");
+            }
+
+            Assert.That(sawPeek, Is.True);
+            Assert.That(sawConversation, Is.True);
+            Assert.That(visualizer.GetQueueSlots(BuildingId.Reception), Is.EqualTo(slots));
+            Assert.That(bootstrap.SimulationTime, Is.EqualTo(simulationTime));
+
+            bootstrap.AdvanceSimulation(11d);
+            Assert.That(visualizer.IsFrontGuestOutsidePatienceGrace(BuildingId.Reception), Is.True);
+            var fidgetStarts = 0;
+            var previousWasFidget = false;
+            for (var frame = 0; frame < 100; frame++)
+            {
+                Step(0.1f);
+                var fidget = Get(queue, "Gesture").ToString() == "Fidget";
+                if (fidget)
+                {
+                    Assert.That(Get(queue, "GestureActor"), Is.SameAs(line[0]));
+                    if (!previousWasFidget)
+                        fidgetStarts++;
+                }
+                previousWasFidget = fidget;
+            }
+            Assert.That(fidgetStarts, Is.EqualTo(1), "The same impatient guest shifts their weight once.");
+        }
+
         [Test]
         public void WaitingGuestsAndBubblesDisappearWhenTheWaveEnds()
         {
@@ -265,8 +367,9 @@ namespace ResortEmpire.Gameplay.Tests
             }
         }
 
-        private void StartWaveWithArrivedBoat()
+        private void StartWaveWithArrivedBoat(NeedType need = NeedType.Rooms, double serviceDuration = 4d)
         {
+            Assert.That(bootstrap.TryConfigure(new QueueDependencies(need, serviceDuration)), Is.True);
             Assert.That(bootstrap.TryStartWave().Succeeded, Is.True);
             bootstrap.AdvanceSimulation(0.01d);
             Assert.That(bootstrap.CurrentPhase, Is.EqualTo(GamePhase.WAVE_ACTIVE));
@@ -348,11 +451,21 @@ namespace ResortEmpire.Gameplay.Tests
             field.SetValue(target, value);
         }
 
+        private static object Get(object target, string fieldName)
+        {
+            return target.GetType().GetField(fieldName, BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public).GetValue(target);
+        }
+
         private sealed class QueueDependencies : IResortGameplayDependencySource
         {
-            // One reception seat with a slow service makes arrivals queue up.
-            public IBuildingSnapshotProvider BuildingProvider { get; } = new TestBuildingProvider(capacity: 1, serviceDuration: 4d);
-            public IWaveDefinitionProvider WaveDefinitionProvider { get; } = new QueueWaveProvider();
+            public QueueDependencies(NeedType need, double serviceDuration)
+            {
+                BuildingProvider = new TestBuildingProvider(capacity: 1, serviceDuration: serviceDuration);
+                WaveDefinitionProvider = new QueueWaveProvider(need);
+            }
+
+            public IBuildingSnapshotProvider BuildingProvider { get; }
+            public IWaveDefinitionProvider WaveDefinitionProvider { get; }
             public WaveSimulationConfig SimulationConfig { get; } = new WaveSimulationConfig(0d, 1d, 0.5d);
             // The Prototype leaves exactly one owned building (Beach Bar) unstaffed.
             public IReadOnlyList<BuildingId> InitialWorkerAssignments { get; } = new[] { BuildingId.Reception, BuildingId.Restaurant };
@@ -360,9 +473,16 @@ namespace ResortEmpire.Gameplay.Tests
 
         private sealed class QueueWaveProvider : IWaveDefinitionProvider
         {
+            private readonly NeedType need;
+
+            public QueueWaveProvider(NeedType need)
+            {
+                this.need = need;
+            }
+
             public WaveDefinition GetNextWave()
             {
-                return new WaveDefinition(1, 2d, new[] { new NeedDemandDefinition(NeedType.Rooms, 5) });
+                return new WaveDefinition(1, 2d, new[] { new NeedDemandDefinition(need, 5) });
             }
         }
     }

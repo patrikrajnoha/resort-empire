@@ -18166,12 +18166,25 @@ MonoBehaviour:
   - {fileID: -801019738120659404, guid: 71f2273f7a1b44c418e9fa67f3dedda3, type: 3}
   - {fileID: 6160420716025270591, guid: 71f2273f7a1b44c418e9fa67f3dedda3, type: 3}
   - {fileID: -6095123222142923078, guid: 71f2273f7a1b44c418e9fa67f3dedda3, type: 3}
+  additionalTouristSpriteGroups:
+  - Sprites:
+    - {fileID: 4604079804075043924, guid: df384e45a78d4884845ef51f6e92e6ba, type: 3}
+    - {fileID: 4243610298618230480, guid: df384e45a78d4884845ef51f6e92e6ba, type: 3}
+    - {fileID: 8904626141745735905, guid: df384e45a78d4884845ef51f6e92e6ba, type: 3}
+    - {fileID: 6263151504491298726, guid: df384e45a78d4884845ef51f6e92e6ba, type: 3}
+    - {fileID: 3559906061531256656, guid: df384e45a78d4884845ef51f6e92e6ba, type: 3}
+    - {fileID: 7075545153200534571, guid: df384e45a78d4884845ef51f6e92e6ba, type: 3}
+  - Sprites:
+    - {fileID: 5985178595293587316, guid: e839464d27c14b8d9a1ddd3a62472580, type: 3}
+    - {fileID: 3566349887205871551, guid: e839464d27c14b8d9a1ddd3a62472580, type: 3}
+    - {fileID: 1657694251834415109, guid: e839464d27c14b8d9a1ddd3a62472580, type: 3}
+    - {fileID: 4204629868093193399, guid: e839464d27c14b8d9a1ddd3a62472580, type: 3}
+    - {fileID: 9194072629940937082, guid: e839464d27c14b8d9a1ddd3a62472580, type: 3}
+    - {fileID: 4148998897195622600, guid: e839464d27c14b8d9a1ddd3a62472580, type: 3}
   touristCount: 5
-  walkSpeed: 90
+  walkSpeed: 58
   insideDwellSeconds: 6
   seatedDwellSeconds: 8
-  idleBobHeight: 7
-  idleBobSpeed: 1.5
   barTalkingSwayWidth: 0.7
   barTalkingBounceHeight: 0.45
   barTalkingSpeed: 1.6
@@ -20549,7 +20562,7 @@ MonoBehaviour:
   guestSpacing: 30
   frontGuestOffset: 12
   maxFrontGap: 45
-  walkSpeed: 70
+  walkSpeed: 46
   idleBobHeight: 1.2
   idleBobSpeed: 2.2
   refreshInterval: 0.25

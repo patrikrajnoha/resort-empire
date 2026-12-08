@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using ResortEmpire.Gameplay;
+using ResortEmpire.Gameplay.Waves;
 using UnityEngine;
 using UnityEngine.UI;
 
@@ -54,6 +55,7 @@ namespace ResortEmpire.Gameplay.Integration
         private bool presentingWave;
         private float synchronizationRemaining;
         private int nextSpawnSlot;
+        private int synchronizedSpriteCursor;
 
         /// <summary>True while tourist visuals are on the island for the current wave, including guests leaving after it.</summary>
         public bool IsPresentingWave => synchronizeWithService ? presentingWave : ActiveTouristCount > 0;
@@ -85,6 +87,31 @@ namespace ResortEmpire.Gameplay.Integration
             return count;
         }
 
+        /// <summary>Bar guests actually visible on stools, excluding walkers and the queue.</summary>
+        public int VisibleBarSeatCount
+        {
+            get
+            {
+                var count = 0;
+                foreach (var routine in touristRoutines)
+                {
+                    if (routine == null || routine.Completed || routine.Leaving || routine.WaitingForService
+                        || routine.AssignedBuilding != BuildingId.BeachBar || !routine.AtDestination
+                        || routine.BarSeatIndex < 0 || routine.Tourist == null || !routine.Tourist.activeInHierarchy)
+                        continue;
+                    count++;
+                }
+
+                return count;
+            }
+        }
+
+        public bool HasVisibleRestaurantSeats => restaurantStairRoutes != null
+            && restaurantStairRoutes.DiningSeatCount > 0;
+
+        public int VisibleRestaurantSeatCount => restaurantStairRoutes == null
+            ? 0 : restaurantStairRoutes.VisibleDinerCount;
+
         /// <summary>Tourists walking back to the pier.</summary>
         public int LeavingTouristCount
         {
@@ -112,13 +139,30 @@ namespace ResortEmpire.Gameplay.Integration
             if (!synchronizeWithService || !presentingWave)
                 return false;
 
+            if (scriptedWaveId > 0 || gameplayFacade?.CurrentWaveSnapshot?.VisualGuestCount > 0)
+            {
+                foreach (var departure in touristRoutines)
+                {
+                    if (!departure.Leaving || departure.Completed || departure.DepartureFeedbackAssigned
+                        || departure.AssignedBuilding != buildingId || !departure.Tourist.activeSelf)
+                        continue;
+
+                    departure.DepartureFeedbackAssigned = true;
+                    tourist = (RectTransform)departure.Tourist.transform;
+                    return true;
+                }
+
+                return false;
+            }
+
             var destination = ToDestinationIndex(buildingId);
             // Departures are a short, capped farewell: they may exceed the occupancy limit while the
             // last served guests are still walking out, so the final results are shown in full.
             if (!IsBuildingShown(destination) || !TryAcquireTourist(out var visual, DepartureHeadroom))
                 return false;
 
-            var routine = CreateSynchronizedRoutine(visual, buildingId);
+            var waveId = gameplayFacade?.CurrentWaveResult?.WaveId ?? gameplayFacade?.CurrentWaveSnapshot?.WaveId ?? 0;
+            var routine = CreateSynchronizedRoutine(visual, buildingId, waveId);
             var start = GetExitPosition(destination);
             routine.Leaving = true;
             routine.RoutineIndex = PierDestination;
@@ -191,6 +235,7 @@ namespace ResortEmpire.Gameplay.Integration
             completedServices.Clear();
             ActiveTouristCount = 0;
             synchronizationRemaining = 0f;
+            synchronizedSpriteCursor = 0;
             presentingWave = true;
         }
 
@@ -248,6 +293,15 @@ namespace ResortEmpire.Gameplay.Integration
             }
 
             completedServices.Clear();
+            if (snapshot != null && snapshot.VisualGuestCount > 0)
+            {
+                SynchronizeScriptedVisitors(snapshot);
+                return;
+            }
+
+            if (snapshot != null)
+                SynchronizeFallbackQueues(snapshot);
+
             dispatches.Clear();
             releases.Clear();
             var free = Mathf.Max(0, synchronizedTouristLimit - CountActiveSynchronizedRoutines());
@@ -257,18 +311,63 @@ namespace ResortEmpire.Gameplay.Integration
                 ReleaseOccupant(buildingId);
 
             for (var index = 0; index < dispatches.Count; index++)
-                Dispatch(dispatches[index], index);
+                Dispatch(dispatches[index], index, waveId);
 
             ActiveTouristCount = CountActiveSynchronizedRoutines();
         }
 
-        private void Dispatch(OccupancyDispatch dispatch, int orderInBatch)
+        private void SynchronizeFallbackQueues(WaveSnapshot snapshot)
+        {
+            foreach (var building in serviceStates)
+            {
+                var waiting = CountScriptedQueue(building.BuildingId);
+                foreach (var guest in touristRoutines)
+                {
+                    if (waiting <= building.Waiting)
+                        break;
+                    if (guest.Completed || !guest.WaitingForService || guest.AssignedBuilding != building.BuildingId)
+                        continue;
+
+                    // A queued need was admitted or finished. Keep the same character
+                    // if there is a service place; otherwise send it back to the pier.
+                    if (GetOccupantCount(building.BuildingId) < building.Target
+                        && TryAdmitScriptedGuest(guest))
+                    {
+                        waiting--;
+                        continue;
+                    }
+
+                    LeaveScriptedQueue(guest);
+                    waiting--;
+                }
+
+                while (waiting < building.Waiting && CountActiveSynchronizedRoutines() < synchronizedTouristLimit)
+                {
+                    if (!TryGetScriptedQueuePosition(snapshot, building.BuildingId, waiting, out var slot)
+                        || !TryAcquireTourist(out var visual, 0))
+                        break;
+
+                    var guest = CreateSynchronizedRoutine(visual, building.BuildingId, snapshot.WaveId);
+                    guest.RoutineIndex = ToDestinationIndex(building.BuildingId);
+                    if (!PrepareScriptedQueueRoute(guest, GetBoatBoardingPosition(), slot, true))
+                    {
+                        SetTouristActive(visual, false);
+                        break;
+                    }
+
+                    touristRoutines.Add(guest);
+                    waiting++;
+                }
+            }
+        }
+
+        private void Dispatch(OccupancyDispatch dispatch, int orderInBatch, int waveId)
         {
             var destination = ToDestinationIndex(dispatch.BuildingId);
             if (!TryAcquireTourist(out var visual, 0))
                 return;
 
-            var routine = CreateSynchronizedRoutine(visual, dispatch.BuildingId);
+            var routine = CreateSynchronizedRoutine(visual, dispatch.BuildingId, waveId);
             routine.RoutineIndex = destination;
             var origin = dispatch.Origin;
             // Guests inside Reception or Bungalows are hidden anyway: the queue visuals already show
@@ -280,8 +379,8 @@ namespace ResortEmpire.Gameplay.Integration
             if (origin == TouristOrigin.Pier)
             {
                 routine.SpawnSlot = nextSpawnSlot++;
-                var start = GetSpawnPointPosition() + GetSpawnSpreadOffset(routine.SpawnSlot);
-                prepared = PrepareRoutine(routine, start, orderInBatch * 0.35f);
+                var start = GetBoatBoardingPosition();
+                prepared = PrepareRoutine(routine, start, orderInBatch * 0.35f, GetSpawnPointPosition());
             }
             else
             {
@@ -300,23 +399,22 @@ namespace ResortEmpire.Gameplay.Integration
                 PlaceAtDestinationImmediately(routine);
         }
 
-        private TouristRoutineState CreateSynchronizedRoutine(GameObject visual, BuildingId buildingId)
+        private TouristRoutineState CreateSynchronizedRoutine(GameObject visual, BuildingId buildingId, int waveId)
         {
             visual.transform.SetParent(touristContainer, false);
             var rectTransform = (RectTransform)visual.transform;
             rectTransform.localScale = Vector3.one * WalkingTouristScale;
             rectTransform.localRotation = Quaternion.identity;
             var image = visual.GetComponent<Image>();
-            if (image != null && touristSprites != null && touristSprites.Length > 0)
-            {
-                image.sprite = touristSprites[spriteVariantOffset % touristSprites.Length];
-                spriteVariantOffset = (spriteVariantOffset + 1) % touristSprites.Length;
-            }
+            var sprite = GetTouristSprite(waveId, synchronizedSpriteCursor++);
+            if (image != null && sprite != null)
+                image.sprite = sprite;
 
             visual.transform.SetAsLastSibling();
             return new TouristRoutineState
             {
                 Tourist = visual,
+                ActivityView = visual.GetComponent<TouristActivityView>(),
                 Synchronized = true,
                 AssignedBuilding = buildingId,
                 AssignedAt = Time.unscaledTime,
@@ -428,6 +526,7 @@ namespace ResortEmpire.Gameplay.Integration
 
         private void BeginLeaving(TouristRoutineState routine)
         {
+            var leavingBarSeat = routine.RoutineIndex == 1 && routine.Tourist.transform.parent == barSeatOverlay;
             var departurePosition = GetDeparturePosition(routine);
             var navigationDeparturePosition = departurePosition;
             var leavingRestaurantStairs = routine.RoutineIndex == 2 && routine.RestaurantStairs.Count > 0;
@@ -449,6 +548,8 @@ namespace ResortEmpire.Gameplay.Integration
                 SetTouristActive(routine.Tourist, false);
                 CompleteRoutine(routine);
             }
+            else if (leavingBarSeat)
+                KeepBarExitInFrontOfBar(routine);
         }
 
         private float GetSynchronizedDwell(TouristRoutineState routine)
@@ -512,7 +613,7 @@ namespace ResortEmpire.Gameplay.Integration
 
         private static bool IsOccupant(TouristRoutineState routine)
         {
-            return routine != null && routine.Synchronized && !routine.Completed
+            return routine != null && routine.Synchronized && !routine.Completed && !routine.WaitingForService
                 && !routine.Leaving && !routine.ReleaseOnArrival;
         }
 

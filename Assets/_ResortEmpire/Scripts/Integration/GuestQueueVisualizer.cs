@@ -15,7 +15,7 @@ namespace ResortEmpire.Gameplay.Integration
     /// component never creates demand, starts service or changes satisfaction.
     /// </summary>
     [DisallowMultipleComponent]
-    public sealed class GuestQueueVisualizer : MonoBehaviour
+    public sealed partial class GuestQueueVisualizer : MonoBehaviour
     {
         private const float GuestScale = 1.2f; // Matches the roaming tourists.
         private const float BubblePopSeconds = 0.18f;
@@ -23,6 +23,7 @@ namespace ResortEmpire.Gameplay.Integration
         private const float BubbleRiseDistance = 6f;
         private const float GuestFadeSpeed = 4f;
         private const float LeaveFadeDelay = 0.25f;
+        private static readonly Comparison<QueueGuest> GuestDepthComparison = CompareGuestDepth;
 
         private static readonly BuildingId[] LayoutOrder =
         {
@@ -74,7 +75,7 @@ namespace ResortEmpire.Gameplay.Integration
         [SerializeField, Min(0f), Tooltip("A line whose first clear position is farther than this from its start shows no guests, "
             + "so a blocked entrance never sends its queue somewhere unrelated on the island.")]
         private float maxFrontGap = 45f;
-        [SerializeField, Min(1f)] private float walkSpeed = 70f;
+        [SerializeField, Min(1f)] private float walkSpeed = 46f;
         [SerializeField, Min(0f)] private float idleBobHeight = 1.2f;
         [SerializeField, Min(0f)] private float idleBobSpeed = 2.2f;
         [SerializeField, Min(0.05f), Tooltip("Seconds between reads of the wave's queue lengths.")]
@@ -89,6 +90,7 @@ namespace ResortEmpire.Gameplay.Integration
 
         private readonly Dictionary<BuildingId, QueueView> views = new Dictionary<BuildingId, QueueView>();
         private readonly List<QueueGuest> leavingGuests = new List<QueueGuest>();
+        private readonly List<QueueGuest> guestDepthOrder = new List<QueueGuest>();
         private readonly Stack<QueueGuest> guestPool = new Stack<QueueGuest>();
         private readonly List<Bubble> bubbles = new List<Bubble>();
         private readonly Stack<Bubble> bubblePool = new Stack<Bubble>();
@@ -110,6 +112,8 @@ namespace ResortEmpire.Gameplay.Integration
         private bool layoutsDirty = true;
         private bool showing;
         private float refreshRemaining;
+        private float guestAnimationTime;
+        private int displayedWaveId;
         private int spriteCursor;
 
         /// <summary>Dissatisfied guests sent back to the pier after the last completed wave.</summary>
@@ -160,7 +164,7 @@ namespace ResortEmpire.Gameplay.Integration
 
         private void Update()
         {
-            Step(Time.unscaledDeltaTime);
+            Step(Mathf.Min(Time.unscaledDeltaTime, TouristVisualSpawner.MaxVisualStepSeconds));
         }
 
         private void Step(float deltaTime)
@@ -201,6 +205,7 @@ namespace ResortEmpire.Gameplay.Integration
             }
 
             AnimateGuests(deltaTime);
+            SortGuestDepth();
             ShowDueDepartureBubbles(deltaTime);
             AnimateBubbles(deltaTime);
         }
@@ -351,12 +356,23 @@ namespace ResortEmpire.Gameplay.Integration
             if (snapshot == null || snapshot.WaveId <= 0)
                 return;
 
+            if (displayedWaveId != snapshot.WaveId)
+            {
+                if (displayedWaveId != 0)
+                    HideAll();
+                displayedWaveId = snapshot.WaveId;
+                showing = true;
+            }
+
             EnsureModel();
             EnsureLayers();
             if (layoutsDirty)
                 RebuildLayouts(snapshot);
 
             var simulationTime = gameplay.SimulationTime;
+            // The synchronized spawner owns character visuals. Creating queue characters here
+            // makes them appear at a building without ever walking from the boat.
+            var usesScriptedVisitors = touristSpawner.SynchronizeWithService;
             foreach (var buildingId in LayoutOrder)
             {
                 var waiting = 0;
@@ -371,10 +387,24 @@ namespace ResortEmpire.Gameplay.Integration
 
                 model.ObserveQueue(snapshot.WaveId, buildingId, waiting, simulationTime);
                 if (views.TryGetValue(buildingId, out var view))
-                    SyncLine(view, Mathf.Min(model.GetVisibleGuests(buildingId), view.Slots.Count));
+                    SyncLine(view, usesScriptedVisitors ? 0
+                        : Mathf.Min(model.GetVisibleGuests(buildingId), view.Slots.Count));
+            }
+        }
+
+        internal bool TryGetScriptedQueueSlot(WaveSnapshot snapshot, BuildingId building, int index, out Vector2 position)
+        {
+            if (layoutsDirty || !views.ContainsKey(building))
+                RebuildLayouts(snapshot);
+
+            if (views.TryGetValue(building, out var view) && index < view.Slots.Count)
+            {
+                position = view.Slots[index];
+                return true;
             }
 
-            SortGuestDepth();
+            position = default;
+            return false;
         }
 
         private void EnsureModel()
@@ -647,7 +677,8 @@ namespace ResortEmpire.Gameplay.Integration
                 guest = new QueueGuest
                 {
                     Rect = (RectTransform)instance.transform,
-                    Image = instance.GetComponent<Image>()
+                    Image = instance.GetComponent<Image>(),
+                    ActivityView = instance.GetComponent<TouristActivityView>()
                 };
                 if (guest.Image != null)
                     guest.Image.raycastTarget = false;
@@ -658,12 +689,11 @@ namespace ResortEmpire.Gameplay.Integration
             guest.Rect.localRotation = Quaternion.identity;
             guest.Rect.localScale = Vector3.one * GuestScale;
             guest.Leaving = false;
-            var sprites = touristSpawner.TouristSprites;
-            if (guest.Image != null && sprites != null && sprites.Count > 0)
-            {
-                guest.Image.sprite = sprites[spriteCursor % sprites.Count];
-                spriteCursor++;
-            }
+            guest.Facing = 1f;
+            guest.HasFidgeted = false;
+            var sprite = touristSpawner.GetTouristSprite(displayedWaveId, spriteCursor++);
+            if (guest.Image != null && sprite != null)
+                guest.Image.sprite = sprite;
 
             guest.Rect.gameObject.SetActive(true);
             return guest;
@@ -683,13 +713,14 @@ namespace ResortEmpire.Gameplay.Integration
 
         private void AnimateGuests(float deltaTime)
         {
-            var time = Time.unscaledTime;
+            guestAnimationTime += deltaTime;
             foreach (var view in views.Values)
             {
+                AdvanceWaitingGesture(view, deltaTime);
                 foreach (var guest in view.Line)
                 {
                     guest.Alpha = Mathf.MoveTowards(guest.Alpha, 1f, deltaTime * GuestFadeSpeed);
-                    MoveGuest(guest, deltaTime, time);
+                    MoveGuest(guest, deltaTime, guestAnimationTime, view);
                 }
             }
 
@@ -699,7 +730,7 @@ namespace ResortEmpire.Gameplay.Integration
                 guest.LeaveDelay -= deltaTime;
                 if (guest.LeaveDelay <= 0f)
                     guest.Alpha = Mathf.MoveTowards(guest.Alpha, 0f, deltaTime * GuestFadeSpeed);
-                MoveGuest(guest, deltaTime, time);
+                MoveGuest(guest, deltaTime, guestAnimationTime);
                 if (guest.Alpha > 0f)
                     continue;
 
@@ -708,7 +739,7 @@ namespace ResortEmpire.Gameplay.Integration
             }
         }
 
-        private void MoveGuest(QueueGuest guest, float deltaTime, float time)
+        private void MoveGuest(QueueGuest guest, float deltaTime, float time, QueueView view = null)
         {
             var previous = guest.Position;
             guest.Position = Vector2.MoveTowards(guest.Position, guest.Target, walkSpeed * deltaTime);
@@ -718,16 +749,20 @@ namespace ResortEmpire.Gameplay.Integration
                 ? guest.Position.x - previous.x
                 : guest.FacingTarget.x - guest.Position.x;
             if (Mathf.Abs(facing) > 0.01f)
-            {
-                var scale = guest.Rect.localScale;
-                scale.x = Mathf.Abs(scale.x) * Mathf.Sign(facing);
-                guest.Rect.localScale = scale;
-            }
+                guest.Facing = Mathf.Sign(facing);
 
             var bob = moving
-                ? Mathf.Abs(Mathf.Sin((time + guest.Phase) * 9f)) * 2f
+                ? 0f
                 : Mathf.Sin(time * idleBobSpeed + guest.Phase) * idleBobHeight;
-            guest.Rect.anchoredPosition = guest.Position + new Vector2(0f, bob);
+            var offset = new Vector2(0f, bob);
+            var tilt = 0f;
+            var renderedFacing = guest.Facing;
+            ApplyWaitingGesture(moving ? null : view, guest, ref offset, ref tilt, ref renderedFacing);
+            guest.Rect.anchoredPosition = guest.Position + offset;
+            guest.Rect.localRotation = Quaternion.Euler(0f, 0f, tilt);
+            var scale = guest.Rect.localScale;
+            scale.x = Mathf.Abs(scale.x) * renderedFacing;
+            guest.Rect.localScale = scale;
             if (guest.Image != null)
             {
                 var color = guest.Image.color;
@@ -744,16 +779,24 @@ namespace ResortEmpire.Gameplay.Integration
             if (guestLayer == null || guestLayer.childCount < 2)
                 return;
 
-            // Guests lower on the island stand in front of guests behind them.
-            var ordered = new List<RectTransform>(guestLayer.childCount);
-            foreach (RectTransform child in guestLayer)
-                ordered.Add(child);
-            ordered.Sort((left, right) => right.anchoredPosition.y.CompareTo(left.anchoredPosition.y));
-            for (var index = 0; index < ordered.Count; index++)
+            // Gesture offsets are decorative. Depth follows each guest's position on the ground.
+            guestDepthOrder.Clear();
+            foreach (var view in views.Values)
+                guestDepthOrder.AddRange(view.Line);
+            guestDepthOrder.AddRange(leavingGuests);
+            guestDepthOrder.Sort(GuestDepthComparison);
+            for (var index = 0; index < guestDepthOrder.Count; index++)
             {
-                if (ordered[index].GetSiblingIndex() != index)
-                    ordered[index].SetSiblingIndex(index);
+                var guest = guestDepthOrder[index].Rect;
+                if (guest.GetSiblingIndex() != index)
+                    guest.SetSiblingIndex(index);
             }
+        }
+
+        private static int CompareGuestDepth(QueueGuest left, QueueGuest right)
+        {
+            var depth = right.Position.y.CompareTo(left.Position.y);
+            return depth != 0 ? depth : left.Rect.GetSiblingIndex().CompareTo(right.Rect.GetSiblingIndex());
         }
 
         private void ShowBubble(GuestBubbleRequest request)
@@ -779,6 +822,8 @@ namespace ResortEmpire.Gameplay.Integration
             var bubble = bubblePool.Count > 0 ? bubblePool.Pop() : CreateBubble();
             bubble.Kind = request.Kind;
             bubble.Speaker = speaker;
+            if (speaker == null && touristSpawner.TryGetScriptedQueueGuest(request.BuildingId, request.Anchor, out var queuedTourist))
+                bubble.Follow = queuedTourist;
             bubble.FixedPosition = fixedPosition;
             bubble.Age = 0f;
             bubble.Image.sprite = sprite;
@@ -908,11 +953,15 @@ namespace ResortEmpire.Gameplay.Integration
             showing = false;
             model = null;
             layoutsDirty = true;
+            guestAnimationTime = 0f;
+            displayedWaveId = 0;
+            spriteCursor = 0;
             foreach (var view in views.Values)
             {
                 foreach (var guest in view.Line)
                     ReleaseGuest(guest);
                 view.Line.Clear();
+                ResetWaitingGestures(view);
             }
 
             foreach (var guest in leavingGuests)
@@ -950,6 +999,7 @@ namespace ResortEmpire.Gameplay.Integration
             public QueueView(BuildingId buildingId)
             {
                 BuildingId = buildingId;
+                ResetWaitingGestures(this);
             }
 
             public BuildingId BuildingId { get; }
@@ -957,17 +1007,28 @@ namespace ResortEmpire.Gameplay.Integration
             public readonly List<Vector2> Slots = new List<Vector2>();
             public readonly List<Vector2> SpawnPoints = new List<Vector2>();
             public readonly List<QueueGuest> Line = new List<QueueGuest>();
+            public WaitingGesture Gesture;
+            public QueueGuest GestureActor;
+            public QueueGuest GesturePartner;
+            public Vector2 PeekOffset;
+            public float GestureTime;
+            public float GestureDelay;
+            public int NextGesture;
+            public int NextActor;
         }
 
         private sealed class QueueGuest
         {
             public RectTransform Rect;
             public Image Image;
+            public TouristActivityView ActivityView;
             public Vector2 Position;
             public Vector2 Target;
             public Vector2 FacingTarget;
             public float Alpha;
             public float Phase;
+            public float Facing;
+            public bool HasFidgeted;
             public bool Leaving;
             public float LeaveDelay;
             public ITouristPoseView PoseView;

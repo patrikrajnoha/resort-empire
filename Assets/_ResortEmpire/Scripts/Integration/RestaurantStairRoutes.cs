@@ -92,6 +92,18 @@ namespace ResortEmpire.Gameplay.Integration
                 ? route.DiningTables.Length
                 : 0;
 
+        internal int VisibleDinerCount
+        {
+            get
+            {
+                var count = 0;
+                foreach (var seat in diningSeats)
+                    if (seat != null && seat.IsOccupied && seat.gameObject.activeInHierarchy)
+                        count++;
+                return count;
+            }
+        }
+
         internal void ReleaseDiner(GameObject tourist)
         {
             foreach (var seat in diningSeats)
