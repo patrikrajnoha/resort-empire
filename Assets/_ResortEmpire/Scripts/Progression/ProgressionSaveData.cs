@@ -14,6 +14,7 @@ namespace ResortEmpire.Gameplay.Progression
         public int Energy;
         public int ResortValue;
         public int ClaimedWaves;
+        public int PendingFirstWaveCoinAdvance;
         public GamePhase Phase;
         public BuildingSaveData[] Buildings;
         public WorkerSaveData[] Workers;

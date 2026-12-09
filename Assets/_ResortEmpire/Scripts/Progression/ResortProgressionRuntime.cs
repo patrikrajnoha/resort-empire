@@ -541,7 +541,9 @@ namespace ResortEmpire.Gameplay.Progression
             {
                 var next = CaptureCheckpoint();
                 next.Phase = GamePhase.WAVE_COMPLETE;
-                next.Result = calculator.CalculateData(RewardId(next.ProfileId, snapshot.WaveId), snapshot.WaveId, snapshot.CompletionRecords);
+                next.Result = calculator.CalculateData(RewardId(next.ProfileId, snapshot.WaveId), snapshot.WaveId,
+                    snapshot.CompletionRecords, next.PendingFirstWaveCoinAdvance, out var pendingCoinAdvance);
+                next.PendingFirstWaveCoinAdvance = pendingCoinAdvance;
                 foreach (var wait in next.Result.Waiting)
                 {
                     var causes = Waves.GetQueueWait(wait.BuildingId);
@@ -772,6 +774,9 @@ namespace ResortEmpire.Gameplay.Progression
             for (var i = 0; i < data.ClaimedWaves; i++)
                 Check(data.ClaimedRewardIds[i] == RewardId(data.ProfileId, i + 1), "Reward ledger does not match progression.");
             var completed = data.ClaimedWaves + (data.Result != null && !data.Result.Claimed ? 1 : 0);
+            Check(data.PendingFirstWaveCoinAdvance >= 0 && (data.PendingFirstWaveCoinAdvance == 0
+                || completed >= 1 && completed < WaveRewardCalculator.CoinAdvanceRepaymentWave),
+                "Invalid pending Wave 1 Coin advance.");
             var owned = 0;
             for (var i = 0; i < 5; i++)
             {
