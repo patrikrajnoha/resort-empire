@@ -93,6 +93,7 @@ MonoBehaviour:
     - 80
     - 90
     CoinsPerUnit: 5
+    FirstWaveFiveStarCoinTarget: 200
     CoinMultipliers:
     - 0.6
     - 0.8

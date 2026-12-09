@@ -46,6 +46,71 @@ namespace ResortEmpire.Gameplay.Tests
             Assert.That(config.CoinMultipliers, Is.EqualTo(new[] { 0.6, 0.8, 1, 1.2, 1.5 }));
         }
 
+        [TestCase(true, false, 35)]
+        [TestCase(true, true, 0)]
+        [TestCase(false, false, 0)]
+        public void FirstWaveCoinAdvanceIsRepaidOnWaveSevenOnlyWhenAwarded(
+            bool useNewEconomyOnWaveOne, bool lowerFirstWaveRating, int expectedAdvance)
+        {
+            var config = AssetDatabase.LoadAssetAtPath<ResortEconomyConfig>(
+                "Assets/_ResortEmpire/Data/Progression/DemoEconomy.asset").CreateRuntimeConfig();
+            if (lowerFirstWaveRating) config.UtilizationEmpty = 0.08;
+            var original = config.Copy();
+            original.FirstWaveFiveStarCoinTarget = 0;
+            using var control = new ResortProgressionRuntime(original, new TestProgressionPersistence());
+            var store = new JsonFileProgressionPersistence(Path.Combine(directory, "advance.json"));
+
+            for (var wave = 1; wave <= 8; wave++)
+            {
+                var waveConfig = wave == 1 && !useNewEconomyOnWaveOne ? original : config;
+                CompleteAfterBuildingPurchase(control, wave);
+                using (var game = new ResortProgressionRuntime(waveConfig, store))
+                    CompleteAfterBuildingPurchase(game, wave);
+
+                // Reload the unclaimed result, including the advance or its repayment.
+                using var restored = new ResortProgressionRuntime(config, store);
+                var usualReward = control.CurrentWaveResult;
+                var reward = restored.CurrentWaveResult;
+                var adjustment = wave == 1 ? expectedAdvance : wave == 7 ? -expectedAdvance : 0;
+                Assert.That(reward.Stars, Is.EqualTo(usualReward.Stars), $"Wave {wave}");
+                Assert.That(reward.Rewards.Coins, Is.EqualTo(usualReward.Rewards.Coins + adjustment), $"Wave {wave}");
+                Assert.That(reward.Rewards.Energy, Is.EqualTo(usualReward.Rewards.Energy));
+                Assert.That(reward.Rewards.ResortValue, Is.EqualTo(usualReward.Rewards.ResortValue));
+                if (wave == 1)
+                {
+                    if (lowerFirstWaveRating) Assert.That(reward.Stars, Is.LessThan(5));
+                    else
+                    {
+                        Assert.That(reward.Stars, Is.EqualTo(5));
+                        Assert.That(reward.Rewards.Coins, Is.EqualTo(useNewEconomyOnWaveOne ? 200 : 165));
+                    }
+                }
+
+                Assert.That(restored.TryClaimWaveReward(reward.RewardId), Is.True, restored.LastCommandError);
+                var claimedWallet = restored.Resources;
+                Assert.That(restored.TryClaimWaveReward(reward.RewardId), Is.False);
+                Assert.That(restored.Resources, Is.EqualTo(claimedWallet));
+                Assert.That(restored.TryContinueAfterResults(), Is.True);
+                EconomyTestFixtures.ClaimAndContinue(control);
+                Assert.That(restored.Resources.Coins, Is.EqualTo(control.Resources.Coins + (wave < 7 ? expectedAdvance : 0)));
+
+                if (wave == 1 && expectedAdvance > 0)
+                {
+                    using var upgrade = new ResortProgressionRuntime(config, new TestProgressionPersistence { Data = store.Load() });
+                    Assert.That(upgrade.TryUpgradeBuilding(BuildingId.Reception), Is.True, upgrade.LastCommandError);
+                    Assert.That(upgrade.Resources.Coins, Is.Zero);
+                    Assert.That(upgrade.Buildings.States[(int)BuildingId.Reception].Level, Is.EqualTo(2));
+                }
+            }
+        }
+
+        private static void CompleteAfterBuildingPurchase(ResortProgressionRuntime game, int wave)
+        {
+            if (wave == 4) Assert.That(game.TryPurchaseBuilding(BuildingId.Pool), Is.True, game.LastCommandError);
+            if (wave == 7) Assert.That(game.TryPurchaseBuilding(BuildingId.Bungalows), Is.True, game.LastCommandError);
+            EconomyTestFixtures.Complete(game);
+        }
+
         [TestCase(1, 12, 8, 8, 6, 0, 0)]
         [TestCase(2, 18, 12, 16, 10, 0, 0)]
         [TestCase(3, 24, 16, 18, 14, 0, 0)]

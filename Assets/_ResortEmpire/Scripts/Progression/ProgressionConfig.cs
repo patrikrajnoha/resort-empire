@@ -53,6 +53,7 @@ namespace ResortEmpire.Gameplay.Progression
         public double OceanViewWeight;
         public double[] StarThresholds;
         public int CoinsPerUnit;
+        public int FirstWaveFiveStarCoinTarget;
         public double[] CoinMultipliers;
         public int[] EnergyRewards;
         public int[] ResortValueRewards;
@@ -144,7 +145,30 @@ namespace ResortEmpire.Gameplay.Progression
             Require(maximumUnits <= int.MaxValue, "Wave demand exceeds the supported count.");
             foreach (var multiplier in CoinMultipliers)
                 Require(maximumUnits * (double)CoinsPerUnit * multiplier <= int.MaxValue, "A configured wave reward exceeds the wallet range.");
+            ValidateFirstWaveCoinTarget();
             Require(Finite(maximumUnits * OceanViewWeight * 100), "The configured weight exceeds the rating range.");
+        }
+
+        private void ValidateFirstWaveCoinTarget()
+        {
+            Require(FirstWaveFiveStarCoinTarget >= 0, "Negative Wave 1 Coin target.");
+            if (FirstWaveFiveStarCoinTarget == 0) return;
+            Require(CoinsPerUnit > 0, "The Wave 1 Coin advance requires Coin rewards.");
+
+            var firstWaveAward = WaveRewardCalculator.CalculateCoinAward(
+                MinimumStartingDemand(1), CoinsPerUnit, CoinMultipliers[4]);
+            var repaymentWaveAward = WaveRewardCalculator.CalculateCoinAward(
+                MinimumStartingDemand(WaveRewardCalculator.CoinAdvanceRepaymentWave), CoinsPerUnit, CoinMultipliers.Min());
+            Require(FirstWaveFiveStarCoinTarget - firstWaveAward <= repaymentWaveAward,
+                "The Wave 1 Coin advance must fit in the minimum Wave 7 reward.");
+        }
+
+        private long MinimumStartingDemand(int waveId)
+        {
+            var legacy = (long)BaseDemand[waveId - 1] * 3;
+            if (ScriptedWaves == null || ScriptedWaves.Length == 0) return legacy;
+            var wave = ScriptedWaves[waveId - 1];
+            return Math.Min(legacy, (long)wave.Rooms + wave.Drinks + wave.Food);
         }
 
         internal static bool Finite(double value) => !double.IsNaN(value) && !double.IsInfinity(value);
