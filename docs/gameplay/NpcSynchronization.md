@@ -19,7 +19,7 @@ that demand, and the same visual walks from the queue into service when admitted
 | Guests waiting for a seat | Visitors walk to the queue. `GuestQueueVisualizer` uses simulation demand for the queue bubbles (see `GuestQueueFeedback.md`). |
 | Service finished | That guest leaves the building and walks back to the pier, where the visual is returned to the pool. |
 | Wave paused (pause menu, app in background) | Tourists, queues and bubbles freeze in place. Nothing is added or removed. |
-| Restored active wave (Continue, or after a relaunch) | After Resume the boat docks, then guests already present are restored in service or queue positions. The remaining scheduled visitors continue to disembark from the boat. |
+| Restored active wave (Continue, or after a relaunch) | After Resume the boat appears at the dock without sailing in again (no arrival bell), then guests already present are restored in service or queue positions. The remaining scheduled visitors continue to disembark from the boat. |
 | Wave complete | Remaining visitors walk to the pier. Sad bubbles can follow departing visitors. |
 | Results claimed (`UPGRADE` / `AWAITING_WAVE`) | All tourist visuals are cleared. |
 
@@ -64,7 +64,9 @@ told the pose each time it changes: `Idle`, `Walking`, `Seated` (bar stool) or `
 3. Leave a building unstaffed. A queue forms, and as guests are admitted they step from the
    queue into the building.
 4. Open the pause menu, and also send the app to the background on Android: everything freezes.
-   Resume: no extra or duplicated guests.
+   Resume: no extra or duplicated guests, and the docked boat does not sail in again
+   (`BoatArrivalStateMachine`, SCRUM-111). If the boat was still sailing, it continues from
+   where it stopped.
 5. Mid-wave, return to the main menu and press **Continue**, then **Resume**. Once the boat
    docks, in-service guests are already seated or inside, and queues match the Tablet.
 6. Let the wave finish with some long waits. Guests walk to the pier, and unhappy guests leave

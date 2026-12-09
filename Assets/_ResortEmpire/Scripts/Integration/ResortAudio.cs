@@ -373,6 +373,9 @@ namespace ResortEmpire.Gameplay.Integration
 
         private void HandleBoatArrived()
         {
+            // A restored wave places the boat at the dock silently; only a real arrival rings the bell.
+            if (boat != null && !boat.LastArrivalAnimated)
+                return;
             PlayEffect(ResortSound.ShipArrival);
             guestFootstepsAt = Time.unscaledTime + GuestFootstepDelay;
         }

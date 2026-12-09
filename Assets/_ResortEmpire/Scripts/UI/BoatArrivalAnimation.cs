@@ -6,12 +6,18 @@ namespace ResortEmpire.UI
 {
     /// <summary>
     /// Presentation-only arrival movement for the guest boat.
-    /// The boat returns to its dock between waves and uses BoatIdleAnimation for water effects.
+    /// The boat sails in once per wave when it starts. Pausing the wave, the pause menu or
+    /// minimizing the app only freezes a boat that is still sailing; a docked boat stays docked.
+    /// A wave that is already running when the island appears (a restored save) shows the boat
+    /// at the dock without replaying the arrival. Uses BoatIdleAnimation for water effects.
     /// </summary>
     [DisallowMultipleComponent]
     [RequireComponent(typeof(RectTransform))]
     public sealed class BoatArrivalAnimation : MonoBehaviour
     {
+        // One long frame (returning from the background, a hitch) must not skip the arrival.
+        private const float MaxFrameStep = 0.1f;
+
         [SerializeField]
         private RectTransform boatRoot;
 
@@ -30,17 +36,19 @@ namespace ResortEmpire.UI
         [SerializeField]
         private Vector2 startMargin = new Vector2(220f, 180f);
 
+        private readonly BoatArrivalStateMachine state = new BoatArrivalStateMachine();
         private IResortGameplayUiFacade gameplayFacade;
         private bool subscribed;
-        private bool arrivalStarted;
-        private bool moving;
-        private bool paused;
+        private bool poseCaptured;
         private float elapsed;
         private Vector2 dockPosition;
         private Quaternion dockRotation;
         private Vector2 startPosition;
 
-        public bool IsMoving => moving;
+        public bool IsMoving => state.Presence == BoatPresence.Sailing && !state.Frozen;
+
+        /// <summary>Where the boat is for the current wave.</summary>
+        public BoatPresence Presence => state.Presence;
 
         private void Awake()
         {
@@ -58,7 +66,8 @@ namespace ResortEmpire.UI
         private void OnDisable()
         {
             UnbindFromGameplay();
-            StopAndDock();
+            ApplyCommand(state.Apply(GamePhase.AWAITING_WAVE));
+            ShowHidden();
         }
 
         private void OnDestroy()
@@ -68,18 +77,18 @@ namespace ResortEmpire.UI
 
         private void Update()
         {
-            if (!moving || paused || boatRoot == null)
+            if (!IsMoving || boatRoot == null)
                 return;
 
-            elapsed += Time.unscaledDeltaTime;
+            elapsed += Mathf.Min(Time.unscaledDeltaTime, MaxFrameStep);
             var normalizedTime = Mathf.Clamp01(elapsed / Mathf.Max(0.1f, arrivalDuration));
             var easedTime = Mathf.SmoothStep(0f, 1f, normalizedTime);
             boatRoot.anchoredPosition = Vector2.LerpUnclamped(startPosition, dockPosition, easedTime);
 
-            if (normalizedTime >= 1f)
+            if (normalizedTime >= 1f && state.CompleteArrival())
             {
-                StopAndDock(false);
-                arrivalSignal?.NotifyArrived();
+                PlaceAtDock();
+                arrivalSignal?.NotifyArrived(true);
             }
         }
 
@@ -97,11 +106,13 @@ namespace ResortEmpire.UI
 
         private void CaptureDockPose()
         {
-            if (boatRoot == null)
+            // The authored scene position is the dock. Capture it once, while the boat is still there.
+            if (boatRoot == null || poseCaptured)
                 return;
 
             dockPosition = boatRoot.anchoredPosition;
             dockRotation = boatRoot.localRotation;
+            poseCaptured = true;
         }
 
         private void BindToGameplay()
@@ -129,62 +140,39 @@ namespace ResortEmpire.UI
 
         private void SynchronizeImmediately()
         {
-            if (gameplayFacade == null)
-            {
-                StopAndDock();
-                return;
-            }
-
-            switch (gameplayFacade.CurrentPhase)
-            {
-                case GamePhase.WAVE_INCOMING:
-                    StartArrivalIfNeeded();
-                    break;
-                case GamePhase.WAVE_PAUSED:
-                    StartArrivalIfNeeded();
-                    SetBoatVisible(true);
-                    paused = true;
-                    break;
-                case GamePhase.WAVE_ACTIVE:
-                    StartArrivalIfNeeded();
-                    SetBoatVisible(true);
-                    paused = false;
-                    break;
-                default:
-                    StopAndDock();
-                    break;
-            }
+            var phase = gameplayFacade == null ? GamePhase.AWAITING_WAVE : gameplayFacade.CurrentPhase;
+            ApplyCommand(state.Apply(phase));
+            if (state.Presence == BoatPresence.Hidden)
+                ShowHidden();
         }
 
         private void HandleStateChanged(GamePhase previousState, GamePhase nextState)
         {
-            switch (nextState)
+            ApplyCommand(state.Apply(nextState));
+            boatIdleAnimation?.SetMoving(IsMoving);
+        }
+
+        private void ApplyCommand(BoatCommand command)
+        {
+            switch (command)
             {
-                case GamePhase.WAVE_INCOMING:
-                    StartArrivalIfNeeded();
+                case BoatCommand.StartSailing:
+                    StartSailing();
                     break;
-                case GamePhase.WAVE_PAUSED:
-                    StartArrivalIfNeeded();
-                    SetBoatVisible(true);
-                    paused = true;
+                case BoatCommand.DockImmediately:
+                    PlaceAtDock();
+                    // Guests of a running wave are already ashore; the arrival is not replayed.
+                    arrivalSignal?.NotifyArrived(false);
                     break;
-                case GamePhase.WAVE_ACTIVE:
-                    StartArrivalIfNeeded();
-                    SetBoatVisible(true);
-                    paused = false;
-                    break;
-                case GamePhase.WAVE_RESOLVING:
-                case GamePhase.WAVE_COMPLETE:
-                case GamePhase.UPGRADE:
-                case GamePhase.AWAITING_WAVE:
-                    StopAndDock();
+                case BoatCommand.Hide:
+                    ShowHidden();
                     break;
             }
         }
 
-        private void StartArrivalIfNeeded()
+        private void StartSailing()
         {
-            if (arrivalStarted || boatRoot == null)
+            if (boatRoot == null)
                 return;
 
             CaptureDockPose();
@@ -194,13 +182,10 @@ namespace ResortEmpire.UI
             boatRoot.anchoredPosition = startPosition;
             boatRoot.localRotation = dockRotation;
             elapsed = 0f;
-            paused = false;
-            moving = true;
-            arrivalStarted = true;
             boatIdleAnimation?.SetMoving(true);
         }
 
-        private void StopAndDock(bool resetArrival = true)
+        private void PlaceAtDock()
         {
             if (boatRoot != null)
             {
@@ -208,15 +193,23 @@ namespace ResortEmpire.UI
                 boatRoot.localRotation = dockRotation;
             }
 
-            if (resetArrival)
-                SetBoatVisible(false);
-            moving = false;
-            paused = false;
             elapsed = 0f;
-            arrivalStarted = false;
+            SetBoatVisible(true);
             boatIdleAnimation?.SetMoving(false);
-            if (resetArrival)
-                arrivalSignal?.ResetArrival();
+        }
+
+        private void ShowHidden()
+        {
+            if (boatRoot != null && poseCaptured)
+            {
+                boatRoot.anchoredPosition = dockPosition;
+                boatRoot.localRotation = dockRotation;
+            }
+
+            elapsed = 0f;
+            SetBoatVisible(false);
+            boatIdleAnimation?.SetMoving(false);
+            arrivalSignal?.ResetArrival();
         }
 
         private Vector2 CalculateStartPosition()
