@@ -2083,20 +2083,13 @@ namespace ResortEmpire.Gameplay.Tests
             yield return null;
             Assert.That(GameObject.Find("Tutorial Live Tablet Hand"), Is.Null, "The demo runs once.");
 
-            yield return WaitForQueue(game, () => GameObject.Find("Wave Needs Hint") != null);
-            var cue = SceneComponent<RectTransform>("Wave Needs Hint");
-            var rio = cue.Find("Rio").GetComponent<Image>();
-            Assert.That(rio.sprite, Is.Not.Null);
-            Assert.That(cue.GetComponentsInChildren<Graphic>().All(graphic => !graphic.raycastTarget), Is.True);
-            Assert.That(panel.IsOpen, Is.False);
-            Assert.That(game.Tutorial, Is.EqualTo(TutorialMilestone.Queues));
+            // The guided transfer leaves the least busy service unstaffed. Wave 1 can
+            // finish without a line, so the walkthrough must not rely on a queue cue.
+            game.AdvanceSimulation(45d);
             yield return null;
-            Tap(TabletButton());
-            yield return WaitUntil(() => panel.IsFullyOpen, "the tablet to open");
+            Assert.That(game.CurrentWaveSnapshot.Needs.All(need => need.WaitingQueueLength == 0), Is.True);
             Assert.That(GameObject.Find("Wave Needs Hint"), Is.Null);
-            panel.CloseImmediate();
-            yield return null;
-            Assert.That(GameObject.Find("Wave Needs Hint"), Is.Null, "The tablet hint appears once.");
+            Assert.That(game.Tutorial, Is.EqualTo(TutorialMilestone.ReadyToStart));
             Assert.That(Time.timeScale, Is.EqualTo(1f));
 
             var energyBefore = game.Resources.Energy;
@@ -2691,7 +2684,14 @@ namespace ResortEmpire.Gameplay.Tests
             var drinksBackground = SceneComponent<Image>("DrinksCard");
             var normalColor = drinksBackground.color;
 
-            yield return WaitForQueue(game, () => WorkerHint(panel) != null);
+            // Keep the initial roster for this cue scenario. The fourth Drink arrives at
+            // 45 s, shortly before the unstaffed Bar finishes the first one.
+            Assert.That(game.CurrentWorkerAssignments.Any(worker => worker.BuildingId == BuildingId.BeachBar), Is.False);
+            Assert.That(game.ActiveWaveElapsed, Is.LessThan(45d));
+            game.AdvanceSimulation(45.1d - game.ActiveWaveElapsed);
+            Assert.That(game.CurrentWaveSnapshot.Needs.Single(need => need.BuildingId == BuildingId.BeachBar).WaitingQueueLength,
+                Is.EqualTo(1));
+            yield return WaitUntil(() => WorkerHint(panel) != null, "the real unstaffed Drinks queue to show its Worker hint");
             Assert.That(GameObject.Find("Wave Needs Hint"), Is.Null, "The open tablet already shows the problem.");
             var hint = WorkerHint(panel);
             Assert.That(hint.text, Is.EqualTo("1 waiting · Tap to move a Worker"));
