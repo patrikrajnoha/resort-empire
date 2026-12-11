@@ -2592,6 +2592,8 @@ namespace ResortEmpire.Gameplay.Tests
             var purchase = SceneComponent<Button>("UnlockExpandButton");
             yield return WaitUntil(() => purchase.interactable && TopHandler(Centre(purchase)) == purchase.gameObject,
                 "the Bungalows purchase button to accept taps");
+            var bungalowArt = SceneComponent<Image>("BungalowsLockedSprite");
+            var plotSprite = bungalowArt.sprite;
             Tap(purchase);
             yield return null;
 
@@ -2600,8 +2602,13 @@ namespace ResortEmpire.Gameplay.Tests
             Assert.That(game.Buildings.Single(state => state.BuildingId == BuildingId.Pool).IsOwned, Is.False);
             Assert.That(pool.isActiveAndEnabled, Is.True);
             Assert.That(bungalows.isActiveAndEnabled, Is.False);
-            var bungalowArt = SceneComponent<Image>("BungalowsLockedSprite");
-            Assert.That(bungalowArt.sprite.name, Does.StartWith("bungalows-level-01"));
+            Assert.That(bungalowArt.sprite, Is.SameAs(plotSprite), "The site stays visible while construction starts.");
+            Assert.That(GameObject.Find("BungalowsButton"), Is.Null, "The occupancy badge appears with the building art.");
+            yield return WaitUntil(() => bungalowArt.sprite.name.StartsWith("bungalows-level-01"),
+                "the purchased Bungalows to finish construction");
+            var bungalowMarker = SceneComponent<Button>("BungalowsButton");
+            var markerLabels = bungalowMarker.GetComponentsInChildren<TextMeshProUGUI>(true);
+            Assert.That(markerLabels.Select(label => label.text), Is.EquivalentTo(new[] { "0/3", "1" }));
             Assert.That(game.TryUpgradeBuilding(BuildingId.Bungalows).Succeeded, Is.True);
             Assert.That(bungalowArt.sprite.name, Does.StartWith("bungalows-level-02"), "Upgrade art changes immediately.");
 

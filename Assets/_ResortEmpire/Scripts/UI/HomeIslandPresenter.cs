@@ -51,6 +51,7 @@ namespace ResortEmpire.UI
         private readonly List<(Button Button, UnityAction Open)> buildingMarkerBindings = new();
         private readonly Dictionary<BuildingId, BuildingIndicator> buildingIndicators = new();
         private WaveNeedsPresenter waveNeeds;
+        private ResortIslandPresenter islandArt;
         private readonly List<WorldAnchoredUiMarker> anchoredMarkers = new();
         private readonly List<RectTransform> markerHudControls = new();
         private readonly List<RectTransform> markerControls = new();
@@ -170,6 +171,8 @@ namespace ResortEmpire.UI
                 buildingInfo.Closed += RefreshStartWaveVisibility;
             }
             if (startWaveButton != null) startWaveButton.onClick.AddListener(StartWave);
+            islandArt = FindAnyObjectByType<ResortIslandPresenter>(FindObjectsInactive.Include);
+            if (islandArt != null) islandArt.ConstructionVisibilityChanged += RefreshBuildingIndicators;
             BindBuildingMarker(WorkerMarker(BuildingId.Reception)?.GetComponent<Button>(), BuildingId.Reception);
             BindBuildingMarker(WorkerMarker(BuildingId.Restaurant)?.GetComponent<Button>(), BuildingId.Restaurant);
             BindBuildingMarker(WorkerMarker(BuildingId.BeachBar)?.GetComponent<Button>(), BuildingId.BeachBar);
@@ -187,6 +190,7 @@ namespace ResortEmpire.UI
         private void OnDisable()
         {
             if (waveNeeds != null) waveNeeds.IslandWaveProgressChanged -= RefreshBuildingIndicators;
+            if (islandArt != null) islandArt.ConstructionVisibilityChanged -= RefreshBuildingIndicators;
             if (boatArrival != null) boatArrival.Arrived -= OnBoatArrived;
             if (liveTablet != null) liveTablet.Opening -= OnLiveTabletOpening;
             ResetLiveButtonScale();
@@ -491,7 +495,7 @@ namespace ResortEmpire.UI
             foreach (var building in gameplay.Buildings)
             {
                 if (!buildingIndicators.TryGetValue(building.BuildingId, out var view)) continue;
-                var visible = building.IsOwned;
+                var visible = building.IsOwned && !(islandArt != null && islandArt.IsUnderConstruction(building.BuildingId));
                 view.Button.gameObject.SetActive(visible);
                 if (!visible)
                 {
