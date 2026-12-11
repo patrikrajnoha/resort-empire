@@ -436,49 +436,114 @@ namespace ResortEmpire.Gameplay.Tests
                 "Restaurant guests must use the authored route behind Reception.");
         }
 
-        [TestCase(-1)]
-        [TestCase(0)]
-        [TestCase(1)]
-        [TestCase(2)]
-        [TestCase(3)]
-        public void LevelOneBarOnlyReservesStoolsAvailableToGuests(int catSeatIndex)
+        [TestCase(1, 4, 0)]
+        [TestCase(1, 4, 1)]
+        [TestCase(1, 4, 2)]
+        [TestCase(1, 4, 3)]
+        [TestCase(2, 6, 0)]
+        [TestCase(2, 6, 1)]
+        [TestCase(2, 6, 2)]
+        [TestCase(2, 6, 3)]
+        [TestCase(2, 6, 4)]
+        [TestCase(2, 6, 5)]
+        [TestCase(3, 7, -1)]
+        public void BarOnlyReservesStoolsAvailableToGuests(int level, int stoolCount, int catSeatIndex)
         {
-            SetPrivateField(spawner, "barCatSeatIndex", catSeatIndex);
-            boatArrivalSignal.NotifyArrived();
-            var stateChanged = typeof(TouristVisualSpawner).GetMethod(
-                "HandleStateChanged", BindingFlags.Instance | BindingFlags.NonPublic);
-            stateChanged.Invoke(spawner, new object[] { GamePhase.AWAITING_WAVE, GamePhase.WAVE_ACTIVE });
+            ConfigureBarStools(2, 6);
+            ConfigureBarStools(3, 7);
+            ConfigureBarCat();
+            if (catSeatIndex >= 0)
+                ((int[])GetPrivateField(spawner, "barCatSeatIndices"))[level - 1] = catSeatIndex;
+            SetBarLevel(level);
 
-            var prepare = FindPrivateMethod("PrepareRoutine", 3);
-            var routines = (IList)GetPrivateField(spawner, "touristRoutines");
-            foreach (var index in new[] { 0, 2, 3 })
-            {
-                var routine = routines[index];
-                SetPrivateField(routine, "RoutineIndex", 1);
-                Assert.That(
-                    (bool)prepare.Invoke(spawner, new object[] { routine, Vector2.zero, 0f }),
-                    Is.True);
-            }
-
-            var reservedSeats = new HashSet<int>();
-            var waitingGuests = 0;
-            foreach (var routine in routines)
-            {
-                if ((int)GetPrivateField(routine, "RoutineIndex") != 1)
-                    continue;
-
-                var seatIndex = (int)GetPrivateField(routine, "BarSeatIndex");
-                if (seatIndex >= 0)
-                    reservedSeats.Add(seatIndex);
-                else
-                    waitingGuests++;
-            }
-
-            var guestCapacity = catSeatIndex < 0 ? 4 : 3;
+            var guestCapacity = stoolCount - (catSeatIndex >= 0 ? 1 : 0);
+            Assert.That(FindPrivateMethod("CountBarStools", 1).Invoke(spawner, new object[] { level }),
+                Is.EqualTo(stoolCount));
             Assert.That(FindPrivateMethod("GetBarSeatCapacity", 0).Invoke(spawner, null), Is.EqualTo(guestCapacity));
-            Assert.That(reservedSeats.Count, Is.EqualTo(guestCapacity));
-            Assert.That(reservedSeats.Contains(catSeatIndex), Is.False);
-            Assert.That(waitingGuests, Is.EqualTo(5 - guestCapacity));
+            Assert.That(barSeatOverlay.Find("SleepingBarCat")?.gameObject.activeSelf ?? false,
+                Is.EqualTo(catSeatIndex >= 0));
+
+            var reserve = FindPrivateMethod("TryReserveBarSeat", 1);
+            var routines = (IList)GetPrivateField(spawner, "touristRoutines");
+            for (var index = 0; index < guestCapacity; index++)
+            {
+                var routine = System.Activator.CreateInstance(reserve.GetParameters()[0].ParameterType, true);
+                SetPrivateField(routine, "SpawnSlot", index);
+                Assert.That(reserve.Invoke(spawner, new[] { routine }), Is.True);
+                routines.Add(routine);
+            }
+
+            var reservedSeats = routines.Cast<object>().Select(routine => (int)GetPrivateField(routine, "BarSeatIndex"));
+            Assert.That(reservedSeats, Is.EquivalentTo(Enumerable.Range(0, stoolCount).Where(seat => seat != catSeatIndex)));
+
+            var overflow = System.Activator.CreateInstance(reserve.GetParameters()[0].ParameterType, true);
+            SetPrivateField(overflow, "BarSeatIndex", catSeatIndex >= 0 ? catSeatIndex : stoolCount);
+            Assert.That(reserve.Invoke(spawner, new[] { overflow }), Is.False);
+            Assert.That(GetPrivateField(overflow, "BarSeatIndex"), Is.EqualTo(-1));
+            routines.Clear();
+        }
+
+        [TestCase(1, 4)]
+        [TestCase(2, 6)]
+        public void BarWithoutCatSpriteIgnoresCachedCatSeat(int level, int stoolCount)
+        {
+            ConfigureBarStools(2, 6);
+            ((int[])GetPrivateField(spawner, "barCatSeatIndices"))[level - 1] = 0;
+            SetBarLevel(level);
+
+            Assert.That(barSeatOverlay.Find("SleepingBarCat"), Is.Null);
+            Assert.That(FindPrivateMethod("GetBarSeatCapacity", 0).Invoke(spawner, null), Is.EqualTo(stoolCount));
+        }
+
+        [Test]
+        public void BarLevelChangesMoveOneCatAndKeepEachLevelsSeatAcrossWaves()
+        {
+            ConfigureBarStools(2, 6);
+            ConfigureBarStools(3, 7);
+            ConfigureBarCat();
+            var catSeats = (int[])GetPrivateField(spawner, "barCatSeatIndices");
+            catSeats[0] = 3;
+            catSeats[1] = 6;
+            SetBarLevel(1);
+            var cat = barSeatOverlay.Find("SleepingBarCat");
+            var levelOnePosition = cat.localPosition;
+
+            boatArrivalSignal.NotifyArrived();
+            var stateChanged = FindPrivateMethod("HandleStateChanged", 2);
+            stateChanged.Invoke(spawner, new object[] { GamePhase.AWAITING_WAVE, GamePhase.WAVE_ACTIVE });
+            var routines = (IList)GetPrivateField(spawner, "touristRoutines");
+            var guest = routines[1];
+            SetPrivateField(guest, "AtDestination", true);
+            FindPrivateMethod("PlaceRoutineAtBarSeat", 1).Invoke(spawner, new[] { guest });
+
+            SetBarLevel(2);
+            Assert.That(catSeats[1], Is.InRange(0, 5));
+            Assert.That(barSeatOverlay.Find("SleepingBarCat"), Is.SameAs(cat));
+            Assert.That(cat.localPosition, Is.Not.EqualTo(levelOnePosition));
+            Assert.That(GetPrivateField(guest, "BarSeatIndex"), Is.Not.EqualTo(catSeats[1]));
+            var levelTwoPosition = cat.localPosition;
+            var levelTwoSeat = catSeats[1];
+
+            SetBarLevel(3);
+            Assert.That(cat.gameObject.activeSelf, Is.False);
+            SetBarLevel(2);
+            Assert.That(cat.gameObject.activeSelf, Is.True);
+            Assert.That(cat.localPosition, Is.EqualTo(levelTwoPosition));
+
+            stateChanged.Invoke(spawner, new object[] { GamePhase.WAVE_ACTIVE, GamePhase.WAVE_COMPLETE });
+            stateChanged.Invoke(spawner, new object[] { GamePhase.WAVE_INCOMING, GamePhase.WAVE_ACTIVE });
+            Assert.That(catSeats[1], Is.EqualTo(levelTwoSeat));
+            SetBarLevel(1);
+            Assert.That(catSeats[0], Is.EqualTo(3));
+            Assert.That(cat.localPosition, Is.EqualTo(levelOnePosition));
+
+            FindPrivateMethod("OnDisable", 0).Invoke(spawner, null);
+            Assert.That(cat.gameObject.activeSelf, Is.False);
+            ResortDebugLevelOverride.SetLevel(2);
+            FindPrivateMethod("OnEnable", 0).Invoke(spawner, null);
+            Assert.That(barSeatOverlay.Find("SleepingBarCat"), Is.SameAs(cat));
+            Assert.That(cat.gameObject.activeSelf, Is.True);
+            Assert.That(cat.localPosition, Is.EqualTo(levelTwoPosition));
         }
 
         [TestCase(1)]
@@ -495,7 +560,6 @@ namespace ResortEmpire.Gameplay.Tests
 
             if (level > 1)
             {
-                SetPrivateField(spawner, "barCatSeatIndex", 0);
                 var stool = CreateDestination($"BarSeatEntry_Lvl{level}_01", new Vector2(240f, 86f));
                 ((IList)GetPrivateField(spawner, "barSeatEntryPoints")).Add(stool);
             }
@@ -996,6 +1060,30 @@ namespace ResortEmpire.Gameplay.Tests
             var portalExit = (int)GetPrivateField(restaurantRoutine, "PortalExitRouteIndex");
             Assert.That(portalEntry, Is.GreaterThan(0));
             Assert.That(portalExit, Is.EqualTo(portalEntry + 1));
+        }
+
+        private void SetBarLevel(int level)
+        {
+            ResortDebugLevelOverride.SetLevel(level);
+            FindPrivateMethod("RefreshBarSeatAssignments", 0).Invoke(spawner, null);
+        }
+
+        private void ConfigureBarCat()
+        {
+            var sprite = AssetDatabase.LoadAssetAtPath<Sprite>(
+                "Assets/_ResortEmpire/Art/Shared/WorldAndUI/Characters/sleeping-bar-cat.png");
+            Assert.That(sprite, Is.Not.Null);
+            SetPrivateField(spawner, "sleepingBarCatSprite", sprite);
+        }
+
+        private void ConfigureBarStools(int level, int count)
+        {
+            var entries = (IList)GetPrivateField(spawner, "barSeatEntryPoints");
+            for (var index = 0; index < count; index++)
+            {
+                entries.Add(CreateDestination($"BarSeatEntry_Lvl{level}_{index + 1:D2}",
+                    new Vector2(240f + 32f * index, 86f)));
+            }
         }
 
         private static void SetPrivateField(object target, string fieldName, object value)

@@ -240,6 +240,8 @@ namespace ResortEmpire.Gameplay.Integration
         private IslandNavigationMap restaurantRouteMap;
         private RectTransform touristEntryLayer;
         private RectTransform touristBarApproachLayer;
+        private int barSeatLayoutLevel;
+        private int barSeatLayoutCatIndex = -1;
 
         /// <summary>Number of tourist visuals assigned to the current wave.</summary>
         public int ActiveTouristCount { get; private set; }
@@ -254,7 +256,7 @@ namespace ResortEmpire.Gameplay.Integration
         {
             ResortDebugLevelOverride.Changed += HandleDebugLevelChanged;
             BindToGameplay();
-            RefreshBarCat();
+            RefreshBarSeatAssignments();
             SynchronizeImmediately();
         }
 
@@ -280,8 +282,8 @@ namespace ResortEmpire.Gameplay.Integration
             ResortDebugLevelOverride.Changed -= HandleDebugLevelChanged;
             UnbindFromGameplay();
             DeactivateTourists();
-            if (sleepingBarCat != null)
-                sleepingBarCat.gameObject.SetActive(false);
+            RefreshBarCat(-1);
+            barSeatLayoutLevel = 0;
             navigationMap = null;
             restaurantRouteMap = null;
         }
@@ -515,6 +517,7 @@ namespace ResortEmpire.Gameplay.Integration
 
         private void HandleStateChanged(GamePhase previousState, GamePhase nextState)
         {
+            RefreshBarSeatAssignments();
             if (synchronizeWithService)
             {
                 if (nextState == GamePhase.WAVE_INCOMING)
@@ -539,9 +542,14 @@ namespace ResortEmpire.Gameplay.Integration
 
         private void RefreshBarSeatAssignments()
         {
-            RefreshBarCat();
-            if (touristRoutines.Count == 0)
+            var level = GetBarLevel();
+            var catSeatIndex = SelectBarCatSeat(level);
+            if (level == barSeatLayoutLevel && catSeatIndex == barSeatLayoutCatIndex)
                 return;
+
+            barSeatLayoutLevel = level;
+            barSeatLayoutCatIndex = catSeatIndex;
+            RefreshBarCat(catSeatIndex);
 
             for (var index = 0; index < touristRoutines.Count; index++)
             {
@@ -555,7 +563,7 @@ namespace ResortEmpire.Gameplay.Integration
             for (var index = 0; index < touristRoutines.Count; index++)
             {
                 var routine = touristRoutines[index];
-                if (routine == null || routine.Completed || !routine.AtDestination
+                if (routine == null || routine.Completed || routine.Leaving || routine.WaitingForService || !routine.AtDestination
                     || routine.Activity != TouristActivity.SitAtDestination
                     || routine.Tourist.transform.parent != barSeatOverlay)
                 {
@@ -571,7 +579,7 @@ namespace ResortEmpire.Gameplay.Integration
             for (var index = 0; index < touristRoutines.Count; index++)
             {
                 var routine = touristRoutines[index];
-                if (routine == null || routine.Completed
+                if (routine == null || routine.Completed || routine.Leaving || routine.WaitingForService
                     || routine.Activity != TouristActivity.SitAtDestination || routine.BarSeatIndex >= 0)
                 {
                     continue;
@@ -1843,7 +1851,8 @@ namespace ResortEmpire.Gameplay.Integration
         private int GetBarSeatCapacity()
         {
             var level = GetBarLevel();
-            return CountBarStools(level) - (level == 1 && barCatSeatIndex >= 0 ? 1 : 0);
+            var stoolCount = CountBarStools(level);
+            return stoolCount - (GetBarCatSeatIndex(level, stoolCount) >= 0 ? 1 : 0);
         }
 
         private int CountBarStools(int level)
@@ -1863,11 +1872,13 @@ namespace ResortEmpire.Gameplay.Integration
 
         private bool TryReserveBarSeat(TouristRoutineState routine)
         {
-            if (routine.BarSeatIndex >= 0)
-                return true;
-
             var level = GetBarLevel();
             var capacity = CountBarStools(level);
+            var catSeatIndex = GetBarCatSeatIndex(level, capacity);
+            if (routine.BarSeatIndex >= 0 && routine.BarSeatIndex < capacity && routine.BarSeatIndex != catSeatIndex)
+                return true;
+
+            routine.BarSeatIndex = -1;
             if (capacity <= 0)
                 return false;
 
@@ -1877,7 +1888,7 @@ namespace ResortEmpire.Gameplay.Integration
             for (var offset = 0; offset < capacity; offset++)
             {
                 var candidate = (preferredSeat + offset) % capacity;
-                if (level == 1 && candidate == barCatSeatIndex)
+                if (candidate == catSeatIndex)
                     continue;
 
                 var occupied = false;
