@@ -71,6 +71,19 @@ namespace ResortEmpire.Gameplay.Integration
             var wave = CurrentWaveSnapshot;
             return wave == null ? (0, 0) : (wave.CompletedUnits, wave.DemandTotal);
         }
+        public IReadOnlyList<(BuildingId Building, int Occupied, int Capacity)> ReadWaveOccupancy()
+        {
+            var wave = waveManager?.CaptureSnapshot(includeCompletionRecords: false);
+            if (wave == null) return Array.Empty<(BuildingId, int, int)>();
+            var occupancy = new (BuildingId, int, int)[wave.Needs.Count];
+            for (var i = 0; i < occupancy.Length; i++)
+            {
+                var need = wave.Needs[i];
+                occupancy[i] = (need.BuildingId, need.ActiveServiceCount, need.Capacity);
+            }
+            return occupancy;
+        }
+
         public IReadOnlyList<WorkerAssignmentSnapshot> CurrentWorkerAssignments =>
             workerManager == null ? EmptyWorkerAssignments : workerManager.Assignments;
         public ResourceSnapshot Resources => progression == null ? default : progression.Resources;

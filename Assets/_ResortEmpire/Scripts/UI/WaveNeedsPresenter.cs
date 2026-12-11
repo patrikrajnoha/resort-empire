@@ -110,6 +110,14 @@ namespace ResortEmpire.UI
 
         private WaveNeedStatusTracker tracker;
         internal WaveProgressSnapshot IslandWaveProgress { get; private set; }
+        internal event Action IslandWaveProgressChanged;
+
+        private void PublishIslandWaveProgress(WaveProgressSnapshot snapshot)
+        {
+            if (IslandWaveProgress == null && snapshot == null) return;
+            IslandWaveProgress = snapshot;
+            IslandWaveProgressChanged?.Invoke();
+        }
         internal bool HasTutorialQueueCue { get; private set; }
         internal bool IsLive => tabletMotion == null || !tabletMotion.IsForecast;
         internal NeedStatusSnapshot? TutorialWaitingService { get; private set; }
@@ -193,7 +201,7 @@ namespace ResortEmpire.UI
         {
             SetTutorialForecastEmphasis(false);
             CloseEnergyVideo();
-            IslandWaveProgress = null;
+            PublishIslandWaveProgress(null);
             serviceLesson = null;
             HasTutorialQueueCue = false;
             TutorialWaitingService = null;
@@ -258,14 +266,14 @@ namespace ResortEmpire.UI
             }
             if (!IsLive)
             {
-                IslandWaveProgress = null;
+                PublishIslandWaveProgress(null);
                 if (gameplay != null && gameplay.CurrentPhase == GamePhase.AWAITING_WAVE)
                     RefreshForecast(gameplay.NextWaveForecast);
                 return;
             }
 
             var wave = Tracker.Capture(gameplay);
-            IslandWaveProgress = wave;
+            PublishIslandWaveProgress(wave);
             if (wave == null)
             {
                 HasTutorialQueueCue = false;

@@ -41,10 +41,6 @@ namespace ResortEmpire.UI
         [SerializeField] private Button poolWorkerMarker;
         [Tooltip("Bungalows Worker marker; shown only after Bungalows ownership is confirmed.")]
         [SerializeField] private Button bungalowsWorkerMarker;
-        [SerializeField] private Sprite indicatorWorkerIcon;
-        [SerializeField] private Sprite indicatorVacancyIcon;
-        [SerializeField] private Sprite indicatorCapacityWarningIcon;
-        [SerializeField] private Sprite indicatorRecoveryIcon;
         [SerializeField] private Button unlockAreaButton;
         [SerializeField] private WorldAnchoredUiMarker unlockAreaMarker;
         [SerializeField] private PlotMarkerTarget[] plots;
@@ -55,51 +51,44 @@ namespace ResortEmpire.UI
         private readonly List<(Button Button, UnityAction Open)> buildingMarkerBindings = new();
         private readonly Dictionary<BuildingId, BuildingIndicator> buildingIndicators = new();
         private WaveNeedsPresenter waveNeeds;
-        private float nextIndicatorRefresh;
-        [SerializeField, Min(.01f)] private float indicatorDetailsZoomSize = 4.2f;
-        private Camera indicatorWorldCamera;
+        private readonly List<WorldAnchoredUiMarker> anchoredMarkers = new();
+        private readonly List<RectTransform> markerHudControls = new();
+        private readonly List<RectTransform> markerControls = new();
+        private readonly List<Rect> markerNeighbors = new();
+
+        private enum MarkerStatus { Inactive, Normal, Full, Bottleneck, Recovering }
 
         private sealed class BuildingIndicator
         {
             public Button Button;
             public TextMeshProUGUI Label;
-            public string Letter;
-            public GameObject DetailPanel;
             public BuildingIndicatorGradient Face;
-            public BuildingIndicatorGradient Detail;
-            public bool IdleAutoSize;
-            public float IdleFontSize;
-            public float IdleMinSize;
-            public float IdleMaxSize;
-            public Image WorkerIcon;
-            public Image VacancyIcon;
+            public Outline Rim;
+            public RectTransform WorkerBadge;
+            public BuildingIndicatorGradient WorkerFace;
             public TextMeshProUGUI WorkerCount;
-            public Image CapacityWarning;
-            public Image Recovery;
             public int Workers = -1;
             public int Occupied = -1;
             public int Capacity = -1;
-            public bool CapacityBottleneck;
-            public bool Recovering;
+            public MarkerStatus Status;
             public Color TintFrom;
             public Color TintTo;
             public Color CurrentTint;
             public float TintChangedAt;
             public bool HasTint;
-            public float OccupancyChangedAt = float.NegativeInfinity;
-            public float StaffingChangedAt = float.NegativeInfinity;
+            public float WorkerPulseAt = float.NegativeInfinity;
+            public float WorkerPulseFrom = 1f;
         }
 
-        private const float IndicatorColorDuration = .38f;
-        private const float IndicatorTextDuration = .24f;
-        private const float IndicatorScale = 1.12f;
-        private static readonly Color32 ServiceGreen = new(155, 214, 186, 255);
-        private static readonly Color32 ServiceYellow = new(239, 209, 137, 255);
-        private static readonly Color32 ServiceRed = new(237, 167, 162, 255);
-        private static readonly Color32 ServiceOrange = new(240, 191, 142, 255);
-        private static readonly Color32 ServiceGray = new(197, 209, 213, 255);
+        private static readonly Color32 ServiceGreen = new(167, 224, 193, 255);
+        private static readonly Color32 ServiceYellow = new(251, 216, 141, 255);
+        private static readonly Color32 ServiceRed = new(241, 161, 151, 255);
+        private static readonly Color32 ServiceBlue = new(155, 215, 229, 255);
+        private static readonly Color32 ServiceGray = new(193, 201, 202, 255);
         private static readonly Color32 ServiceIdle = new(255, 231, 184, 255);
-        private static readonly Color32 WorkerVacantInk = new(74, 91, 101, 255);
+        private static readonly Color32 MarkerRim = new(111, 63, 31, 255);
+        private static readonly Color32 WarningDim = new(140, 37, 28, 255);
+        private static readonly Color32 WarningBright = new(224, 51, 35, 255);
         private bool ReduceIndicatorMotion => liveTablet != null && liveTablet.ReducedMotion;
         private BuildingSelectionController buildingSelection;
         internal const float StartWaveEntranceDuration = .42f;
@@ -116,7 +105,6 @@ namespace ResortEmpire.UI
         private GameObject resourcesBar;
         private float nextLiveStatusRefresh;
         private BoatArrivalSignal boatArrival;
-        private TouristVisualSpawner touristSpawner;
         private ResponsiveEdgePanel liveTablet;
         private PauseMenuController pauseMenu;
         private Vector3 liveButtonRestScale;
@@ -162,7 +150,6 @@ namespace ResortEmpire.UI
             if (navigation == null) navigation = FindAnyObjectByType<ResortUiStateCoordinator>();
             if (buildingInfo == null) buildingInfo = FindAnyObjectByType<BuildingInfoPanelPresenter>(FindObjectsInactive.Include);
             boatArrival = FindAnyObjectByType<BoatArrivalSignal>(FindObjectsInactive.Include);
-            touristSpawner = FindAnyObjectByType<TouristVisualSpawner>(FindObjectsInactive.Include);
             liveTablet = FindAnyObjectByType<ResponsiveEdgePanel>(FindObjectsInactive.Include);
             pauseMenu = FindAnyObjectByType<PauseMenuController>(FindObjectsInactive.Include);
             if (TabletTarget != null) liveButtonRestScale = TabletTarget.localScale;
@@ -183,13 +170,13 @@ namespace ResortEmpire.UI
                 buildingInfo.Closed += RefreshStartWaveVisibility;
             }
             if (startWaveButton != null) startWaveButton.onClick.AddListener(StartWave);
-            InitializePlotMarkers();
             BindBuildingMarker(WorkerMarker(BuildingId.Reception)?.GetComponent<Button>(), BuildingId.Reception);
             BindBuildingMarker(WorkerMarker(BuildingId.Restaurant)?.GetComponent<Button>(), BuildingId.Restaurant);
             BindBuildingMarker(WorkerMarker(BuildingId.BeachBar)?.GetComponent<Button>(), BuildingId.BeachBar);
             BindBuildingMarker(poolWorkerMarker, BuildingId.Pool);
             BindBuildingMarker(bungalowsWorkerMarker, BuildingId.Bungalows);
             InitializeBuildingIndicators();
+            InitializePlotMarkers();
             Refresh();
             UpdateLiveButtonPulse();
         }
@@ -199,6 +186,7 @@ namespace ResortEmpire.UI
 
         private void OnDisable()
         {
+            if (waveNeeds != null) waveNeeds.IslandWaveProgressChanged -= RefreshBuildingIndicators;
             if (boatArrival != null) boatArrival.Arrived -= OnBoatArrived;
             if (liveTablet != null) liveTablet.Opening -= OnLiveTabletOpening;
             ResetLiveButtonScale();
@@ -234,7 +222,13 @@ namespace ResortEmpire.UI
         }
         private void HandleResourcesChanged(ResourceSnapshot resources) => Refresh();
         private void HandleBuildingsChanged(IReadOnlyList<BuildingStateSnapshot> buildings) => Refresh();
-        private void HandleWorkerAssignmentChanged(WorkerAssignmentChange change) => RefreshBuildingIndicators();
+        private void HandleWorkerAssignmentChanged(WorkerAssignmentChange change)
+        {
+            RefreshBuildingIndicators();
+            if (ReduceIndicatorMotion || !buildingIndicators.TryGetValue(change.DestinationBuildingId, out var view)) return;
+            view.WorkerPulseFrom = view.WorkerBadge.localScale.x;
+            view.WorkerPulseAt = Time.unscaledTime;
+        }
         private void HandleWaveResultReady(WaveResult result) => Refresh();
         private void HandleBuildingInfoOpened(BuildingId _) => RefreshStartWaveVisibility();
 
@@ -345,6 +339,8 @@ namespace ResortEmpire.UI
                 {
                     plot.Button = useOriginal ? unlockAreaButton : Instantiate(unlockAreaButton, unlockAreaButton.transform.parent);
                     plot.Button.name = plot.Building + " Purchase Marker";
+                    if (TryStyleMarker(plot.Button, true, out _, out _, out _))
+                        RegisterMarker(plot.Button, null);
                     var marker = plot.Button.GetComponent<WorldAnchoredUiMarker>();
                     marker.Configure(plot.Plot, unlockAreaMarker.worldCamera, unlockAreaMarker.targetCanvas, unlockAreaMarker.worldOffset);
                     plot.Button.onClick.AddListener(() =>
@@ -380,237 +376,223 @@ namespace ResortEmpire.UI
         private void InitializeBuildingIndicators()
         {
             waveNeeds = FindAnyObjectByType<WaveNeedsPresenter>(FindObjectsInactive.Include);
-            ResolveIndicatorArtwork();
-            var skin = FindAnyObjectByType<LearningUi>(FindObjectsInactive.Include);
-            foreach (var id in Enum.GetValues(typeof(BuildingId)))
+            if (waveNeeds != null) waveNeeds.IslandWaveProgressChanged += RefreshBuildingIndicators;
+            foreach (BuildingId building in Enum.GetValues(typeof(BuildingId)))
             {
-                var building = (BuildingId)id;
                 var marker = WorkerMarker(building);
                 if (marker == null || buildingIndicators.ContainsKey(building)) continue;
                 var button = marker.GetComponent<Button>();
-                var label = marker.GetComponentInChildren<TextMeshProUGUI>(true);
-                var face = button?.targetGraphic as Image;
-                if (face == null) face = marker.GetComponent<Image>();
-                if (button == null || label == null || face == null) continue;
+                if (!TryStyleMarker(button, false, out var label, out var face, out var rim)) continue;
 
-                // Middle is the shared marker group. Top and Bottom draw after it on the existing HUD canvas.
-                marker.parent.SetAsFirstSibling();
-                marker.localScale *= IndicatorScale;
-                var detail = skin != null ? skin.Surface(marker, "Building Service Detail", Color.white)
-                    : LearningUi.Rect(marker, "Building Service Detail").gameObject.AddComponent<Image>();
-                detail.raycastTarget = false;
-                LearningUi.Place(detail.rectTransform, new Vector2(.5f, 0f), new Vector2(.5f, 1f), 0, 3, 70, 35);
-                var rim = detail.gameObject.AddComponent<Outline>();
-                rim.effectColor = new Color32(98, 62, 33, 155);
-                rim.effectDistance = new Vector2(1f, -1.5f);
-
-                var middleLeft = new Vector2(0f, .5f);
-                var workerIcon = CreateIndicatorIcon(detail.transform, "Worker Icon", indicatorWorkerIcon,
-                    middleLeft, 21, 0, 31);
-                var vacancy = CreateIndicatorIcon(detail.transform, "Missing Worker Icon", indicatorVacancyIcon,
-                    middleLeft, 32, -8, 15);
-                vacancy.canvasRenderer.SetAlpha(0f);
-                var count = CreateIndicatorLabel(detail.transform, label, "Building Worker Count", 22);
-                LearningUi.Place(count.rectTransform, middleLeft, middleLeft, 39, 0, 19, 30);
-                var capacityWarning = CreateIndicatorIcon(marker, "Capacity Bottleneck Icon",
-                    indicatorCapacityWarningIcon, new Vector2(.78f, .8f), 0, 0, 23);
-                capacityWarning.canvasRenderer.SetAlpha(0f);
-                var recovery = CreateIndicatorIcon(marker, "Queue Recovering Icon",
-                    indicatorRecoveryIcon, new Vector2(.78f, .8f), 0, 0, 21);
-                recovery.rectTransform.localRotation = Quaternion.Euler(0f, 0f, -90f);
-                recovery.color = LearningUi.Lagoon;
-                recovery.canvasRenderer.SetAlpha(0f);
+                var bounds = LearningUi.Rect(marker, "Worker Badge Footprint");
+                LearningUi.Place(bounds, Vector2.one, Vector2.one * .5f, -8f, -8f, 60f, 60f);
+                var badge = LearningUi.Rect(bounds, "Worker Badge");
+                LearningUi.Place(badge, Vector2.one * .5f, Vector2.one * .5f, 0f, 0f, 42f, 42f);
+                var badgeImage = badge.gameObject.AddComponent<Image>();
+                badgeImage.sprite = face.GetComponent<Image>().sprite;
+                badgeImage.preserveAspect = true;
+                badgeImage.raycastTarget = false;
+                ConfigureMarkerRim(badgeImage, 2f);
+                var workerFace = badge.gameObject.AddComponent<BuildingIndicatorGradient>();
+                var count = LearningUi.Rect(badge, "Building Worker Count").gameObject.AddComponent<TextMeshProUGUI>();
+                count.font = label.font;
+                count.fontStyle = label.fontStyle;
+                ConfigureMarkerText(count, 20f, 2f);
 
                 buildingIndicators.Add(building, new BuildingIndicator
                 {
-                    Button = button, Label = label, Letter = label.text, DetailPanel = detail.gameObject,
-                    Face = face.gameObject.AddComponent<BuildingIndicatorGradient>(),
-                    Detail = detail.gameObject.AddComponent<BuildingIndicatorGradient>(),
-                    IdleAutoSize = label.enableAutoSizing, IdleFontSize = label.fontSize,
-                    IdleMinSize = label.fontSizeMin, IdleMaxSize = label.fontSizeMax,
-                    WorkerIcon = workerIcon, VacancyIcon = vacancy, WorkerCount = count,
-                    CapacityWarning = capacityWarning, Recovery = recovery
+                    Button = button, Label = label, Face = face, Rim = rim,
+                    WorkerBadge = badge, WorkerFace = workerFace, WorkerCount = count
                 });
-                label.raycastTarget = false;
-                if (marker.TryGetComponent<WorldAnchoredUiMarker>(out var anchored))
-                    indicatorWorldCamera ??= anchored.worldCamera;
-                detail.gameObject.SetActive(false);
+                RegisterMarker(button, bounds);
             }
         }
 
-        private void ResolveIndicatorArtwork()
+        private static bool TryStyleMarker(Button button, bool isPurchase, out TextMeshProUGUI label,
+            out BuildingIndicatorGradient gradient, out Outline rim)
         {
-            // These panels also provide the icon artwork when an already loaded scene has no new bindings yet.
-            if (indicatorWorkerIcon == null) indicatorWorkerIcon = FindPanelIcon(buildingInfo, "Workers Icon");
-            if (indicatorVacancyIcon == null)
-                indicatorVacancyIcon = FindPanelIcon(FindAnyObjectByType<WorkerAllocationPresenter>(FindObjectsInactive.Include), "CloseButton");
-            if (indicatorRecoveryIcon == null) indicatorRecoveryIcon = FindPanelIcon(buildingInfo, "CapacityArrow");
+            label = button != null ? button.GetComponentInChildren<TextMeshProUGUI>(true) : null;
+            gradient = null;
+            rim = null;
+            if (label == null || button.targetGraphic is not Image face) return false;
+
+            var marker = (RectTransform)button.transform;
+            marker.SetSizeWithCurrentAnchors(RectTransform.Axis.Horizontal, 78f);
+            marker.SetSizeWithCurrentAnchors(RectTransform.Axis.Vertical, 78f);
+            marker.parent.SetAsFirstSibling();
+            ConfigureMarkerText(label, isPurchase ? 39f : 27f, 8f);
+            rim = ConfigureMarkerRim(face, 2.5f);
+            gradient = face.GetComponent<BuildingIndicatorGradient>();
+            if (gradient == null) gradient = face.gameObject.AddComponent<BuildingIndicatorGradient>();
+            SetMarkerFace(gradient, ServiceIdle);
+            return true;
         }
 
-        private static Sprite FindPanelIcon(Component panel, string iconName)
+        private static Outline ConfigureMarkerRim(Image face, float width)
         {
-            if (panel == null) return null;
-            foreach (var image in panel.GetComponentsInChildren<Image>(true))
-                if (image.name == iconName && image.sprite != null)
-                    return image.sprite;
-            return null;
+            var rim = face.GetComponent<Outline>();
+            if (rim == null) rim = face.gameObject.AddComponent<Outline>();
+            rim.effectColor = MarkerRim;
+            rim.effectDistance = new Vector2(width, -width);
+            return rim;
         }
 
-        private static Image CreateIndicatorIcon(Transform parent, string name, Sprite sprite,
-            Vector2 anchor, float x, float y, float size)
+        private static void ConfigureMarkerText(TextMeshProUGUI label, float size, float inset)
         {
-            var rect = LearningUi.Rect(parent, name);
-            LearningUi.Place(rect, anchor, Vector2.one * .5f, x, y, size, size);
-            var image = rect.gameObject.AddComponent<Image>();
-            image.sprite = sprite;
-            image.enabled = sprite != null;
-            image.preserveAspect = true;
-            image.raycastTarget = false;
-            return image;
+            LearningUi.Fill(label.rectTransform, inset, inset, inset, inset);
+            label.enableAutoSizing = false;
+            label.fontSize = size;
+            label.textWrappingMode = TextWrappingModes.NoWrap;
+            label.alignment = TextAlignmentOptions.Center;
+            label.color = LearningUi.Ink;
+            label.raycastTarget = false;
         }
 
-        private static TextMeshProUGUI CreateIndicatorLabel(Transform parent, TextMeshProUGUI source, string name, float size)
+        private static void SetMarkerFace(BuildingIndicatorGradient gradient, Color tint) =>
+            gradient.SetColors(Color.Lerp(Color.white, tint, .28f), tint);
+
+        private void RegisterMarker(Button button, RectTransform workerFootprint)
         {
-            var text = LearningUi.Rect(parent, name).gameObject.AddComponent<TextMeshProUGUI>();
-            text.font = source.font;
-            text.fontSize = size;
-            text.textWrappingMode = TextWrappingModes.NoWrap;
-            text.alignment = TextAlignmentOptions.Center;
-            text.color = LearningUi.Ink;
-            text.raycastTarget = false;
-            return text;
+            if (!button.TryGetComponent<WorldAnchoredUiMarker>(out var marker)) return;
+            marker.UseGroupedPlacement(workerFootprint);
+            anchoredMarkers.Add(marker);
+        }
+
+        private void LateUpdate()
+        {
+            markerControls.Clear();
+            if (markerHudControls.Count == 0)
+            {
+                foreach (var groupName in new[] { "Top", "Bottom" })
+                {
+                    var group = transform.Find(groupName);
+                    if (group == null) continue;
+                    foreach (Transform child in group)
+                        if (child is RectTransform control) markerHudControls.Add(control);
+                }
+            }
+            markerControls.AddRange(markerHudControls);
+            if (liveTablet?.VisibleTablet is RectTransform tablet) markerControls.Add(tablet);
+            markerNeighbors.Clear();
+            foreach (var marker in anchoredMarkers)
+                marker.PlaceInGroup(markerControls, markerNeighbors);
         }
 
         private void RefreshBuildingIndicators()
         {
-            nextIndicatorRefresh = Time.unscaledTime + .2f;
-            var live = IsLiveWavePhase() && !gameplay.IsAwaitingWaveResume;
+            var waveInProgress = IsLiveWavePhase();
+            var live = waveInProgress && !gameplay.IsAwaitingWaveResume;
             var snapshot = live ? waveNeeds?.IslandWaveProgress : null;
+            var needs = snapshot?.WaveId == gameplay.CurrentWaveId ? snapshot.Needs : null;
+            // A restored wave has occupied seats even before the live tablet can be opened.
+            var serviceFlows = waveInProgress && needs == null ? gameplay.ReadWaveOccupancy() : null;
+            var assignments = gameplay.CurrentWorkerAssignments;
+            var now = Time.unscaledTime;
             foreach (var building in gameplay.Buildings)
             {
                 if (!buildingIndicators.TryGetValue(building.BuildingId, out var view)) continue;
-                view.Button.gameObject.SetActive(building.IsOwned);
-                if (!building.IsOwned)
+                var visible = building.IsOwned;
+                view.Button.gameObject.SetActive(visible);
+                if (!visible)
                 {
                     view.HasTint = false;
+                    view.WorkerPulseAt = float.NegativeInfinity;
+                    view.WorkerBadge.localScale = Vector3.one;
                     continue;
                 }
 
                 var workers = 0;
-                foreach (var assignment in gameplay.CurrentWorkerAssignments)
+                foreach (var assignment in assignments)
                     if (assignment.BuildingId == building.BuildingId) workers++;
 
                 NeedStatusSnapshot? need = null;
-                if (snapshot != null && snapshot.WaveId == gameplay.CurrentWaveId)
-                    foreach (var service in snapshot.Needs)
+                if (needs != null)
+                    foreach (var service in needs)
                         if (service.BuildingId == building.BuildingId) { need = service; break; }
 
                 var capacity = need?.Capacity ?? building.Capacity;
-                var occupied = live ? need?.InService ?? -2 : -1;
-                if (live && building.BuildingId == BuildingId.BeachBar && occupied >= 0
-                    && touristSpawner != null && touristSpawner.SynchronizeWithService)
-                    occupied = Mathf.Min(occupied, touristSpawner.VisibleBarSeatCount);
-                if (live && building.BuildingId == BuildingId.Restaurant && occupied >= 0
-                    && touristSpawner != null && touristSpawner.SynchronizeWithService
-                    && touristSpawner.HasVisibleRestaurantSeats)
-                    occupied = Mathf.Min(occupied, touristSpawner.VisibleRestaurantSeatCount);
-                var waiting = need?.Waiting ?? -1;
-                var tint = ServiceTint(live, need?.Status, workers, waiting);
-                var now = Time.unscaledTime;
-                var immediate = !view.HasTint || ReduceIndicatorMotion;
-                if (immediate || (view.Workers == 0) != (workers == 0))
-                    UpdateIndicatorBadge(view.VacancyIcon, workers == 0, immediate);
+                var occupied = need?.InService ?? 0;
+                if (serviceFlows != null)
+                    foreach (var flow in serviceFlows)
+                    {
+                        if (flow.Building != building.BuildingId) continue;
+                        occupied = flow.Occupied;
+                        capacity = flow.Capacity;
+                        break;
+                    }
                 if (view.Workers != workers)
                 {
                     view.WorkerCount.SetText("{0}", workers);
-                    if (view.HasTint) view.StaffingChangedAt = now;
                     view.Workers = workers;
-                }
-                var capacityBottleneck = need?.Status == NeedServiceStatus.BOTTLENECK && workers > 0;
-                if (immediate || capacityBottleneck != view.CapacityBottleneck)
-                {
-                    view.CapacityBottleneck = capacityBottleneck;
-                    UpdateIndicatorBadge(view.CapacityWarning, capacityBottleneck, immediate);
-                }
-                var recovering = need?.Status == NeedServiceStatus.RECOVERING;
-                if (immediate || recovering != view.Recovering)
-                {
-                    view.Recovering = recovering;
-                    UpdateIndicatorBadge(view.Recovery, recovering, immediate);
                 }
                 if (view.Occupied != occupied || view.Capacity != capacity)
                 {
-                    if (live && occupied >= 0) view.Label.SetText("{0}/{1}", occupied, capacity);
-                    else if (live) view.Label.SetText("-/{0}", capacity);
-                    else view.Label.text = view.Letter;
-                    view.Label.enableAutoSizing = live || view.IdleAutoSize;
-                    view.Label.fontSizeMin = live ? 14f : view.IdleMinSize;
-                    view.Label.fontSizeMax = live ? 21f : view.IdleMaxSize;
-                    view.Label.fontSize = live ? 21f : view.IdleFontSize;
-                    if (view.HasTint) view.OccupancyChangedAt = now;
+                    view.Label.SetText("{0}/{1}", occupied, capacity);
                     view.Occupied = occupied;
                     view.Capacity = capacity;
                 }
-                if (!view.HasTint || view.TintTo != tint)
+
+                var status = MarkerStatusFor(live, need?.Status, workers, occupied, capacity, need?.Waiting ?? 0);
+                var tint = status == MarkerStatus.Inactive && workers == 0 ? (Color)ServiceGray : ServiceTint(status);
+                if (!view.HasTint || status != view.Status || view.TintTo != tint)
                 {
-                    view.TintFrom = view.HasTint ? view.CurrentTint : tint;
+                    var snap = !view.HasTint || view.Status == MarkerStatus.Bottleneck;
+                    view.TintFrom = snap ? tint : view.CurrentTint;
                     view.TintTo = tint;
                     view.TintChangedAt = now;
+                    view.Status = status;
                     view.HasTint = true;
                 }
                 AnimateBuildingIndicator(view, now, ReduceIndicatorMotion);
             }
         }
 
-        private static void UpdateIndicatorBadge(Image badge, bool visible, bool immediate)
-        {
-            var alpha = visible ? 1f : 0f;
-            if (immediate) badge.canvasRenderer.SetAlpha(alpha);
-            else badge.CrossFadeAlpha(alpha, IndicatorColorDuration, true);
-        }
-
-        private void LateUpdate()
-        {
-            var camera = indicatorWorldCamera;
-            var showDetails = camera != null && camera.orthographic
-                && camera.orthographicSize <= indicatorDetailsZoomSize;
-            foreach (var view in buildingIndicators.Values)
-                if (view.DetailPanel != null && view.DetailPanel.activeSelf != showDetails)
-                    view.DetailPanel.SetActive(showDetails);
-        }
-
         private static void AnimateBuildingIndicator(BuildingIndicator view, float now, bool reducedMotion)
         {
-            var blend = reducedMotion ? 1f : Mathf.Clamp01((now - view.TintChangedAt) / IndicatorColorDuration);
+            var blend = reducedMotion ? 1f : Mathf.Clamp01((now - view.TintChangedAt) / .3f);
             view.CurrentTint = Color.Lerp(view.TintFrom, view.TintTo, Mathf.SmoothStep(0f, 1f, blend));
-            view.Face.SetColors(Color.Lerp(Color.white, view.CurrentTint, .18f), view.CurrentTint);
-            view.Detail.SetColors(Color.white, Color.Lerp(LearningUi.Cream, view.CurrentTint, .45f));
+            SetMarkerFace(view.Face, view.CurrentTint);
+            SetMarkerFace(view.WorkerFace, view.Workers == 0 ? ServiceGray : view.CurrentTint);
 
-            view.Label.color = IndicatorTextColor(LearningUi.Ink, view.OccupancyChangedAt, now, reducedMotion);
-            Color workerInk = view.Workers == 0 ? (Color)WorkerVacantInk : LearningUi.Ink;
-            var workerColor = IndicatorTextColor(workerInk, view.StaffingChangedAt, now, reducedMotion);
-            view.WorkerCount.color = workerColor;
-            // Preserve the supplied icon artwork and animate only its opacity.
-            view.WorkerIcon.color = new Color(1f, 1f, 1f, workerColor.a);
+            var warning = view.Status == MarkerStatus.Bottleneck;
+            var pulse = reducedMotion ? 1f : .5f + .5f * Mathf.Cos((now - view.TintChangedAt) * 2f * Mathf.PI);
+            var rim = warning ? Color.Lerp(WarningDim, WarningBright, pulse) : (Color)MarkerRim;
+            var width = warning ? Mathf.Lerp(3f, 5f, pulse) : 2.5f;
+            if (view.Rim.effectColor != rim) view.Rim.effectColor = rim;
+            var distance = new Vector2(width, -width);
+            if (view.Rim.effectDistance != distance) view.Rim.effectDistance = distance;
+            var workerScale = reducedMotion ? 1f : WorkerPulseScale(now - view.WorkerPulseAt, view.WorkerPulseFrom);
+            view.WorkerBadge.localScale = Vector3.one * workerScale;
         }
 
-        private static Color IndicatorTextColor(Color ink, float changedAt, float now, bool reducedMotion)
+        private static float WorkerPulseScale(float elapsed, float from)
         {
-            var blend = reducedMotion ? 1f : Mathf.Clamp01((now - changedAt) / IndicatorTextDuration);
-            // The new reading is always present. Its brief dim uses a smooth envelope instead of a hard fade-in.
-            ink.a = 1f - .1f * Mathf.Sin(Mathf.PI * blend);
-            return ink;
+            const float rise = .10f;
+            const float duration = .42f;
+            const float peak = 1.28f;
+            return elapsed < rise
+                ? Mathf.SmoothStep(from, peak, elapsed / rise)
+                : Mathf.SmoothStep(peak, 1f, (elapsed - rise) / (duration - rise));
         }
 
-        private static Color ServiceTint(bool live, NeedServiceStatus? status, int workers, int waiting)
+        private static MarkerStatus MarkerStatusFor(bool live, NeedServiceStatus? status, int workers,
+            int occupied, int capacity, int waiting)
         {
-            if (!live) return workers == 0 ? ServiceGray : ServiceIdle;
-            if (!status.HasValue || status == NeedServiceStatus.SATISFIED) return ServiceGray;
-            if (status == NeedServiceStatus.BOTTLENECK) return ServiceRed;
-            if (status == NeedServiceStatus.RECOVERING) return ServiceOrange;
-            if (workers == 0) return ServiceGray;
-            return waiting > 0 ? ServiceYellow : ServiceGreen;
+            if (live && status == NeedServiceStatus.BOTTLENECK) return MarkerStatus.Bottleneck;
+            if (live && status == NeedServiceStatus.RECOVERING) return MarkerStatus.Recovering;
+            if (workers == 0 || !live || !status.HasValue || status == NeedServiceStatus.SATISFIED)
+                return MarkerStatus.Inactive;
+            return capacity > 0 && occupied >= capacity && waiting == 0 ? MarkerStatus.Full : MarkerStatus.Normal;
         }
+
+        private static Color ServiceTint(MarkerStatus status) => status switch
+        {
+            MarkerStatus.Bottleneck => ServiceRed,
+            MarkerStatus.Recovering => ServiceBlue,
+            MarkerStatus.Full => ServiceYellow,
+            MarkerStatus.Normal => ServiceGreen,
+            _ => ServiceIdle
+        };
 
         private void StartWave()
         {
@@ -716,8 +698,6 @@ namespace ResortEmpire.UI
         private void Update()
         {
             UpdateLiveButtonPulse();
-            if (gameplay != null && IsLiveWavePhase() && Time.unscaledTime >= nextIndicatorRefresh)
-                RefreshBuildingIndicators();
             var now = Time.unscaledTime;
             var reducedMotion = ReduceIndicatorMotion;
             foreach (var view in buildingIndicators.Values)
