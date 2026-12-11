@@ -9,7 +9,7 @@ namespace ResortEmpire.Gameplay.Integration
     public sealed partial class TouristVisualSpawner
     {
         private const float BarCatWidth = 20f;
-        // The level-one positions are centered on seated tourists, 20.5 units above the stool tops.
+        // The visual positions are centered on seated tourists. Lower the cat to the stool surface.
         private const float BarStoolTopOffset = 20.5f;
         private const float SleepLoopSeconds = 3.2f;
         private const float SleepLetterLifetime = 1.5f;
@@ -18,34 +18,69 @@ namespace ResortEmpire.Gameplay.Integration
         [SerializeField] private Sprite sleepingBarCatSprite;
         [SerializeField] private TMP_FontAsset barCatSleepFont;
 
-        private int barCatSeatIndex = -1;
+        private readonly int[] barCatSeatIndices = { -1, -1 };
         private Image sleepingBarCat;
         private TextMeshProUGUI[] barCatSleepLetters;
         private float barCatSleepTime;
 
         private void HandleBarCatBuildingsChanged(IReadOnlyList<BuildingStateSnapshot> _)
         {
-            RefreshBarCat();
+            RefreshBarSeatAssignments();
         }
 
-        private void RefreshBarCat()
+        private bool CanShowBarCat(int level)
         {
-            var shouldShow = GetBarLevel() == 1 && sleepingBarCatSprite != null
+            return level >= 1 && level <= barCatSeatIndices.Length && sleepingBarCatSprite != null
                 && barSeatOverlay != null && barSeatPoint != null && touristContainer != null;
-            if (sleepingBarCat != null)
+        }
+
+        private int GetBarCatSeatIndex(int level, int stoolCount)
+        {
+            if (!CanShowBarCat(level))
+                return -1;
+
+            var seatIndex = barCatSeatIndices[level - 1];
+            return seatIndex >= 0 && seatIndex < stoolCount ? seatIndex : -1;
+        }
+
+        private int SelectBarCatSeat(int level)
+        {
+            if (!CanShowBarCat(level))
+                return -1;
+
+            var stoolCount = CountBarStools(level);
+            if (stoolCount == 0)
+                return -1;
+
+            // Keep each level's seat for this resort visit, including across wave transitions.
+            var seatIndex = GetBarCatSeatIndex(level, stoolCount);
+            if (seatIndex < 0)
+                barCatSeatIndices[level - 1] = seatIndex = Random.Range(0, stoolCount);
+
+            return seatIndex;
+        }
+
+        private void RefreshBarCat(int seatIndex)
+        {
+            if (seatIndex < 0)
             {
-                if (sleepingBarCat.gameObject.activeSelf != shouldShow)
-                    sleepingBarCat.gameObject.SetActive(shouldShow);
+                if (sleepingBarCat != null)
+                    sleepingBarCat.gameObject.SetActive(false);
                 return;
             }
 
-            if (!shouldShow)
-                return;
+            if (sleepingBarCat == null)
+                CreateBarCat();
 
-            // Keep the seat for this resort visit, including across wave transitions.
-            if (barCatSeatIndex < 0)
-                barCatSeatIndex = Random.Range(0, BarSeatVisualOffsets.Length);
+            var cat = sleepingBarCat.rectTransform;
+            var stoolTop = GetBarSeatPosition(seatIndex) - Vector2.up * BarStoolTopOffset;
+            cat.localPosition = barSeatOverlay.InverseTransformPoint(touristContainer.TransformPoint(stoolTop));
+            SortBarSeatVisual(cat);
+            sleepingBarCat.gameObject.SetActive(true);
+        }
 
+        private void CreateBarCat()
+        {
             var catObject = new GameObject("SleepingBarCat", typeof(RectTransform), typeof(Image));
             sleepingBarCat = catObject.GetComponent<Image>();
             sleepingBarCat.sprite = sleepingBarCatSprite;
@@ -56,10 +91,7 @@ namespace ResortEmpire.Gameplay.Integration
             cat.pivot = new Vector2(0.5f, 0f);
             var spriteRect = sleepingBarCatSprite.rect;
             cat.sizeDelta = new Vector2(BarCatWidth, BarCatWidth * spriteRect.height / spriteRect.width);
-            var stoolTop = GetBarSeatPosition(barCatSeatIndex) - Vector2.up * BarStoolTopOffset;
-            cat.localPosition = barSeatOverlay.InverseTransformPoint(touristContainer.TransformPoint(stoolTop));
-            SortBarSeatVisual(cat);
-
+            barCatSleepLetters = null;
             if (barCatSleepFont == null)
                 return;
 
@@ -82,7 +114,7 @@ namespace ResortEmpire.Gameplay.Integration
 
         private void AdvanceBarCat(float deltaTime)
         {
-            if (barCatSleepLetters == null || !sleepingBarCat.gameObject.activeInHierarchy
+            if (barCatSleepLetters == null || sleepingBarCat == null || !sleepingBarCat.gameObject.activeInHierarchy
                 || gameplayFacade?.CurrentPhase == GamePhase.WAVE_PAUSED)
                 return;
 
