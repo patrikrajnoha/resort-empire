@@ -5776,10 +5776,6 @@ MonoBehaviour:
   - {fileID: 865123060}
   poolWorkerMarker: {fileID: 820461583}
   bungalowsWorkerMarker: {fileID: 933468109}
-  indicatorWorkerIcon: {fileID: 21300000, guid: 970e29b9cbb243a594cf3d39e10a0d4f, type: 3}
-  indicatorVacancyIcon: {fileID: 21300000, guid: 045c5b969f8956c4494f2869f07bd8b5, type: 3}
-  indicatorCapacityWarningIcon: {fileID: 21300000, guid: fc78d34e34e15a24b8e762cd6b75f011, type: 3}
-  indicatorRecoveryIcon: {fileID: 21300000, guid: 4bdb622db9af4bf589f305367e56cb56, type: 3}
   unlockAreaButton: {fileID: 865123059}
   unlockAreaMarker: {fileID: 2067310981}
   plots:
@@ -18192,7 +18188,6 @@ MonoBehaviour:
   synchronizedTouristLimit: 12
   hiddenOccupantLimit: 2
   synchronizationInterval: 0.25
-  minimumVisitSeconds: 1.2
 --- !u!1 &3100000010
 GameObject:
   m_ObjectHideFlags: 0

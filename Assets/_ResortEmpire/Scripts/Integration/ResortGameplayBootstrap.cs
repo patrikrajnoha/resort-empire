@@ -66,11 +66,26 @@ namespace ResortEmpire.Gameplay.Integration
         public double ActiveWaveElapsed => waveManager?.ArrivalElapsed ?? 0d;
         public int CurrentWaveId => waveManager?.CurrentWaveId ?? 0;
         public WaveSnapshot CurrentWaveSnapshot => waveManager == null ? null : waveManager.CaptureSnapshot();
+        internal WaveSnapshot ReadTouristWaveSnapshot() =>
+            waveManager?.CaptureSnapshot(includeCompletionRecords: false, includeLiveUnits: true);
         public (int Served, int Total) ReadWaveServiceProgress()
         {
             var wave = CurrentWaveSnapshot;
             return wave == null ? (0, 0) : (wave.CompletedUnits, wave.DemandTotal);
         }
+        public IReadOnlyList<(BuildingId Building, int Occupied, int Capacity)> ReadWaveOccupancy()
+        {
+            var wave = waveManager?.CaptureSnapshot(includeCompletionRecords: false);
+            if (wave == null) return Array.Empty<(BuildingId, int, int)>();
+            var occupancy = new (BuildingId, int, int)[wave.Needs.Count];
+            for (var i = 0; i < occupancy.Length; i++)
+            {
+                var need = wave.Needs[i];
+                occupancy[i] = (need.BuildingId, need.ActiveServiceCount, need.Capacity);
+            }
+            return occupancy;
+        }
+
         public IReadOnlyList<WorkerAssignmentSnapshot> CurrentWorkerAssignments =>
             workerManager == null ? EmptyWorkerAssignments : workerManager.Assignments;
         public ResourceSnapshot Resources => progression == null ? default : progression.Resources;
@@ -79,6 +94,8 @@ namespace ResortEmpire.Gameplay.Integration
         public WaveResult CurrentWaveResult => progression?.CurrentWaveResult;
         public string PersistenceDiagnostic => progression?.PersistenceDiagnostic;
         public int CompletedWaves => progression?.ClaimedWaves ?? 0;
+        /// <summary>Changes whenever a progression runtime is bound, including same-profile reloads.</summary>
+        public int ProgressionRevision { get; private set; }
         public string ProfileId => progression?.ProfileId;
         public TutorialMilestone Tutorial => progression?.Tutorial ?? TutorialMilestone.Welcome;
         public bool TutorialTabletStarted => progression?.TutorialTabletStarted == true;
@@ -383,6 +400,7 @@ namespace ResortEmpire.Gameplay.Integration
             progressionPersistence = persistence;
             progressionConfig = config.Copy();
             progression = next;
+            ProgressionRevision++;
             gameState = next.State;
             simulationClock = next.Clock;
             nextActiveWaveAutosaveTime = simulationClock.CurrentTime + ActiveWaveAutosaveInterval;
