@@ -8,32 +8,94 @@ namespace ResortEmpire.Gameplay.Integration
 {
     public sealed partial class TouristVisualSpawner
     {
-        private readonly int[] arrivalsByBuilding = new int[SynchronizedBuildings.Length];
+        private readonly struct LiveNeed
+        {
+            public LiveNeed(BuildingId building, int demand, int queueRank, Vector2 queueSlot = default)
+            {
+                Building = building;
+                Demand = demand;
+                QueueRank = queueRank;
+                QueueSlot = queueSlot;
+            }
+
+            public BuildingId Building { get; }
+            public int Demand { get; }
+            public int QueueRank { get; }
+            public Vector2 QueueSlot { get; }
+            public bool IsWaiting => QueueRank >= 0;
+        }
+
+        private readonly int[] arrivalsByBuilding = new int[DestinationCount];
+        private readonly int[] representedServiceCounts = new int[DestinationCount];
+        private readonly Dictionary<long, LiveNeed> representedNeeds = new Dictionary<long, LiveNeed>();
+        private readonly HashSet<long> boundNeeds = new HashSet<long>();
+        private readonly HashSet<long> failedRoutes = new HashSet<long>();
         private readonly Dictionary<BuildingId, List<Vector2>> fallbackQueueRoutes = new Dictionary<BuildingId, List<Vector2>>();
         private GuestQueueVisualizer queueVisualizer;
         private bool observedWaveStart;
         private double? restoredArrivalElapsed;
-        private int scriptedWaveId;
+        private int representedWaveId;
+        private string representedProfile;
         private int scriptedVisitorsArrived;
+        private float nextBoardingDelay;
 
-        private void SynchronizeScriptedVisitors(WaveSnapshot snapshot)
+        private void ReconcileVisitors(WaveSnapshot snapshot)
         {
-            var due = CountScheduledArrivals(snapshot, snapshot.ArrivalElapsed);
-            if (scriptedWaveId != snapshot.WaveId)
+            var profile = gameplayBootstrap.ProfileId;
+            var newWave = representedWaveId != snapshot.WaveId || representedProfile != profile;
+            if (newWave)
             {
-                scriptedWaveId = snapshot.WaveId;
+                if (representedWaveId != 0)
+                {
+                    DeactivateTourists();
+                    BeginPresentation();
+                }
+                representedWaveId = snapshot.WaveId;
+                representedProfile = profile;
                 scriptedVisitorsArrived = 0;
                 nextSpawnSlot = 0;
+                nextBoardingDelay = 0f;
                 Array.Clear(arrivalsByBuilding, 0, arrivalsByBuilding.Length);
                 fallbackQueueRoutes.Clear();
-                if (!observedWaveStart)
-                    RestoreScriptedVisitors(snapshot, CountScheduledArrivals(snapshot,
-                        restoredArrivalElapsed ?? snapshot.ArrivalElapsed));
             }
 
-            UpdateScriptedQueues(snapshot);
-            while (scriptedVisitorsArrived < due && TrySpawnScriptedVisitor(snapshot))
-                scriptedVisitorsArrived++;
+            CaptureRepresentableNeeds(snapshot);
+            ReconcileBoundVisitors();
+            var scripted = snapshot.VisualGuestCount > 0;
+            var limit = scripted ? Math.Max(synchronizedTouristLimit, snapshot.VisualGuestCount) : synchronizedTouristLimit;
+            var due = scripted ? CountScheduledArrivals(snapshot, snapshot.ArrivalElapsed) : 0;
+            if (newWave && !observedWaveStart)
+            {
+                // Seats and queues come from the restored simulation. Only the unused part of the
+                // original arrival schedule may generate new disembarkations.
+                scriptedVisitorsArrived = scripted
+                    ? CountScheduledArrivals(snapshot, restoredArrivalElapsed ?? snapshot.ArrivalElapsed)
+                    : 0;
+                var restoredLimit = scripted ? scriptedVisitorsArrived : limit;
+                while (CountActiveSynchronizedRoutines() < restoredLimit
+                       && TryAddRepresentative(snapshot, limit, restoreInPlace: true)) { }
+                nextSpawnSlot = Math.Max(nextSpawnSlot, scriptedVisitorsArrived);
+            }
+
+            if (scripted)
+            {
+                // Visitors without an available representative slot may disembark, but they
+                // cannot occupy service art or join a line until a real need is assigned.
+                foreach (var guest in touristRoutines)
+                {
+                    if (!guest.Disembarking || guest.Completed || !guest.AtDestination) continue;
+                    if (!TryBindRepresentative(guest, snapshot, fromPier: false, restoreInPlace: false))
+                        StartUnassignedDeparture(guest);
+                }
+
+                while (scriptedVisitorsArrived < due && TryAddRepresentative(snapshot, limit, allowDisembarkation: true))
+                    scriptedVisitorsArrived++;
+            }
+            else
+            {
+                while (CountActiveSynchronizedRoutines() < limit
+                       && TryAddRepresentative(snapshot, limit)) { }
+            }
 
             ActiveTouristCount = CountActiveSynchronizedRoutines();
         }
@@ -43,168 +105,220 @@ namespace ResortEmpire.Gameplay.Integration
                 : snapshot.VisualGuestCount <= 0 ? 0
                 : 1 + (int)Math.Floor(elapsed * (snapshot.VisualGuestCount - 1) / snapshot.ArrivalDuration);
 
-        private void RestoreScriptedVisitors(WaveSnapshot snapshot, int alreadyArrived)
+        private void CaptureRepresentableNeeds(WaveSnapshot snapshot)
         {
-            scriptedVisitorsArrived = alreadyArrived;
-            nextSpawnSlot = alreadyArrived;
-
-            // Re-create saved visitors through the same boat entrance as live arrivals.
-            // Their simulation state is restored separately; this only rebuilds the visuals.
-            foreach (var building in serviceStates)
+            representedNeeds.Clear();
+            foreach (var flow in snapshot.Needs)
             {
-                for (var index = 0; index < building.Target && alreadyArrived > 0; index++, alreadyArrived--)
+                var destination = ToDestinationIndex(flow.BuildingId);
+                if (!IsBuildingShown(destination)) continue;
+
+                var seats = GetVisualCapacity(destination);
+                // Keep existing service representatives before allocating unused seats. A queue
+                // admission must not evict an active representative just because art has fewer seats.
+                foreach (var service in flow.ActiveUnits)
                 {
-                    Dispatch(new OccupancyDispatch(building.BuildingId, TouristOrigin.Pier), index, snapshot.WaveId);
-                    arrivalsByBuilding[(int)building.BuildingId]++;
+                    if (seats == 0) break;
+                    if (!IsAlreadyRepresentingService(service.NeedUnitId)) continue;
+                    representedNeeds.Add(service.NeedUnitId, new LiveNeed(flow.BuildingId, flow.DemandTotal, -1));
+                    seats--;
                 }
-            }
 
-            foreach (var building in serviceStates)
-            {
-                for (var index = 0; index < building.Waiting && alreadyArrived > 0; index++)
+                foreach (var service in flow.ActiveUnits)
                 {
-                    if (!TryGetScriptedQueuePosition(snapshot, building.BuildingId, index, out var slot)
-                        || !TryAcquireTourist(out var visual, Mathf.Max(0, snapshot.VisualGuestCount - synchronizedTouristLimit)))
-                        break;
+                    if (seats == 0) break;
+                    if (representedNeeds.TryAdd(service.NeedUnitId, new LiveNeed(flow.BuildingId, flow.DemandTotal, -1)))
+                        seats--;
+                }
 
-                    var guest = CreateSynchronizedRoutine(visual, building.BuildingId, snapshot.WaveId);
-                    guest.RoutineIndex = ToDestinationIndex(building.BuildingId);
-                    guest.WaitingForService = true;
-                    if (!PrepareScriptedQueueRoute(guest, GetBoatBoardingPosition(), slot, true))
-                    {
-                        SetTouristActive(visual, false);
-                        break;
-                    }
-                    touristRoutines.Add(guest);
-                    arrivalsByBuilding[(int)building.BuildingId]++;
-                    alreadyArrived--;
+                for (var rank = 0; rank < flow.WaitingUnitIds.Count; rank++)
+                {
+                    if (!TryGetScriptedQueuePosition(snapshot, flow.BuildingId, rank, out var slot)) break;
+                    representedNeeds.Add(flow.WaitingUnitIds[rank], new LiveNeed(flow.BuildingId, flow.DemandTotal, rank, slot));
                 }
             }
         }
 
-        private bool TrySpawnScriptedVisitor(WaveSnapshot snapshot)
+        private bool IsAlreadyRepresentingService(long unitId)
         {
-            var start = GetBoatBoardingPosition();
-            var remainingBuildings = (1 << SynchronizedBuildings.Length) - 1;
-            while (remainingBuildings != 0)
-            {
-                var building = SelectVisitorBuilding(snapshot, remainingBuildings);
-                if (!building.HasValue)
-                    return false;
-
-                var buildingId = building.Value.BuildingId;
-                remainingBuildings &= ~(1 << (int)buildingId);
-                var queueLength = CountScriptedQueue(buildingId);
-                var canEnter = queueLength == 0 && GetOccupantCount(buildingId) < building.Value.Target;
-                var slot = Vector2.zero;
-                if (!canEnter && !TryGetScriptedQueuePosition(snapshot, buildingId, queueLength, out slot))
-                    continue;
-
-                if (!TryAcquireTourist(out var visual, Mathf.Max(0, snapshot.VisualGuestCount - synchronizedTouristLimit)))
-                    return false;
-
-                var routine = CreateSynchronizedRoutine(visual, buildingId, snapshot.WaveId);
-                routine.RoutineIndex = ToDestinationIndex(buildingId);
-                var prepared = canEnter
-                    ? PrepareRoutine(routine, start, 0f, GetSpawnPointPosition())
-                    : PrepareScriptedQueueRoute(routine, start, slot, true);
-                if (!prepared)
-                {
-                    ReleaseBarSeat(routine);
-                    SetTouristActive(visual, false);
-                    continue;
-                }
-
-                touristRoutines.Add(routine);
-                nextSpawnSlot++;
-                arrivalsByBuilding[(int)buildingId]++;
-                return true;
-            }
-
+            foreach (var guest in touristRoutines)
+                if (guest.NeedUnitId == unitId && IsOccupant(guest))
+                    return true;
             return false;
         }
 
-        private BuildingServiceState? SelectVisitorBuilding(WaveSnapshot snapshot, int remainingBuildings)
+        private void ReconcileBoundVisitors()
         {
-            BuildingServiceState? selected = null;
-            var highestScore = long.MinValue;
-            foreach (var building in serviceStates)
-            {
-                var index = (int)building.BuildingId;
-                if (!building.Available || (remainingBuildings & (1 << index)) == 0)
-                    continue;
-
-                foreach (var need in snapshot.Needs)
-                {
-                    if (need.BuildingId != building.BuildingId)
-                        continue;
-
-                    // Give each owned service a share of the guests proportional to its demand.
-                    var score = (long)need.DemandTotal * (scriptedVisitorsArrived + 1L)
-                        - (long)arrivalsByBuilding[index] * snapshot.DemandTotal;
-                    if (score > highestScore)
-                    {
-                        highestScore = score;
-                        selected = building;
-                    }
-
-                    break;
-                }
-            }
-
-            return selected;
-        }
-
-        private void UpdateScriptedQueues(WaveSnapshot snapshot)
-        {
-            foreach (var building in serviceStates)
-            {
-                var rank = 0;
-                var seats = building.Target - GetOccupantCount(building.BuildingId);
-                var finished = snapshot.ArrivalsClosed && building.Target == 0 && building.Waiting == 0;
-                foreach (var guest in touristRoutines)
-                {
-                    if (guest.AssignedBuilding != building.BuildingId || !guest.WaitingForService || guest.Completed)
-                        continue;
-
-                    if (guest.AtDestination && finished)
-                    {
-                        LeaveScriptedQueue(guest);
-                        continue;
-                    }
-
-                    if (guest.AtDestination && rank == 0 && seats > 0 && TryAdmitScriptedGuest(guest))
-                    {
-                        seats--;
-                        continue;
-                    }
-
-                    if (TryGetScriptedQueuePosition(snapshot, building.BuildingId, rank, out var slot)
-                        && (guest.Route[guest.Route.Count - 1] - slot).sqrMagnitude > 1f)
-                        PrepareScriptedQueueRoute(guest, guest.PathPosition, slot);
-                    rank++;
-                }
-            }
-        }
-
-        private int CountScriptedQueue(BuildingId building)
-        {
-            var count = 0;
+            boundNeeds.Clear();
+            Array.Clear(representedServiceCounts, 0, representedServiceCounts.Length);
             foreach (var guest in touristRoutines)
             {
-                if (guest.AssignedBuilding == building && guest.WaitingForService && !guest.Completed)
-                    count++;
+                if (guest.Completed || guest.Leaving || guest.NeedUnitId == 0) continue;
+                if (!representedNeeds.TryGetValue(guest.NeedUnitId, out var need))
+                {
+                    BeginLeaving(guest);
+                    continue;
+                }
+
+                if (need.IsWaiting)
+                {
+                    if ((!guest.WaitingForService || (guest.Route[guest.Route.Count - 1] - need.QueueSlot).sqrMagnitude > 1f)
+                        && !PrepareScriptedQueueRoute(guest, guest.PathPosition, need.QueueSlot))
+                    {
+                        BeginLeaving(guest);
+                        continue;
+                    }
+                }
+                else
+                {
+                    if (guest.WaitingForService)
+                    {
+                        if (!PrepareRoutine(guest, guest.PathPosition, 0f) || guest.WaitingForBarSeat)
+                        {
+                            BeginLeaving(guest);
+                            continue;
+                        }
+                        guest.WaitingForService = false;
+                    }
+
+                    representedServiceCounts[(int)need.Building]++;
+                }
+
+                boundNeeds.Add(guest.NeedUnitId);
+            }
+        }
+
+        private bool TryAddRepresentative(WaveSnapshot snapshot, int limit, bool restoreInPlace = false,
+            bool allowDisembarkation = false)
+        {
+            if (!TryAcquireTourist(out var visual, Mathf.Max(0, limit - synchronizedTouristLimit))) return false;
+            var guest = CreateSynchronizedRoutine(visual, default, snapshot.WaveId);
+            if (!TryBindRepresentative(guest, snapshot, fromPier: true, restoreInPlace: restoreInPlace))
+            {
+                if (!allowDisembarkation)
+                {
+                    SetTouristActive(visual, false);
+                    return false;
+                }
+
+                guest.Disembarking = true;
+                guest.RoutineIndex = PierDestination;
+                guest.PathPosition = GetBoatBoardingPosition();
+                guest.Route.Add(guest.PathPosition);
+                guest.Route.Add(GetSpawnPointPosition());
+                SetTouristPosition(guest);
+                SetTouristActive(visual, true);
             }
 
-            return count;
+            if (allowDisembarkation)
+            {
+                guest.StartDelayRemaining = nextBoardingDelay;
+                guest.HiddenUntilStart = nextBoardingDelay > 0f;
+                if (guest.HiddenUntilStart) SetTouristActive(visual, false);
+                nextBoardingDelay += 0.18f;
+            }
+
+            touristRoutines.Add(guest);
+            nextSpawnSlot++;
+            return true;
+        }
+
+        private bool TryBindRepresentative(TouristRoutineState guest, WaveSnapshot wave, bool fromPier, bool restoreInPlace)
+        {
+            failedRoutes.Clear();
+            var originalPosition = guest.PathPosition;
+            var start = fromPier ? GetBoatBoardingPosition() : originalPosition;
+            while (TrySelectUnboundNeed(wave, out var id, out var need))
+            {
+                guest.AssignedBuilding = need.Building;
+                guest.RoutineIndex = ToDestinationIndex(need.Building);
+                guest.NeedUnitId = id;
+                guest.WaitingForService = need.IsWaiting;
+                guest.Disembarking = false;
+
+                bool prepared;
+                if (restoreInPlace && need.IsWaiting)
+                {
+                    guest.Route.Clear();
+                    guest.Route.Add(need.QueueSlot);
+                    guest.RouteIndex = 0;
+                    PlaceAtDestinationImmediately(guest);
+                    prepared = true;
+                }
+                else if (restoreInPlace)
+                {
+                    prepared = PrepareDoorstepRoutine(guest);
+                    if (prepared) PlaceAtDestinationImmediately(guest);
+                }
+                else if (need.IsWaiting)
+                {
+                    prepared = PrepareScriptedQueueRoute(guest, start, need.QueueSlot, fromPier);
+                }
+                else
+                {
+                    prepared = PrepareRoutine(guest, start, 0f, fromPier ? GetSpawnPointPosition() : start)
+                        && !guest.WaitingForBarSeat;
+                }
+
+                if (prepared && !guest.Leaving && !guest.Completed)
+                {
+                    boundNeeds.Add(id);
+                    if (!need.IsWaiting) representedServiceCounts[(int)need.Building]++;
+                    arrivalsByBuilding[(int)need.Building]++;
+                    return true;
+                }
+
+                if (guest.Leaving || guest.Completed) return true;
+                ReleaseBarSeat(guest);
+                guest.NeedUnitId = 0;
+                failedRoutes.Add(id);
+            }
+
+            guest.WaitingForService = false;
+            guest.PathPosition = originalPosition;
+            return false;
+        }
+
+        private bool TrySelectUnboundNeed(WaveSnapshot wave, out long id, out LiveNeed need)
+        {
+            id = 0;
+            need = default;
+            var best = long.MinValue;
+            foreach (var entry in representedNeeds)
+            {
+                var candidate = entry.Value;
+                if (boundNeeds.Contains(entry.Key) || failedRoutes.Contains(entry.Key)) continue;
+                var index = (int)candidate.Building;
+                if (!candidate.IsWaiting && representedServiceCounts[index] >= GetVisualCapacity(ToDestinationIndex(candidate.Building)))
+                    continue;
+
+                // Use the existing demand mix to distribute scheduled visitors. An active seat
+                // beats an equally suitable queue slot, and waiting candidates are in FIFO order.
+                var score = (long)candidate.Demand * (nextSpawnSlot + 1L) - (long)arrivalsByBuilding[index] * wave.DemandTotal;
+                if (score < best || (score == best && (!need.IsWaiting || candidate.IsWaiting))) continue;
+                id = entry.Key;
+                need = candidate;
+                best = score;
+            }
+
+            return id != 0;
+        }
+
+        private void StartUnassignedDeparture(TouristRoutineState guest)
+        {
+            guest.Disembarking = false;
+            guest.RoutineIndex = PierDestination;
+            guest.Leaving = true;
+            EnterDestination(guest);
         }
 
         private bool TryGetScriptedQueuePosition(WaveSnapshot snapshot, BuildingId building, int rank, out Vector2 position)
         {
             if (queueVisualizer == null)
                 queueVisualizer = GetComponent<GuestQueueVisualizer>();
-            if (queueVisualizer != null && queueVisualizer.TryGetScriptedQueueSlot(snapshot, building, rank, out position))
-                return true;
+            // A rejected or exhausted authored layout is an intentional cap.
+            if (queueVisualizer != null)
+                return queueVisualizer.TryGetScriptedQueueSlot(snapshot, building, rank, out position);
 
             position = default;
             if (!fallbackQueueRoutes.TryGetValue(building, out var route))
@@ -215,7 +329,9 @@ namespace ResortEmpire.Gameplay.Integration
                 fallbackQueueRoutes.Add(building, route);
             }
 
-            position = GuestQueueLayout.Sample(route, (rank + 1) * 30f);
+            var distance = (rank + 1) * 30f;
+            if (distance > GuestQueueLayout.GetLength(route)) return false;
+            position = GuestQueueLayout.Sample(route, distance);
             return true;
         }
 
@@ -257,50 +373,24 @@ namespace ResortEmpire.Gameplay.Integration
             return true;
         }
 
-        private bool TryAdmitScriptedGuest(TouristRoutineState guest)
-        {
-            var start = guest.PathPosition;
-            if (PrepareRoutine(guest, start, 0f) && !guest.WaitingForBarSeat)
-            {
-                guest.WaitingForService = false;
-                return true;
-            }
-
-            ReleaseBarSeat(guest);
-            guest.Route.Clear();
-            guest.Route.Add(start);
-            guest.RouteIndex = 1;
-            guest.PathPosition = start;
-            guest.AtDestination = true;
-            return false;
-        }
-
-        private void LeaveScriptedQueue(TouristRoutineState guest)
-        {
-            guest.WaitingForService = false;
-            guest.Leaving = true;
-            guest.RoutineIndex = PierDestination;
-            if (PrepareRoutine(guest, guest.PathPosition, 0f))
-                return;
-
-            CompleteRoutine(guest);
-            SetTouristActive(guest.Tourist, false);
-        }
-
         internal bool TryGetScriptedQueueGuest(BuildingId building, GuestBubbleAnchor anchor, out RectTransform target)
         {
             target = null;
-            if (scriptedWaveId <= 0 || (anchor != GuestBubbleAnchor.FrontGuest && anchor != GuestBubbleAnchor.BackGuest))
+            if (representedWaveId <= 0 || (anchor != GuestBubbleAnchor.FrontGuest && anchor != GuestBubbleAnchor.BackGuest))
                 return false;
 
+            var bestRank = anchor == GuestBubbleAnchor.FrontGuest ? int.MaxValue : -1;
             foreach (var guest in touristRoutines)
             {
-                if (guest.AssignedBuilding != building || !guest.WaitingForService || !guest.AtDestination || guest.Completed)
+                if (guest.AssignedBuilding != building || !guest.WaitingForService || !guest.AtDestination || guest.Completed
+                    || !representedNeeds.TryGetValue(guest.NeedUnitId, out var need) || !need.IsWaiting)
                     continue;
 
+                if (anchor == GuestBubbleAnchor.FrontGuest ? need.QueueRank >= bestRank : need.QueueRank <= bestRank)
+                    continue;
+
+                bestRank = need.QueueRank;
                 target = (RectTransform)guest.Tourist.transform;
-                if (anchor == GuestBubbleAnchor.FrontGuest)
-                    break;
             }
 
             return target != null;

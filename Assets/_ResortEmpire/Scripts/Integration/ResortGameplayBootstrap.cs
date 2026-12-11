@@ -66,6 +66,8 @@ namespace ResortEmpire.Gameplay.Integration
         public double ActiveWaveElapsed => waveManager?.ArrivalElapsed ?? 0d;
         public int CurrentWaveId => waveManager?.CurrentWaveId ?? 0;
         public WaveSnapshot CurrentWaveSnapshot => waveManager == null ? null : waveManager.CaptureSnapshot();
+        internal WaveSnapshot ReadTouristWaveSnapshot() =>
+            waveManager?.CaptureSnapshot(includeCompletionRecords: false, includeLiveUnits: true);
         public (int Served, int Total) ReadWaveServiceProgress()
         {
             var wave = CurrentWaveSnapshot;
