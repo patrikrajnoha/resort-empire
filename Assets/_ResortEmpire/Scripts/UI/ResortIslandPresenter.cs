@@ -28,6 +28,7 @@ namespace ResortEmpire.UI
             [NonSerialized] public bool WasEligible;
             [NonSerialized] public bool PlotRevealPending;
             [NonSerialized] public Coroutine UpgradeEffect;
+            [NonSerialized] public Sprite ConstructionRevealSprite;
             [NonSerialized] public TouristEntranceSmoke Smoke;
             [NonSerialized] public RectTransform Progress;
             [NonSerialized] public RectTransform ProgressShadow;
@@ -47,6 +48,10 @@ namespace ResortEmpire.UI
         [SerializeField] private Sprite upgradeHammerSprite;
         [SerializeField] private Sprite upgradeSparkSprite;
         [SerializeField] private ResponsiveEdgePanel tablet;
+        internal event Action ConstructionVisibilityChanged;
+
+        internal bool IsUnderConstruction(BuildingId building) => Find(building)?.ConstructionRevealSprite != null;
+
         private string renderedProfile;
         private ResortTouchCameraController resortCamera;
         private BuildingVisual revealingPlot;
@@ -66,6 +71,7 @@ namespace ResortEmpire.UI
             if (gameplay == null) gameplay = FindAnyObjectByType<ResortGameplayBootstrap>();
             if (gameplay == null) return;
             gameplay.BuildingsChanged += Render;
+            gameplay.TransactionCommitted += HandleTransactionCommitted;
             ResortDebugLevelOverride.Changed += HandleDebugLevelChanged;
             Render(gameplay.Buildings);
         }
@@ -78,7 +84,11 @@ namespace ResortEmpire.UI
 
         private void OnDisable()
         {
-            if (gameplay != null) gameplay.BuildingsChanged -= Render;
+            if (gameplay != null)
+            {
+                gameplay.BuildingsChanged -= Render;
+                gameplay.TransactionCommitted -= HandleTransactionCommitted;
+            }
             ResortDebugLevelOverride.Changed -= HandleDebugLevelChanged;
             CancelPlotReveal();
             foreach (var visual in buildings ?? Array.Empty<BuildingVisual>())
@@ -130,11 +140,14 @@ namespace ResortEmpire.UI
                 var sprite = state.IsOwned ? SpriteFor(state.BuildingId, debugLevel ?? state.Level)
                     : state.IsEligible && !visual.PlotRevealPending ? visual.PlotSprite : null;
                 if (visual.Root != null) visual.Root.SetActive(sprite != null);
-                if (sprite == null) continue;
+                if (sprite == null)
+                {
+                    StopUpgradeEffect(visual);
+                    continue;
+                }
 
                 if (sameProfile && !debugLevel.HasValue && previousLevel > 0 && state.Level > previousLevel
-                    && isActiveAndEnabled && upgradeSmokeSprite != null && !(tablet != null && tablet.ReducedMotion)
-                    && visual.Images.Length > 0 && visual.Images[0] != null)
+                    && CanPlayBuildingEffect(visual))
                 {
                     StopUpgradeEffect(visual);
                     ApplySprite(visual, sprite);
@@ -147,6 +160,30 @@ namespace ResortEmpire.UI
                 }
             }
         }
+
+        private void HandleTransactionCommitted(ProgressionTransaction transaction)
+        {
+            if (transaction.Kind != ProgressionTransactionKind.BuildingPurchased || !transaction.BuildingId.HasValue)
+                return;
+
+            var visual = Find(transaction.BuildingId.Value);
+            if (visual == null || visual.ObservedLevel != 1 || visual.PlotSprite == null || !CanPlayBuildingEffect(visual))
+                return;
+            var completedSprite = SpriteFor(visual.Building, 1);
+            if (completedSprite == null) return;
+
+            // BuildingsChanged has already bound the committed state. Keep the plot art until the
+            // existing upgrade effect reaches its reveal, then show the purchased building.
+            StopUpgradeEffect(visual);
+            visual.ConstructionRevealSprite = completedSprite;
+            ApplySprite(visual, visual.PlotSprite);
+            visual.UpgradeEffect = StartCoroutine(PlayUpgrade(visual));
+            ConstructionVisibilityChanged?.Invoke();
+        }
+
+        private bool CanPlayBuildingEffect(BuildingVisual visual) =>
+            isActiveAndEnabled && upgradeSmokeSprite != null && !(tablet != null && tablet.ReducedMotion)
+            && visual.Images != null && visual.Images.Length > 0 && visual.Images[0] != null;
 
         private static void ApplySprite(BuildingVisual visual, Sprite sprite)
         {
@@ -320,6 +357,7 @@ namespace ResortEmpire.UI
 
                 if (!revealed)
                 {
+                    RevealConstruction(visual);
                     visual.Smoke.Clear();
                     visual.Hammer.gameObject.SetActive(false);
                     visual.ImpactSpark.gameObject.SetActive(false);
@@ -438,7 +476,7 @@ namespace ResortEmpire.UI
             ClearUpgradeEffect(visual);
         }
 
-        private static void ClearUpgradeEffect(BuildingVisual visual)
+        private void ClearUpgradeEffect(BuildingVisual visual)
         {
             visual.UpgradeEffect = null;
             visual.Images[0].rectTransform.localScale = visual.RestScale;
@@ -449,6 +487,15 @@ namespace ResortEmpire.UI
             visual.CompletionGlow.gameObject.SetActive(false);
             visual.CompletionSpark.gameObject.SetActive(false);
             visual.Smoke.Clear();
+            RevealConstruction(visual);
+        }
+
+        private void RevealConstruction(BuildingVisual visual)
+        {
+            if (visual.ConstructionRevealSprite == null) return;
+            ApplySprite(visual, visual.ConstructionRevealSprite);
+            visual.ConstructionRevealSprite = null;
+            ConstructionVisibilityChanged?.Invoke();
         }
 
         private BuildingVisual Find(BuildingId building)
