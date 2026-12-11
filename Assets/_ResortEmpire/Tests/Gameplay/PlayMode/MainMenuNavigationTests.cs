@@ -2342,7 +2342,7 @@ namespace ResortEmpire.Gameplay.Tests
             Assert.That(game.Buildings.Single(item => item.BuildingId == BuildingId.BeachBar).Capacity,
                 Is.EqualTo(before.NextCapacity.Value));
             Assert.That(game.Resources.Coins, Is.EqualTo(coins - before.UpgradeCost.Value));
-            Assert.That(islandImage.sprite, Is.SameAs(next), "The upgraded artwork appears immediately.");
+            Assert.That(islandImage.sprite, Is.SameAs(current), "The previous artwork remains while smoke gathers.");
             Assert.That(GameObject.Find("Upgrade Progress"), Is.Not.Null);
             Assert.That(SceneComponent<RectTransform>("Upgrade Progress")
                 .GetComponent<Image>().sprite.name, Does.StartWith("progress-bar-container"));
@@ -2544,6 +2544,7 @@ namespace ResortEmpire.Gameplay.Tests
                 yield return WaitUntil(() => navigation.IsAreaUnlockOpen, "the offer after the cutscene");
                 Assert.That(camera.orthographicSize, Is.EqualTo(overviewZoom).Within(.02f));
                 Assert.That(GameObject.Find("Plot Reveal Smoke"), Is.Null);
+                Assert.That(GameObject.Find("Building Upgrade Effect"), Is.Null, "Unlocking a plot must not start purchase construction.");
                 var later = SceneComponent<Button>("LaterButton");
                 yield return WaitUntil(() => later.IsInteractable() && TopHandler(Centre(later)) == later.gameObject,
                     "the Later button after the purchase offer opens");
