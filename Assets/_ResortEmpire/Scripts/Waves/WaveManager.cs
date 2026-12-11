@@ -34,7 +34,9 @@ namespace ResortEmpire.Gameplay.Waves
             int completedUnits,
             int waitingQueueLength,
             int activeServiceCount,
-            int capacity)
+            int capacity,
+            IReadOnlyList<long> waitingUnitIds,
+            IReadOnlyList<ServiceSlotSnapshot> activeUnits)
         {
             NeedType = needType;
             BuildingId = buildingId;
@@ -44,6 +46,8 @@ namespace ResortEmpire.Gameplay.Waves
             WaitingQueueLength = waitingQueueLength;
             ActiveServiceCount = activeServiceCount;
             Capacity = capacity;
+            WaitingUnitIds = waitingUnitIds;
+            ActiveUnits = activeUnits;
             Backlog = demandArrived - completedUnits;
         }
 
@@ -57,6 +61,9 @@ namespace ResortEmpire.Gameplay.Waves
         public int ActiveServiceCount { get; }
         /// <summary>Service seats of the building for this wave.</summary>
         public int Capacity { get; }
+        /// <summary>FIFO need IDs, available in snapshots requested for NPC presentation.</summary>
+        public IReadOnlyList<long> WaitingUnitIds { get; }
+        public IReadOnlyList<ServiceSlotSnapshot> ActiveUnits { get; }
         public int Backlog { get; }
     }
 
@@ -319,7 +326,7 @@ namespace ResortEmpire.Gameplay.Waves
 
         public WaveSnapshot CaptureSnapshot() => CaptureSnapshot(includeCompletionRecords: true);
 
-        public WaveSnapshot CaptureSnapshot(bool includeCompletionRecords)
+        public WaveSnapshot CaptureSnapshot(bool includeCompletionRecords, bool includeLiveUnits = false)
         {
             var needSnapshots = new List<NeedFlowSnapshot>();
             var demandTotal = 0;
@@ -345,7 +352,9 @@ namespace ResortEmpire.Gameplay.Waves
                     flow.CompletedUnits,
                     flow.Building.Queue.Count,
                     flow.Building.ServiceSlots.ActiveCount,
-                    flow.Building.ServiceSlots.Capacity));
+                    flow.Building.ServiceSlots.Capacity,
+                    includeLiveUnits ? flow.Building.Queue.WaitingUnitIds : Array.Empty<long>(),
+                    includeLiveUnits ? flow.Building.ServiceSlots.ActiveServices : Array.Empty<ServiceSlotSnapshot>()));
             }
 
             var assignments = new List<WorkerAssignmentSnapshot>(workerProvider.Assignments ?? Array.Empty<WorkerAssignmentSnapshot>());

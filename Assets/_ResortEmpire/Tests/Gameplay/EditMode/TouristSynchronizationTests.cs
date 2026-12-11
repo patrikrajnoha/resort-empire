@@ -125,11 +125,19 @@ namespace ResortEmpire.Gameplay.Tests
             Assert.That(spawner.GetOccupantCount(BuildingId.Reception), Is.EqualTo(1));
             Assert.That(spawner.GetOccupantCount(BuildingId.BeachBar), Is.Zero, "Buildings without guests show no occupants.");
 
-            // The guest's 4-second service ends and the next waiting guest is admitted.
+            var first = Routines().Single(routine => UnitId(routine) != 0 && !Flag(routine, "WaitingForService"));
+            AdvanceVisuals(5f);
+            Assert.That(Flag(first, "AtDestination"), Is.True);
+            Assert.That(ActiveVisual(first), Is.False, "Reception service is represented inside the building.");
+
             bootstrap.AdvanceSimulation(4.2d);
             Step(0.2f);
+            Assert.That(bootstrap.CurrentWaveSnapshot.CompletionRecords.Any(record => record.NeedUnitId == 1), Is.True);
+            Assert.That(Flag(first, "Leaving"), Is.True);
+            Assert.That(UnitId(first), Is.Zero);
             Assert.That(spawner.GetOccupantCount(BuildingId.Reception), Is.EqualTo(InService(BuildingId.Reception)));
-            Assert.That(spawner.LeavingTouristCount, Is.GreaterThanOrEqualTo(1), "The served guest walks back to the pier.");
+            AdvanceVisuals(10f);
+            Assert.That(Flag(first, "Completed"), Is.True, "The released guest returns to the pier.");
         }
 
         [Test]
@@ -160,18 +168,131 @@ namespace ResortEmpire.Gameplay.Tests
         [Test]
         public void GuestsAlreadyInServiceAppearInPlaceWhenTheIslandIsShownMidWave()
         {
-            // Like a restored save or a late dock: service started before the tourists were shown.
             StartWave();
             bootstrap.AdvanceSimulation(1.5d);
             Assert.That(InService(BuildingId.Reception), Is.EqualTo(1));
-
+            // Reopening the presenter is different from the first boat docking on a live wave.
+            spawner.SynchronizeWithService = false;
+            spawner.SynchronizeWithService = true;
             boatArrivalSignal.NotifyArrived();
             Step(0.2f);
 
-            var routines = Routines();
-            Assert.That(routines.Count, Is.EqualTo(1));
-            Assert.That((bool)Get(routines[0], "AtDestination"), Is.True, "The restored guest is already inside, not walking from the pier.");
-            Assert.That(((GameObject)Get(routines[0], "Tourist")).activeSelf, Is.False, "Reception guests are hidden inside.");
+            var first = Routines().Single(routine => !Flag(routine, "WaitingForService"));
+            Assert.That(UnitId(first), Is.EqualTo(1));
+            Assert.That(Flag(first, "AtDestination"), Is.True);
+            Assert.That(ActiveVisual(first), Is.False, "Reception guests already receiving service stay inside.");
+            Assert.That(Routines().Where(routine => Flag(routine, "WaitingForService")).All(routine => Flag(routine, "AtDestination")), Is.True);
+            var ids = Routines().Select(UnitId).ToArray();
+            boatArrivalSignal.NotifyArrived();
+            Step(0.3f);
+            Assert.That(Routines().Select(UnitId), Is.EqualTo(ids), "Reopening must not replay represented arrivals.");
+        }
+
+        [Test]
+        public void ScriptedSaveRestoresOccupiedSeatsAndQueuesWithoutReplayingArrivals()
+        {
+            var config = AssetDatabase.LoadAssetAtPath<ResortEconomyConfig>(
+                "Assets/_ResortEmpire/Data/Progression/DemoEconomy.asset").CreateRuntimeConfig();
+            var save = new TestProgressionPersistence();
+            Assert.That(bootstrap.TryConfigureProgression(config, save), Is.True);
+            Assert.That(bootstrap.TryStartWave().Succeeded, Is.True);
+            bootstrap.AdvanceSimulation(47.3d); // Wave time is 45.3 s: the fourth Drink is waiting.
+            var before = bootstrap.CurrentWaveSnapshot;
+            Assert.That(before.WaitingQueueLength, Is.GreaterThan(0));
+            Assert.That(bootstrap.TrySaveProgress().Succeeded, Is.True);
+
+            boatArrivalSignal.ResetArrival();
+            spawner.SynchronizeWithService = false;
+            Assert.That(bootstrap.TryReloadProgression(save), Is.True);
+            Assert.That(bootstrap.IsAwaitingWaveResume, Is.True);
+            spawner.SynchronizeWithService = true;
+            Step(0.3f);
+            Assert.That(Routines(), Is.Empty);
+
+            Assert.That(bootstrap.TryResumeWave().Succeeded, Is.True);
+            boatArrivalSignal.NotifyArrived(false);
+            Step(0.05f);
+            var restored = Routines().ToArray();
+            Assert.That(restored, Is.Not.Empty);
+            Assert.That(restored.All(routine => Flag(routine, "AtDestination") && UnitId(routine) > 0), Is.True);
+            Assert.That(restored.Select(UnitId), Is.Unique);
+            Assert.That(bootstrap.CurrentWaveSnapshot.WaitingQueueLength, Is.EqualTo(before.WaitingQueueLength));
+            Assert.That(bootstrap.CurrentWaveSnapshot.ActiveServiceCount, Is.EqualTo(before.ActiveServiceCount));
+
+            boatArrivalSignal.NotifyArrived(false);
+            Step(0.3f);
+            Assert.That(Routines(), Is.EquivalentTo(restored));
+            bootstrap.AdvanceSimulation(4d); // Advances past only the next scheduled arrival.
+            Step(0.3f);
+            Assert.That(Routines().Except(restored).Count(routine => !Flag(routine, "AtDestination")), Is.EqualTo(1));
+        }
+
+        [Test]
+        public void RealFifoQueueGrowsWithoutStackingAndTheSameGuestStepsIntoService()
+        {
+            StartWaveWithDockedBoat();
+            bootstrap.AdvanceSimulation(0.5d);
+            Step(0.2f);
+            Assert.That(Routines().Any(routine => Flag(routine, "WaitingForService")), Is.False);
+
+            bootstrap.AdvanceSimulation(1d);
+            Step(0.3f);
+            AdvanceVisuals(5f);
+            var queue = Routines().Where(routine => Flag(routine, "WaitingForService")).OrderBy(UnitId).ToArray();
+            Assert.That(queue.Select(UnitId), Is.EqualTo(new long[] { 2, 3 }));
+            Assert.That(queue.Select(routine => (Vector2)Get(routine, "PathPosition")).Distinct().Count(), Is.EqualTo(queue.Length));
+
+            bootstrap.AdvanceSimulation(3d);
+            Step(0.3f);
+            Assert.That(Flag(queue[0], "WaitingForService"), Is.False);
+            Assert.That(UnitId(queue[0]), Is.EqualTo(2), "The first waiting figure keeps its identity on admission.");
+            Assert.That(Flag(queue[1], "WaitingForService"), Is.True);
+            Assert.That(Routines().Where(routine => UnitId(routine) > 0).Select(UnitId), Is.Unique);
+        }
+
+        [Test]
+        public void CompletionBeforeArrivalTurnsBackWithoutEnteringAndSimultaneousCompletionsReleaseBothGuests()
+        {
+            Assert.That(bootstrap.TryConfigure(new SlowServiceDependencies(NeedType.Rooms, 0, paired: true)), Is.True);
+            Assert.That(bootstrap.TryStartWave().Succeeded, Is.True);
+            bootstrap.AdvanceSimulation(0.5d);
+            boatArrivalSignal.NotifyArrived();
+            Step(0.2f);
+            var first = Routines().Where(routine => UnitId(routine) > 0).ToArray();
+            Assert.That(first, Has.Length.EqualTo(2));
+            Assert.That(first.All(routine => !Flag(routine, "AtDestination")), Is.True);
+
+            bootstrap.AdvanceSimulation(4d);
+            Step(0.3f);
+            var completed = bootstrap.CurrentWaveSnapshot.CompletionRecords;
+            Assert.That(completed.Select(record => record.ServiceCompletionTime).Distinct().Count(), Is.EqualTo(1));
+            Assert.That(completed, Has.Count.EqualTo(2));
+            foreach (var guest in first)
+            {
+                Assert.That(Flag(guest, "Leaving"), Is.True, "Each completed ticket must turn its own walker back.");
+                Assert.That(UnitId(guest), Is.Zero);
+                Assert.That((int)Get(guest, "RoutineIndex"), Is.EqualTo(5), "The next destination is the pier.");
+            }
+            Assert.That(Routines().Any(routine => UnitId(routine) == 1 || UnitId(routine) == 2), Is.False);
+        }
+
+        [Test]
+        public void WorkerTransferKeepsTheQueueUntilGameplayAdmitsTheFrontGuest()
+        {
+            StartWave(NeedType.Drinks);
+            bootstrap.AdvanceSimulation(1.5d);
+            boatArrivalSignal.NotifyArrived();
+            Step(0.2f);
+            AdvanceVisuals(7f);
+            var front = Routines().Where(routine => Flag(routine, "WaitingForService")).OrderBy(UnitId).First();
+
+            Assert.That(bootstrap.TryReassignWorker(BuildingId.Reception, BuildingId.BeachBar).Succeeded, Is.True);
+            Step(0.3f);
+            Assert.That(Flag(front, "WaitingForService"), Is.True, "Moving the Worker cannot remove someone from the line.");
+            bootstrap.AdvanceSimulation(4d);
+            Step(0.3f);
+            Assert.That(Flag(front, "WaitingForService"), Is.False);
+            Assert.That(UnitId(front), Is.EqualTo(2));
         }
 
         [Test]
@@ -205,25 +326,15 @@ namespace ResortEmpire.Gameplay.Tests
             Assert.That(bootstrap.CurrentWaveSnapshot.DemandArrived, Is.EqualTo(5));
         }
 
-        [TestCase(false)]
-        [TestCase(true)]
-        public void ResortSceneShowsAll52WaveEightArrivalsFromThePier(bool purchaseOptionalBuildings)
+        [TestCase(false, false)]
+        [TestCase(true, false)]
+        [TestCase(true, true)]
+        public void ResortSceneShowsAll52WaveEightArrivalsFromThePier(bool purchaseOptionalBuildings, bool blockPoolEntrance)
         {
             var scene = UnityEditor.SceneManagement.EditorSceneManager.OpenPreviewScene("Assets/_ResortEmpire/Scenes/Resort.unity");
             try
             {
-                var nodes = scene.GetRootGameObjects().SelectMany(root => root.GetComponentsInChildren<RectTransform>(true)).ToArray();
-                var sceneSpawner = nodes.Single(node => node.name == "TouristVisuals").GetComponent<TouristVisualSpawner>();
-                var sceneQueues = sceneSpawner.GetComponent<GuestQueueVisualizer>();
-                Set(sceneSpawner, "gameplayBootstrap", bootstrap);
-                Set(sceneSpawner, "boatArrivalSignal", boatArrivalSignal);
-                Set(sceneSpawner, "receptionEntryPoint", nodes.Single(node => node.name == "ReceptionEntrancePoint"));
-                Set(sceneSpawner, "restaurantEntryPoint", nodes.Single(node => node.name == "RestaurantEntrancePoint"));
-                Set(sceneSpawner, "receptionNavigationObstacle", nodes.FirstOrDefault(node => node.name == "Reception"));
-                Set(sceneSpawner, "barNavigationObstacle", nodes.FirstOrDefault(node => node.name == "BeachBarSprite"));
-                Set(sceneQueues, "gameplayBootstrap", bootstrap);
-                typeof(TouristVisualSpawner).GetMethod("BindToGameplay", BindingFlags.Instance | BindingFlags.NonPublic)
-                    .Invoke(sceneSpawner, null);
+                var (sceneSpawner, sceneQueues, nodes) = BindSceneSpawner(scene);
 
                 var config = AssetDatabase.LoadAssetAtPath<ResortEconomyConfig>(
                     "Assets/_ResortEmpire/Data/Progression/DemoEconomy.asset").CreateRuntimeConfig();
@@ -236,16 +347,23 @@ namespace ResortEmpire.Gameplay.Tests
                     Assert.That(bootstrap.TryPurchaseBuilding(BuildingId.Bungalows).Succeeded, Is.True);
                 }
 
+                RenderOwnedBuildings(nodes);
+                if (blockPoolEntrance)
+                    nodes.Single(node => node.name == "PoolEntrancePoint").anchoredPosition += Vector2.up * 10000f;
+
                 Assert.That(bootstrap.TryStartWave().Succeeded, Is.True);
                 boatArrivalSignal.NotifyArrived();
                 var pier = (Vector2)sceneSpawner.TouristContainer.InverseTransformPoint(
                     ((RectTransform)Get(sceneSpawner, "spawnPoint")).position);
                 var arrivals = new HashSet<object>();
                 var visited = new HashSet<BuildingId>();
+                var sawLounger = false;
+                var sawPoolService = false;
 
                 for (var frame = 0; frame < 1850; frame++)
                 {
                     bootstrap.AdvanceSimulation(0.05d);
+                    if (blockPoolEntrance && !sawPoolService) sawPoolService = InService(BuildingId.Pool) > 0;
                     spawnerStep.Invoke(sceneSpawner, new object[] { 0.05f });
                     visualizerStep.Invoke(sceneQueues, new object[] { 0.05f });
                     foreach (var visitor in (IList)Get(sceneSpawner, "touristRoutines"))
@@ -253,18 +371,98 @@ namespace ResortEmpire.Gameplay.Tests
                         if (arrivals.Add(visitor))
                         {
                             Assert.That(Vector2.Distance((Vector2)Get(visitor, "PathPosition"), pier), Is.LessThan(25f));
-                            visited.Add((BuildingId)Get(visitor, "AssignedBuilding"));
                         }
+                        var id = UnitId(visitor);
+                        if (id > 0) visited.Add((BuildingId)Get(visitor, "AssignedBuilding"));
+                        sawLounger |= Get(visitor, "PoolSeat") is RectTransform;
                     }
                 }
 
                 Assert.That(arrivals, Has.Count.EqualTo(52));
-                Assert.That(visited, Has.Count.EqualTo(purchaseOptionalBuildings ? 5 : 3));
+                if (blockPoolEntrance)
+                {
+                    Assert.That(sawPoolService, Is.True, "An unreachable entrance must not block gameplay service.");
+                    Assert.That(sawLounger, Is.False, "Never place fallback figures through a blocked Pool entrance.");
+                }
+                else
+                {
+                    Assert.That(visited, Has.Count.EqualTo(purchaseOptionalBuildings ? 5 : 3));
+                }
             }
             finally
             {
                 UnityEditor.SceneManagement.EditorSceneManager.ClosePreviewScene(scene);
             }
+        }
+
+        [Test]
+        public void PoolLoungerIsReleasedOnCompletionAndReusedByAnotherActiveService()
+        {
+            var scene = UnityEditor.SceneManagement.EditorSceneManager.OpenPreviewScene("Assets/_ResortEmpire/Scenes/Resort.unity");
+            try
+            {
+                var (sceneSpawner, _, nodes) = BindSceneSpawner(scene);
+                var config = AssetDatabase.LoadAssetAtPath<ResortEconomyConfig>(
+                    "Assets/_ResortEmpire/Data/Progression/DemoEconomy.asset").CreateRuntimeConfig();
+                config.InitialCoins = 100;
+                // Fixture-only demand isolates the Pool until other services arrive at the end.
+                config.ScriptedWaves[7] = new ScriptedWaveProgression { Guests = 52, Rooms = 1, Drinks = 1, Food = 1, Relax = 18 };
+                var save = new TestProgressionPersistence { Data = ResortProgressionRuntime.CreateDebugWavePreset(config, 8) };
+                Assert.That(bootstrap.TryConfigureProgression(config, save), Is.True);
+                Assert.That(bootstrap.TryPurchaseBuilding(BuildingId.Pool).Succeeded, Is.True);
+                RenderOwnedBuildings(nodes);
+                Assert.That(bootstrap.TryStartWave().Succeeded, Is.True);
+                boatArrivalSignal.NotifyArrived();
+
+                bootstrap.AdvanceSimulation(7.05d);
+                Assert.That(InService(BuildingId.Pool), Is.EqualTo(1));
+                for (var i = 0; i < 500; i++) spawnerStep.Invoke(sceneSpawner, new object[] { 0.05f });
+                var first = ((IList)Get(sceneSpawner, "touristRoutines")).Cast<object>()
+                    .Single(guest => UnitId(guest) != 0);
+                var seat = Get(first, "PoolSeat") as RectTransform;
+                Assert.That(seat, Is.Not.Null, "An active Pool guest reaches an authored lounger.");
+
+                bootstrap.AdvanceSimulation(12d);
+                Assert.That(Get(first, "PoolSeat"), Is.Null, "Completion releases the lounger immediately.");
+                for (var i = 0; i < 500; i++) spawnerStep.Invoke(sceneSpawner, new object[] { 0.05f });
+                Assert.That(((IList)Get(sceneSpawner, "touristRoutines")).Cast<object>()
+                    .Any(guest => UnitId(guest) > 0 && ReferenceEquals(Get(guest, "PoolSeat"), seat)), Is.True,
+                    "A later active need can use the same lounger.");
+            }
+            finally
+            {
+                UnityEditor.SceneManagement.EditorSceneManager.ClosePreviewScene(scene);
+            }
+        }
+
+        private (TouristVisualSpawner Spawner, GuestQueueVisualizer Queues, RectTransform[] Nodes)
+            BindSceneSpawner(UnityEngine.SceneManagement.Scene scene)
+        {
+            var nodes = scene.GetRootGameObjects().SelectMany(root => root.GetComponentsInChildren<RectTransform>(true)).ToArray();
+            var sceneSpawner = nodes.Single(node => node.name == "TouristVisuals").GetComponent<TouristVisualSpawner>();
+            var sceneQueues = sceneSpawner.GetComponent<GuestQueueVisualizer>();
+            Set(sceneSpawner, "gameplayBootstrap", bootstrap);
+            Set(sceneSpawner, "boatArrivalSignal", boatArrivalSignal);
+            Set(sceneSpawner, "receptionEntryPoint", nodes.Single(node => node.name == "ReceptionEntrancePoint"));
+            Set(sceneSpawner, "restaurantEntryPoint", nodes.Single(node => node.name == "RestaurantEntrancePoint"));
+            Set(sceneSpawner, "receptionNavigationObstacle", nodes.FirstOrDefault(node => node.name == "Reception"));
+            Set(sceneSpawner, "barNavigationObstacle", nodes.FirstOrDefault(node => node.name == "BeachBarSprite"));
+            Set(sceneQueues, "gameplayBootstrap", bootstrap);
+            typeof(TouristVisualSpawner).GetMethod("BindToGameplay", BindingFlags.Instance | BindingFlags.NonPublic)
+                .Invoke(sceneSpawner, null);
+
+            return (sceneSpawner, sceneQueues, nodes);
+        }
+
+        private void RenderOwnedBuildings(RectTransform[] nodes)
+        {
+            // Preview scenes do not run the island art presenter's OnEnable. In gameplay,
+            // it activates the owned Pool and its child lounger layouts on BuildingsChanged.
+            var presenter = nodes.SelectMany(node => node.GetComponents<MonoBehaviour>())
+                .Single(component => component != null && component.GetType().Name == "ResortIslandPresenter");
+            Set(presenter, "gameplay", bootstrap);
+            presenter.GetType().GetMethod("Render", BindingFlags.Instance | BindingFlags.NonPublic)
+                .Invoke(presenter, new object[] { bootstrap.Buildings });
         }
 
         [Test]
@@ -397,19 +595,37 @@ namespace ResortEmpire.Gameplay.Tests
             boatArrivalSignal.NotifyArrived();
             Step(0.2f);
 
-            var routines = Routines();
-            Assert.That(routines.Count, Is.EqualTo(1));
-            Assert.That((bool)Get(routines[0], "AtDestination"), Is.True);
-            var tourist = (GameObject)Get(routines[0], "Tourist");
+            var representative = Routines().Single(routine => UnitId(routine) == 1);
+            Assert.That(Flag(representative, "AtDestination"), Is.False);
+            var tourist = (GameObject)Get(representative, "Tourist");
+            Assert.That(tourist.transform.Find("TouristProp"), Is.Null, "Approaching guests do not hold drinks.");
+            AdvanceVisuals(12f);
+            Assert.That(Flag(representative, "AtDestination"), Is.True);
+            Assert.That(spawner.VisibleBarSeatCount, Is.EqualTo(1));
             var prop = tourist.transform.Find("TouristProp")?.GetComponent<Image>();
             Assert.That(prop, Is.Not.Null);
             Assert.That(prop.isActiveAndEnabled, Is.True);
             Assert.That(prop.sprite.name, Is.EqualTo("tourist-drink"));
 
-            bootstrap.AdvanceSimulation(12d);
-            Step(0.2f);
-            Assert.That(prop.isActiveAndEnabled, Is.False, "The departing guest puts the drink away.");
+            bootstrap.AdvanceSimulation(7d);
+            Assert.That(Flag(representative, "Leaving"), Is.True);
+            Assert.That(prop.isActiveAndEnabled, Is.False, "Completion clears the drink before the next visual frame.");
+            Step(0.3f);
+            AdvanceVisuals(12f);
+            var next = Routines().Single(routine => UnitId(routine) == 2);
+            Assert.That(Flag(next, "AtDestination"), Is.True, "A waiting guest can reuse the released stool.");
+            Assert.That(spawner.VisibleBarSeatCount, Is.EqualTo(1));
         }
+
+        private void AdvanceVisuals(float seconds)
+        {
+            for (var elapsed = 0f; elapsed < seconds; elapsed += 0.05f)
+                Step(0.05f);
+        }
+
+        private static bool Flag(object routine, string field) => (bool)Get(routine, field);
+        private static long UnitId(object routine) => (long)Get(routine, "NeedUnitId");
+        private static bool ActiveVisual(object routine) => ((GameObject)Get(routine, "Tourist")).activeSelf;
 
         private void StartWave(NeedType need = NeedType.Rooms, int visualGuestCount = 0)
         {
@@ -496,9 +712,9 @@ namespace ResortEmpire.Gameplay.Tests
 
         private sealed class SlowServiceDependencies : IResortGameplayDependencySource
         {
-            public SlowServiceDependencies(NeedType need, int visualGuestCount)
+            public SlowServiceDependencies(NeedType need, int visualGuestCount, bool paired = false)
             {
-                WaveDefinitionProvider = new WaveProvider(need, visualGuestCount);
+                WaveDefinitionProvider = new WaveProvider(need, visualGuestCount, paired);
             }
 
             // A single slow seat per building makes arrivals queue and wait past the grace.
@@ -512,16 +728,20 @@ namespace ResortEmpire.Gameplay.Tests
         {
             private readonly NeedType need;
             private readonly int visualGuestCount;
+            private readonly bool paired;
 
-            public WaveProvider(NeedType need, int visualGuestCount)
+            public WaveProvider(NeedType need, int visualGuestCount, bool paired)
             {
                 this.need = need;
                 this.visualGuestCount = visualGuestCount;
+                this.paired = paired;
             }
 
             public WaveDefinition GetNextWave()
             {
-                return new WaveDefinition(1, 2d, new[] { new NeedDemandDefinition(need, 5) }, visualGuestCount: visualGuestCount);
+                var demands = new List<NeedDemandDefinition> { new NeedDemandDefinition(need, 5) };
+                if (paired) demands.Add(new NeedDemandDefinition(NeedType.Food, 5));
+                return new WaveDefinition(1, 2d, demands, visualGuestCount: visualGuestCount);
             }
         }
     }

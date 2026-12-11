@@ -18188,7 +18188,6 @@ MonoBehaviour:
   synchronizedTouristLimit: 12
   hiddenOccupantLimit: 2
   synchronizationInterval: 0.25
-  minimumVisitSeconds: 1.2
 --- !u!1 &3100000010
 GameObject:
   m_ObjectHideFlags: 0

@@ -7,35 +7,37 @@ the ambient loop.
 
 ## What the island shows
 
-The regular waves in `DemoEconomy` schedule 12, 18, 24, 26, 34, 40, 42 and 52 visual
-visitors from the docked boat. The visitor schedule uses the wave's 90-second arrival window.
-Service needs have their own per-building totals. Each visitor represents a share of
-that demand, and the same visual walks from the queue into service when admitted.
+Regular waves still schedule 12, 18, 24, 26, 34, 40, 42 and 52 pier arrivals over their
+90-second arrival windows. A visitor can be a representative of one real need, or
+disembark without joining a service when the island has no available presentation
+slot. The schedule and NPC pool do not create or complete gameplay demand.
 
 | Gameplay state | Tourist visuals |
 | --- | --- |
 | Wave incoming, boat not docked | No tourists. |
-| Guest admitted to service | A visitor disembarks from the docked boat, crosses the pier, and walks to a free seat or steps in from the building's queue. |
-| Guests waiting for a seat | Visitors walk to the queue. `GuestQueueVisualizer` uses simulation demand for the queue bubbles (see `GuestQueueFeedback.md`). |
-| Service finished | That guest leaves the building and walks back to the pier, where the visual is returned to the pool. |
-| Wave paused (pause menu, app in background) | Tourists, queues and bubbles freeze in place. Nothing is added or removed. |
-| Restored active wave (Continue, or after a relaunch) | After Resume the boat appears at the dock without sailing in again (no arrival bell), then guests already present are restored in service or queue positions. The remaining scheduled visitors continue to disembark from the boat. |
-| Wave complete | Remaining visitors walk to the pier. Sad bubbles can follow departing visitors. |
-| Results claimed (`UPGRADE` / `AWAITING_WAVE`) | All tourist visuals are cleared. |
+| A need is admitted directly | If selected for display, a visitor walks from the boat towards its service position. |
+| Guests are waiting for seats | Representatives use distinct authored queue positions in FIFO order. If a line runs out of room, the tablet still shows the full count. |
+| A represented waiting need is admitted | The same tourist follows the route from the line into service. A Worker transfer alone does not remove anyone from the line. |
+| Service finishes | Its representative releases the position and returns to the pier, even if it was still walking. A Bar guest clears the drink prop immediately. |
+| Wave paused | Tourists, queues and bubbles freeze in place. |
+| Restored active wave or reopened island | The boat docks without replaying the arrival. Once presentation can resume, existing services are seated or hidden directly and waiting representatives appear in their queue positions. Only future scheduled visitors disembark. |
+| Wave complete, then results claimed | Departures can finish behind the result view. Claiming the result clears any remaining visuals. |
 
-Occupants per building are capped by what the art can show:
+The spawner reads FIFO waiting IDs and occupied service IDs from a read-only wave
+snapshot. A visual is bound to at most one live need. Exact completion notifications
+release the corresponding view, while snapshots reconcile progress across late frames,
+pauses and reloads. The NPCs do not own service progress, and no new data is stored in saves.
 
-| Building | Cap |
+| Building | Physical presentation |
 | --- | --- |
-| Beach Bar | Stools for its level |
-| Restaurant | Dining seats for its level |
-| Pool | Loungers for its level |
-| Reception, Bungalows | `hiddenOccupantLimit` (2): guests are hidden inside |
+| Reception and Bungalows | Enter and disappear inside. The cap for hidden representatives is two per building. |
+| Restaurant | Uses existing stairs, table positions and dining visuals. |
+| Beach Bar | Uses the existing stools, excluding the cat's reserved stool. Only a seated representative of an active Drink service holds a drink. |
+| Pool | Uses the existing 3/5/7 lounger layouts for represented Relax services. |
 
-`synchronizedTouristLimit` (12) caps the fallback presentation used by configurations
-without scripted guest counts. Scripted waves reuse pooled figures and limit total pier
-arrivals to the configured count. Pause freezes the schedule, and restoring an active
-wave resumes the schedule from its checkpoint.
+The island marker displays the **gameplay** occupied-seat count and capacity, even
+when artwork or the visitor budget can show fewer figures. The fallback for waves
+without a scripted visitor count still uses the configured presentation limit of 12.
 
 ## Dissatisfied departures
 
@@ -59,8 +61,8 @@ told the pose each time it changes: `Idle`, `Walking`, `Seated` (bar stool) or `
 
 1. Start a wave. No tourists appear until the boat docks. Then guests walk from the pier to
    buildings as service starts.
-2. With the debug HUD or the Tablet open, compare each building's in-service count with its
-   visible guests: stools at the bar, diners at the restaurant, loungers at the pool.
+2. With the debug HUD or the Tablet open, compare the authoritative occupancy count with the bounded representatives at the
+   Bar, Restaurant and Pool. Every visibly settled representative must back a live service.
 3. Leave a building unstaffed. A queue forms, and as guests are admitted they step from the
    queue into the building.
 4. Open the pause menu, and also send the app to the background on Android: everything freezes.

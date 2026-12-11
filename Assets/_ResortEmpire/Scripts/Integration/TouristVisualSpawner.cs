@@ -67,9 +67,10 @@ namespace ResortEmpire.Gameplay.Integration
             public BuildingId AssignedBuilding;
             /// <summary>Walking back to the pier; no longer counts as a building occupant.</summary>
             public bool Leaving;
-            /// <summary>The service ended before the guest arrived: visit briefly, then leave.</summary>
-            public bool ReleaseOnArrival;
-            public float AssignedAt;
+            // A positive need ID binds this visual to one real waiting or active service unit.
+            public long NeedUnitId;
+            // Scheduled visitors can be on the gangway before a real service or queue slot is available.
+            public bool Disembarking;
             public TouristPose? Pose;
             /// <summary>Stays invisible during its start delay, so staggered departures appear one by one.</summary>
             public bool HiddenUntilStart;
@@ -523,7 +524,7 @@ namespace ResortEmpire.Gameplay.Integration
                 if (nextState == GamePhase.WAVE_INCOMING)
                     observedWaveStart = true;
                 else if (previousState == GamePhase.WAVE_PAUSED && nextState == GamePhase.WAVE_ACTIVE
-                    && !observedWaveStart && scriptedWaveId == 0)
+                    && !observedWaveStart && representedWaveId == 0)
                     restoredArrivalElapsed = gameplayFacade?.CurrentWaveSnapshot?.ArrivalElapsed;
                 SynchronizePresentation(nextState);
                 return;
@@ -1016,10 +1017,11 @@ namespace ResortEmpire.Gameplay.Integration
             touristRoutines.Clear();
             presentingWave = false;
             observedWaveStart = false;
-            scriptedWaveId = 0;
+            representedWaveId = 0;
+            representedProfile = null;
             restoredArrivalElapsed = null;
             fallbackQueueRoutes.Clear();
-            occupancyDirector.Reset();
+            representedNeeds.Clear();
         }
 
         private void AnimateTourists()
@@ -1067,11 +1069,12 @@ namespace ResortEmpire.Gameplay.Integration
                 }
 
                 var seatedAtBar = routine.AtDestination && routine.BarSeatIndex >= 0 && !routine.WaitingForBarSeat;
-                routine.ActivityView?.AdvanceDrink(seatedAtBar, deltaTime, routine.BarSeatIndex * 0.6f);
+                routine.ActivityView?.AdvanceDrink(seatedAtBar && (!routine.Synchronized || routine.NeedUnitId != 0),
+                    deltaTime, routine.BarSeatIndex * 0.6f);
 
                 if (routine.AtDestination)
                 {
-                    if (routine.WaitingForService)
+                    if (routine.WaitingForService || routine.Disembarking)
                         continue;
 
                     if (routine.Activity == TouristActivity.SitAtDestination
@@ -1476,7 +1479,7 @@ namespace ResortEmpire.Gameplay.Integration
         {
             routine.AtDestination = true;
             routine.TalkingAnimationTime = 0f;
-            if (routine.WaitingForService)
+            if (routine.WaitingForService || routine.Disembarking)
             {
                 SetPose(routine, TouristPose.Idle);
                 return;
@@ -1494,7 +1497,7 @@ namespace ResortEmpire.Gameplay.Integration
             }
 
             routine.DwellRemaining = routine.Synchronized
-                ? GetSynchronizedDwell(routine)
+                ? float.PositiveInfinity
                 : routine.Activity == TouristActivity.SitAtDestination
                     ? seatedDwellSeconds
                     : insideDwellSeconds;
@@ -1520,6 +1523,12 @@ namespace ResortEmpire.Gameplay.Integration
             {
                 if (routine.BarSeatIndex < 0)
                 {
+                    if (routine.Synchronized)
+                    {
+                        BeginLeaving(routine);
+                        return;
+                    }
+
                     SetPose(routine, TouristPose.Idle);
                     routine.WaitingForBarSeat = true;
                     routine.DwellRemaining = 0f;
@@ -1531,7 +1540,10 @@ namespace ResortEmpire.Gameplay.Integration
             else if (routine.Activity == TouristActivity.RelaxInPool)
             {
                 var seated = TryPlaceAtPoolSeat(routine);
-                routine.DwellRemaining = !seated ? 0f : routine.Synchronized ? routine.DwellRemaining : poolDwellSeconds;
+                if (!seated && routine.Synchronized)
+                    BeginLeaving(routine);
+                else if (!routine.Synchronized)
+                    routine.DwellRemaining = seated ? poolDwellSeconds : 0f;
             }
         }
 
