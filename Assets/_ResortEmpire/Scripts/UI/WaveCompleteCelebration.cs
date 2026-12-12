@@ -31,6 +31,7 @@ namespace ResortEmpire.UI
 
         private ConfettiPiece[] pieces;
         private bool played;
+        private bool playRequested;
 
         private void OnEnable()
         {
@@ -44,14 +45,24 @@ namespace ResortEmpire.UI
                 ResizeConfetti();
                 StartCoroutine(Drift());
             }
+
+            if (playRequested) BeginPlay();
         }
 
         private void OnRectTransformDimensionsChange() => ResizeConfetti();
 
         public void Play()
         {
-            if (!Application.isPlaying || !isActiveAndEnabled || played || Rating == null || Rating.Stars == null)
+            if (!Application.isPlaying || played || Rating == null || Rating.Stars == null)
                 return;
+
+            playRequested = true;
+            if (isActiveAndEnabled) BeginPlay();
+        }
+
+        private void BeginPlay()
+        {
+            if (played || !playRequested || !isActiveAndEnabled) return;
 
             played = true;
             Rating.SetDisplayedStars(0);
@@ -62,6 +73,7 @@ namespace ResortEmpire.UI
         {
             StopAllCoroutines();
             played = false;
+            playRequested = false;
             if (Rating != null && Rating.Stars != null)
             {
                 foreach (var star in Rating.Stars)
