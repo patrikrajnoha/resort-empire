@@ -4,7 +4,7 @@ using UnityEngine.UI;
 
 namespace ResortEmpire.UI
 {
-    /// <summary>Plays the star pulse and keeps confetti falling while results are visible.</summary>
+    /// <summary>Reveals earned stars one at a time and keeps confetti falling while results are visible.</summary>
     public sealed class WaveCompleteCelebration : MonoBehaviour
     {
         public StarRatingView Rating;
@@ -36,23 +36,17 @@ namespace ResortEmpire.UI
         {
             if (!Application.isPlaying) return;
 
+            if (Rating != null) Rating.SetDisplayedStars(0);
+
             if (ConfettiLayer != null)
             {
                 BuildConfetti();
                 ResizeConfetti();
                 StartCoroutine(Drift());
             }
-
-            StartCoroutine(PlayAfterLayout());
         }
 
         private void OnRectTransformDimensionsChange() => ResizeConfetti();
-
-        private IEnumerator PlayAfterLayout()
-        {
-            yield return null;
-            Play();
-        }
 
         public void Play()
         {
@@ -60,7 +54,8 @@ namespace ResortEmpire.UI
                 return;
 
             played = true;
-            StartCoroutine(Pulse());
+            Rating.SetDisplayedStars(0);
+            StartCoroutine(RevealStars());
         }
 
         private void OnDisable()
@@ -71,31 +66,34 @@ namespace ResortEmpire.UI
             {
                 foreach (var star in Rating.Stars)
                     if (star != null) star.rectTransform.localScale = Vector3.one;
+                Rating.ClearDisplayedStars();
             }
         }
 
-        private IEnumerator Pulse()
+        private IEnumerator RevealStars()
         {
-            const float beat = .06f;
-            const float duration = .24f;
+            const float initialDelay = .30f;
+            const float interval = .28f;
+            const float pulseDuration = .24f;
             var count = Mathf.Min(Rating.Rating, Rating.Stars.Length);
-            var end = (count - 1) * beat + duration;
-            for (float elapsed = 0f; elapsed < end; elapsed += Time.unscaledDeltaTime)
+            yield return new WaitForSecondsRealtime(initialDelay);
+            for (var index = 0; index < count; index++)
             {
-                for (var index = 0; index < count; index++)
+                Rating.SetDisplayedStars(index + 1);
+                var star = Rating.Stars[index];
+                if (star != null)
                 {
-                    var star = Rating.Stars[index];
-                    if (star == null) continue;
-                    var progress = Mathf.Clamp01((elapsed - index * beat) / duration);
-                    var scale = 1f + Mathf.Sin(progress * Mathf.PI) * .08f;
-                    star.rectTransform.localScale = Vector3.one * scale;
+                    for (var elapsed = 0f; elapsed < pulseDuration; elapsed += Time.unscaledDeltaTime)
+                    {
+                        var progress = Mathf.Clamp01(elapsed / pulseDuration);
+                        star.rectTransform.localScale = Vector3.one * (1f + Mathf.Sin(progress * Mathf.PI) * .18f);
+                        yield return null;
+                    }
+                    star.rectTransform.localScale = Vector3.one;
                 }
-
-                yield return null;
+                if (index < count - 1)
+                    yield return new WaitForSecondsRealtime(star == null ? interval : interval - pulseDuration);
             }
-
-            foreach (var star in Rating.Stars)
-                if (star != null) star.rectTransform.localScale = Vector3.one;
         }
 
         private void BuildConfetti()
