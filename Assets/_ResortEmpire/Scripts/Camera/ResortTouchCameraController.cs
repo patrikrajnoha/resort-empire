@@ -113,6 +113,10 @@ namespace ResortEmpire
         private float cameraShotDuration;
         private bool subscribed;
 
+        internal float OrthographicZoomFraction => targetCamera != null && targetCamera.orthographic
+            ? Mathf.InverseLerp(minOrthographicSize, maxOrthographicSize, targetCamera.orthographicSize)
+            : 0f;
+
         private void Awake()
         {
             targetCamera = GetComponent<Camera>();
