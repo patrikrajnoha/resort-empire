@@ -99,7 +99,7 @@ namespace ResortEmpire.UI
             SetText(description, affordable ? "More seats shorten the queue!" :
                 "Need " + ResortUiText.Number(cost - gameplay.Resources.Coins) + " more Coins to upgrade.");
             SetText(capacityLabel, ResortUiText.NeedName(building.NeedType) + " Capacity");
-            SetText(capacityValue, building.Capacity + " -> <color=#087E68>" + building.NextCapacity.Value + "</color>");
+            SetText(capacityValue, building.Capacity + " -> <color=#0BAF75>" + building.NextCapacity.Value + "</color>");
             SetText(costValue, ResortUiText.Number(cost));
             if (costValue != null) costValue.color = affordable ? affordableCost : unaffordableCost;
             if (upgradeButton != null) upgradeButton.interactable = affordable;
