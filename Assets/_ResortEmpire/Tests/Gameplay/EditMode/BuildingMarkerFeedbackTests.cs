@@ -52,7 +52,7 @@ namespace ResortEmpire.Gameplay.Tests
             game.WorkerAssignmentChanged += change => Call(home, "HandleWorkerAssignmentChanged", change);
             Call(home, "RefreshBuildingIndicators");
             badge = (RectTransform)marker.transform.Find("Worker Badge Footprint/Worker Badge");
-            workers = badge.GetComponentInChildren<TextMeshProUGUI>();
+            workers = badge.GetComponentInChildren<TextMeshProUGUI>(true);
         }
 
         [TearDown]
@@ -93,7 +93,7 @@ namespace ResortEmpire.Gameplay.Tests
         }
 
         [Test]
-        public void FullSeatsWithoutAQueueStaySteadyAndRecoveryStopsWarningImmediately()
+        public void BottleneckPulsesOnlyTheMarkerFaceAndRecoveryRestoresItsScale()
         {
             Assert.That(game.TryReassignWorker(BuildingId.Reception, BuildingId.BeachBar).Succeeded, Is.True);
             Assert.That(game.TryStartWave().Succeeded, Is.True);
@@ -102,9 +102,18 @@ namespace ResortEmpire.Gameplay.Tests
             Sample(tracker, 3, 0, true, 0);
             Assert.That(occupancy.text, Is.EqualTo("3/3"));
             Assert.That(Status(), Is.EqualTo("Full"));
-            var rim = marker.GetComponent<Outline>();
+            var face = (RectTransform)marker.transform.Find("Building Marker Face");
+            Assert.That(face, Is.Not.Null);
+            Assert.That(marker.targetGraphic.transform, Is.SameAs(face));
+            var rim = face.GetComponent<Outline>();
             var steady = rim.effectColor;
+            var faceCenter = face.position;
+            var markerScale = marker.transform.localScale;
+            var markerPosition = ((RectTransform)marker.transform).anchoredPosition;
+            var labelScale = occupancy.transform.lossyScale;
+            var labelPosition = occupancy.transform.position;
             Tick(.5f);
+            Assert.That(face.localScale, Is.EqualTo(Vector3.one));
             Assert.That(rim.effectColor, Is.EqualTo(steady));
 
             Assert.That(game.TryReassignWorker(BuildingId.BeachBar, BuildingId.Reception).Succeeded, Is.True);
@@ -113,15 +122,34 @@ namespace ResortEmpire.Gameplay.Tests
             Sample(tracker, 3, 6, false, 6);
             Assert.That(Status(), Is.EqualTo("Bottleneck"));
             var warning = rim.effectColor;
+            var warningWidth = rim.effectDistance;
+            Assert.That(warning, Is.Not.EqualTo(steady));
+            Assert.That(face.localScale, Is.EqualTo(Vector3.one));
+            Tick(.25f);
+            Assert.That(face.localScale.x, Is.EqualTo(1.06f).Within(.001f));
             Tick(.5f);
-            Assert.That(rim.effectColor, Is.Not.EqualTo(warning));
+            Assert.That(face.localScale.x, Is.EqualTo(1.12f).Within(.001f));
+            Assert.That(rim.effectColor, Is.EqualTo(warning));
+            Assert.That(rim.effectDistance, Is.EqualTo(warningWidth));
+            Assert.That(face.position, Is.EqualTo(faceCenter));
+            Assert.That(marker.transform.localScale, Is.EqualTo(markerScale));
+            Assert.That(((RectTransform)marker.transform).anchoredPosition, Is.EqualTo(markerPosition));
+            Assert.That(occupancy.transform.lossyScale, Is.EqualTo(labelScale));
+            Assert.That(occupancy.transform.position, Is.EqualTo(labelPosition));
+            Tick(.75f);
+            Assert.That(face.localScale.x, Is.EqualTo(1.06f).Within(.001f));
+            Tick(1f);
+            Assert.That(face.localScale.x, Is.EqualTo(1f).Within(.001f));
+            Tick(.5f, reducedMotion: true);
+            Assert.That(face.localScale, Is.EqualTo(Vector3.one));
+            Assert.That(rim.effectColor, Is.EqualTo(warning));
 
             Assert.That(game.TryReassignWorker(BuildingId.Reception, BuildingId.BeachBar).Succeeded, Is.True);
             Sample(tracker, 3, 6, true, 7);
             Assert.That(Status(), Is.EqualTo("Recovering"));
             Assert.That(rim.effectColor, Is.EqualTo(steady));
             Tick(.5f);
-            Assert.That(rim.effectColor, Is.EqualTo(steady));
+            Assert.That(face.localScale, Is.EqualTo(Vector3.one));
         }
 
         [Test]
@@ -152,10 +180,10 @@ namespace ResortEmpire.Gameplay.Tests
             Call(home, "RefreshBuildingIndicators");
         }
 
-        private void Tick(float offset)
+        private void Tick(float offset, bool reducedMotion = false)
         {
             home.GetType().GetMethod("AnimateBuildingIndicator", BindingFlags.Static | BindingFlags.NonPublic)
-                .Invoke(null, new object[] { Indicator(), Time.unscaledTime + offset, false });
+                .Invoke(null, new object[] { Indicator(), Time.unscaledTime + offset, reducedMotion });
         }
 
         private object Indicator() =>

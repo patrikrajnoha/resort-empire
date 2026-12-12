@@ -94,6 +94,8 @@ namespace ResortEmpire.Gameplay.Integration
         public WaveResult CurrentWaveResult => progression?.CurrentWaveResult;
         public string PersistenceDiagnostic => progression?.PersistenceDiagnostic;
         public int CompletedWaves => progression?.ClaimedWaves ?? 0;
+        /// <summary>Changes whenever a progression runtime is bound, including same-profile reloads.</summary>
+        public int ProgressionRevision { get; private set; }
         public string ProfileId => progression?.ProfileId;
         public TutorialMilestone Tutorial => progression?.Tutorial ?? TutorialMilestone.Welcome;
         public bool TutorialTabletStarted => progression?.TutorialTabletStarted == true;
@@ -398,6 +400,7 @@ namespace ResortEmpire.Gameplay.Integration
             progressionPersistence = persistence;
             progressionConfig = config.Copy();
             progression = next;
+            ProgressionRevision++;
             gameState = next.State;
             simulationClock = next.Clock;
             nextActiveWaveAutosaveTime = simulationClock.CurrentTime + ActiveWaveAutosaveInterval;

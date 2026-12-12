@@ -2335,7 +2335,7 @@ namespace ResortEmpire.Gameplay.Tests
             Assert.That(game.Buildings.Single(item => item.BuildingId == BuildingId.BeachBar).Capacity,
                 Is.EqualTo(before.NextCapacity.Value));
             Assert.That(game.Resources.Coins, Is.EqualTo(coins - before.UpgradeCost.Value));
-            Assert.That(islandImage.sprite, Is.SameAs(next), "The upgraded artwork appears immediately.");
+            Assert.That(islandImage.sprite, Is.SameAs(current), "The previous artwork remains while smoke gathers.");
             Assert.That(GameObject.Find("Upgrade Progress"), Is.Not.Null);
             Assert.That(SceneComponent<RectTransform>("Upgrade Progress")
                 .GetComponent<Image>().sprite.name, Does.StartWith("progress-bar-container"));
@@ -2405,6 +2405,61 @@ namespace ResortEmpire.Gameplay.Tests
         }
 
         [UnityTest]
+        public IEnumerator BuildingMarkerStaysAtItsWorldAnchorUnderHudAndTablet()
+        {
+            Tap(Menu().NewGameButton);
+            yield return WaitForGameplay();
+            Assert.That(Gameplay().TryAdvanceTutorial(TutorialMilestone.Skipped).Succeeded, Is.True);
+            yield return null;
+
+            var hotel = SceneComponent<Button>("HotelButton");
+            var marker = hotel.GetComponent("WorldAnchoredUiMarker");
+            var markerType = marker.GetType();
+            var camera = (Camera)markerType.GetField("worldCamera").GetValue(marker);
+            var target = (Transform)markerType.GetField("worldTarget").GetValue(marker);
+            var worldPoint = target.position + (Vector3)markerType.GetField("worldOffset").GetValue(marker);
+            Assert.That(Vector2.Distance(Centre(hotel), camera.WorldToScreenPoint(worldPoint)), Is.LessThan(1f));
+
+            Tap(TabletButton());
+            var tablet = SceneComponent<ResortEmpire.UI.ResponsiveEdgePanel>("WaveNeedsPanel");
+            yield return WaitUntil(() => tablet.IsFullyOpen, "the forecast tablet");
+            var canvas = hotel.GetComponentInParent<Canvas>().rootCanvas;
+            var uiCamera = canvas.renderMode == RenderMode.ScreenSpaceOverlay ? null : canvas.worldCamera;
+            var tabletCentre = ScreenRect(tablet.VisibleTablet, uiCamera).center;
+            tablet.CloseImmediate();
+
+            // Pan the camera so the building projects under the tablet when it is reopened.
+            ((Behaviour)camera.GetComponent("ResortTouchCameraController")).enabled = false;
+            var depth = camera.WorldToScreenPoint(worldPoint).z;
+            camera.transform.position += worldPoint - camera.ScreenToWorldPoint(
+                new Vector3(tabletCentre.x, tabletCentre.y, depth));
+            yield return null;
+            var anchor = (Vector2)camera.WorldToScreenPoint(worldPoint);
+            Assert.That(Vector2.Distance(Centre(hotel), anchor), Is.LessThan(1f));
+
+            var start = SceneComponent<RectTransform>("StartWaveButton");
+            Assert.That(RectTransformUtility.ScreenPointToWorldPointInRectangle(start, anchor, uiCamera, out var hudPoint), Is.True);
+            start.position += hudPoint - start.TransformPoint(start.rect.center);
+            yield return null;
+            Assert.That(ScreenRect(start, uiCamera).Contains(anchor), Is.True);
+            Assert.That(Vector2.Distance(Centre(hotel), anchor), Is.LessThan(1f));
+            Assert.That(hotel.GetComponent<CanvasGroup>().alpha, Is.EqualTo(1f));
+            start.gameObject.SetActive(false);
+            yield return null;
+            Assert.That(Vector2.Distance(Centre(hotel), anchor), Is.LessThan(1f));
+
+            Tap(TabletButton());
+            yield return WaitUntil(() => tablet.IsFullyOpen, "the reopened forecast tablet");
+            Assert.That(tablet.VisibleTablet.gameObject.activeInHierarchy, Is.True);
+            Assert.That(ScreenRect(tablet.VisibleTablet, uiCamera).Contains(anchor), Is.True);
+            Assert.That(Vector2.Distance(Centre(hotel), anchor), Is.LessThan(1f));
+            Assert.That(hotel.GetComponent<CanvasGroup>().alpha, Is.EqualTo(1f));
+            tablet.CloseImmediate();
+            yield return null;
+            Assert.That(Vector2.Distance(Centre(hotel), anchor), Is.LessThan(1f));
+        }
+
+        [UnityTest]
         public IEnumerator BuildingIndicatorReflectsStaffingCapacityAndWavePhase()
         {
             Tap(Menu().NewGameButton);
@@ -2414,8 +2469,7 @@ namespace ResortEmpire.Gameplay.Tests
             var hotel = SceneComponent<Button>("HotelButton");
             var bar = SceneComponent<Button>("BarButton");
             var hotelOccupancy = hotel.GetComponentsInChildren<TextMeshProUGUI>(true).Single(label => label.name == "HotelLabel");
-            var workerFootprint = (RectTransform)hotel.transform.Find("Worker Badge Footprint");
-            var hotelBadge = (RectTransform)workerFootprint.Find("Worker Badge");
+            var hotelBadge = (RectTransform)hotel.transform.Find("Worker Badge Footprint/Worker Badge");
             var hotelWorkers = hotelBadge.GetComponentInChildren<TextMeshProUGUI>(true);
             var barWorkers = bar.GetComponentsInChildren<TextMeshProUGUI>(true).Single(label => label.name == "Building Worker Count");
             Assert.That(hotelBadge.GetComponent<Image>().sprite, Is.SameAs(((Image)hotel.targetGraphic).sprite));
@@ -2423,23 +2477,19 @@ namespace ResortEmpire.Gameplay.Tests
             Assert.That(hotelWorkers.text, Is.EqualTo("1"));
             Assert.That(barWorkers.text, Is.EqualTo("0"));
             Assert.That(hotel.transform.parent.GetSiblingIndex(), Is.Zero, "The marker group should draw before the HUD.");
-            Assert.That(hotelBadge.gameObject.activeInHierarchy, Is.True);
+            Assert.That(hotelBadge.gameObject.activeInHierarchy, Is.False, "Overview shows occupancy only.");
+            Assert.That(hotelOccupancy.isActiveAndEnabled, Is.True);
 
             var camera = Camera.main;
             var cameraController = camera.GetComponent("ResortTouchCameraController");
             var zoom = cameraController.GetType().GetMethod("ZoomAroundScreenPoint");
             var center = new Vector2(Screen.width * .5f, Screen.height * .5f);
             zoom.Invoke(cameraController, new object[] { 2.5f, center });
-            yield return null;
-            var canvas = hotel.GetComponentInParent<Canvas>();
-            var uiCamera = canvas.renderMode == RenderMode.ScreenSpaceOverlay ? null : canvas.worldCamera;
-            Assert.That(hotelBadge.gameObject.activeInHierarchy, Is.True, "Both readings remain present at close zoom.");
+            yield return WaitUntil(() => hotelBadge.gameObject.activeInHierarchy, "the worker badge to appear at close zoom");
+            Assert.That(hotelOccupancy.isActiveAndEnabled, Is.True);
             zoom.Invoke(cameraController, new object[] { .35f, center });
-            yield return null;
-            var startButton = SceneComponent<Button>("StartWaveButton");
-            var startBounds = ScreenRect((RectTransform)startButton.transform, uiCamera);
-            Assert.That(ScreenRect((RectTransform)hotel.transform, uiCamera).Overlaps(startBounds), Is.False);
-            Assert.That(ScreenRect(workerFootprint, uiCamera).Overlaps(startBounds), Is.False);
+            yield return WaitUntil(() => !hotelBadge.gameObject.activeInHierarchy, "the worker badge to hide at overview zoom");
+            Assert.That(hotelOccupancy.isActiveAndEnabled, Is.True);
 
             Assert.That(game.TryReassignWorker(BuildingId.Reception, BuildingId.BeachBar).Succeeded, Is.True);
             Assert.That(hotelWorkers.text, Is.EqualTo("0"));
@@ -2537,6 +2587,7 @@ namespace ResortEmpire.Gameplay.Tests
                 yield return WaitUntil(() => navigation.IsAreaUnlockOpen, "the offer after the cutscene");
                 Assert.That(camera.orthographicSize, Is.EqualTo(overviewZoom).Within(.02f));
                 Assert.That(GameObject.Find("Plot Reveal Smoke"), Is.Null);
+                Assert.That(GameObject.Find("Building Upgrade Effect"), Is.Null, "Unlocking a plot must not start purchase construction.");
                 var later = SceneComponent<Button>("LaterButton");
                 yield return WaitUntil(() => later.IsInteractable() && TopHandler(Centre(later)) == later.gameObject,
                     "the Later button after the purchase offer opens");
@@ -2587,6 +2638,13 @@ namespace ResortEmpire.Gameplay.Tests
                 "the Bungalows purchase button to accept taps");
             var bungalowArt = SceneComponent<Image>("BungalowsLockedSprite");
             var plotSprite = bungalowArt.sprite;
+            var sceneCamera = Camera.main;
+            ((Behaviour)sceneCamera.GetComponent("ResortTouchCameraController")).enabled = false;
+            sceneCamera.orthographicSize = 3f;
+            var bungalowMarker = Resources.FindObjectsOfTypeAll<Button>().Single(button =>
+                button.gameObject.scene == SceneManager.GetActiveScene() && button.name == "BungalowsButton");
+            var workerBadge = bungalowMarker.transform.Find("Worker Badge Footprint").gameObject;
+
             Tap(purchase);
             yield return null;
 
@@ -2596,15 +2654,18 @@ namespace ResortEmpire.Gameplay.Tests
             Assert.That(pool.isActiveAndEnabled, Is.True);
             Assert.That(bungalows.isActiveAndEnabled, Is.False);
             Assert.That(bungalowArt.sprite, Is.SameAs(plotSprite), "The site stays visible while construction starts.");
-            Assert.That(GameObject.Find("BungalowsButton"), Is.Null, "The occupancy badge appears with the building art.");
-            yield return WaitUntil(() => bungalowArt.sprite.name.StartsWith("bungalows-level-01"),
-                "the purchased Bungalows to finish construction");
-            var bungalowMarker = SceneComponent<Button>("BungalowsButton");
+            Assert.That(bungalowMarker.gameObject.activeInHierarchy, Is.False, "The marker follows the construction reveal.");
+            Assert.That(workerBadge.activeSelf, Is.False, "Close zoom cannot show the worker badge during construction.");
+            yield return WaitUntil(() => bungalowArt.sprite.name.StartsWith("bungalows-level-01") && bungalowMarker.isActiveAndEnabled,
+                "the purchased Bungalows and marker to finish construction");
+            Assert.That(workerBadge.activeInHierarchy, Is.True, "The worker badge returns with the marker at close zoom.");
             var markerLabels = bungalowMarker.GetComponentsInChildren<TextMeshProUGUI>(true);
             Assert.That(markerLabels.Select(label => label.text), Is.EquivalentTo(new[] { "0/3", "1" }));
             Assert.That(game.TryUpgradeBuilding(BuildingId.Bungalows).Succeeded, Is.True);
-            Assert.That(bungalowArt.sprite.name, Does.StartWith("bungalows-level-02"), "Upgrade art changes immediately.");
+            Assert.That(bungalowArt.sprite.name, Does.StartWith("bungalows-level-01"), "The previous art stays visible as the upgrade begins.");
 
+            yield return WaitUntil(() => bungalowArt.sprite.name.StartsWith("bungalows-level-02"),
+                "the Bungalows upgrade to reveal its artwork");
             Tap(MenuButton());
             yield return WaitForMainMenu();
             Tap(Menu().ContinueButton);

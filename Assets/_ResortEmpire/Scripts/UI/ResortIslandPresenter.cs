@@ -26,9 +26,11 @@ namespace ResortEmpire.UI
             public Sprite PlotSprite;
             [NonSerialized] public int ObservedLevel;
             [NonSerialized] public bool WasEligible;
+            [NonSerialized] public Sprite PendingSprite;
+            [NonSerialized] public Sprite TargetSprite;
             [NonSerialized] public bool PlotRevealPending;
             [NonSerialized] public Coroutine UpgradeEffect;
-            [NonSerialized] public Sprite ConstructionRevealSprite;
+            [NonSerialized] public bool HideMarkerUntilReveal;
             [NonSerialized] public TouristEntranceSmoke Smoke;
             [NonSerialized] public RectTransform Progress;
             [NonSerialized] public RectTransform ProgressShadow;
@@ -50,9 +52,9 @@ namespace ResortEmpire.UI
         [SerializeField] private ResponsiveEdgePanel tablet;
         internal event Action ConstructionVisibilityChanged;
 
-        internal bool IsUnderConstruction(BuildingId building) => Find(building)?.ConstructionRevealSprite != null;
+        internal bool IsUnderConstruction(BuildingId building) => Find(building)?.HideMarkerUntilReveal == true;
 
-        private string renderedProfile;
+        private int? renderedProgressionRevision;
         private ResortTouchCameraController resortCamera;
         private BuildingVisual revealingPlot;
         private Coroutine plotReveal;
@@ -61,8 +63,9 @@ namespace ResortEmpire.UI
         private const float PlotZoomInTime = .42f;
         private const float PlotSmokeTime = .95f;
         private const float PlotZoomOutTime = .48f;
-        private const float RevealTime = 1.75f;
-        private const float EffectTime = 2.2f;
+        private const float ArtworkRevealTime = .7f;
+        private const float RevealTime = 1.45f;
+        private const float EffectTime = 1.95f;
         private const float SmokeInterval = .27f;
         private const float HammerInterval = .38f;
 
@@ -93,7 +96,7 @@ namespace ResortEmpire.UI
             CancelPlotReveal();
             foreach (var visual in buildings ?? Array.Empty<BuildingVisual>())
                 StopUpgradeEffect(visual);
-            renderedProfile = null;
+            renderedProgressionRevision = null;
         }
 
         private void HandleDebugLevelChanged(int? level)
@@ -110,9 +113,9 @@ namespace ResortEmpire.UI
 
         private void Render(IReadOnlyList<BuildingStateSnapshot> states)
         {
-            var sameProfile = renderedProfile != null && renderedProfile == gameplay.ProfileId;
-            renderedProfile = gameplay.ProfileId;
-            if (!sameProfile) CancelPlotReveal();
+            var sameProgression = renderedProgressionRevision == gameplay.ProgressionRevision;
+            renderedProgressionRevision = gameplay.ProgressionRevision;
+            if (!sameProgression) CancelPlotReveal();
             var debugLevel = ResortDebugLevelOverride.CurrentLevel;
             foreach (var state in states)
             {
@@ -125,7 +128,7 @@ namespace ResortEmpire.UI
                     if (revealingPlot == visual) CancelPlotReveal();
                     visual.PlotRevealPending = false;
                 }
-                else if (!sameProfile)
+                else if (!sameProgression)
                 {
                     // A save on the unlocking wave's result still has the reveal ahead of it.
                     visual.PlotRevealPending = visual.PlotSprite != null && gameplay.CurrentWaveResult?.WaveId == state.UnlockWave;
@@ -146,39 +149,58 @@ namespace ResortEmpire.UI
                     continue;
                 }
 
-                if (sameProfile && !debugLevel.HasValue && previousLevel > 0 && state.Level > previousLevel
-                    && CanPlayBuildingEffect(visual))
+                // Commit publishes the building snapshot before its transaction. Keep the
+                // displayed art for the rest of this frame until the transaction arrives.
+                if (sameProgression && !debugLevel.HasValue && state.Level > previousLevel && CanPlayBuildingEffect(visual))
                 {
                     StopUpgradeEffect(visual);
-                    ApplySprite(visual, sprite);
-                    visual.UpgradeEffect = StartCoroutine(PlayUpgrade(visual));
+                    visual.PendingSprite = sprite;
                 }
-                else if (visual.UpgradeEffect == null || !sameProfile || debugLevel.HasValue || previousLevel != state.Level)
+                else if (!sameProgression || debugLevel.HasValue || previousLevel != state.Level)
                 {
                     StopUpgradeEffect(visual);
+                    visual.PendingSprite = null;
                     ApplySprite(visual, sprite);
                 }
+                else if (visual.UpgradeEffect == null && visual.PendingSprite == null)
+                    ApplySprite(visual, sprite);
+            }
+        }
+
+        private void LateUpdate()
+        {
+            // Non-transactional state changes (including debug/load paths) still render.
+            foreach (var visual in buildings ?? Array.Empty<BuildingVisual>())
+            {
+                if (visual.UpgradeEffect != null && tablet != null && tablet.ReducedMotion)
+                    StopUpgradeEffect(visual);
+                if (visual.PendingSprite == null) continue;
+                ApplySprite(visual, visual.PendingSprite);
+                visual.PendingSprite = null;
             }
         }
 
         private void HandleTransactionCommitted(ProgressionTransaction transaction)
         {
-            if (transaction.Kind != ProgressionTransactionKind.BuildingPurchased || !transaction.BuildingId.HasValue)
-                return;
-
+            if ((transaction.Kind != ProgressionTransactionKind.BuildingPurchased
+                 && transaction.Kind != ProgressionTransactionKind.BuildingUpgraded)
+                || !transaction.BuildingId.HasValue) return;
             var visual = Find(transaction.BuildingId.Value);
-            if (visual == null || visual.ObservedLevel != 1 || visual.PlotSprite == null || !CanPlayBuildingEffect(visual))
+            if (visual == null || visual.PendingSprite == null) return;
+            var target = visual.PendingSprite;
+            visual.PendingSprite = null;
+            if (!CanPlayBuildingEffect(visual) || ResortDebugLevelOverride.CurrentLevel.HasValue)
+            {
+                ApplySprite(visual, target);
                 return;
-            var completedSprite = SpriteFor(visual.Building, 1);
-            if (completedSprite == null) return;
-
-            // BuildingsChanged has already bound the committed state. Keep the plot art until the
-            // existing upgrade effect reaches its reveal, then show the purchased building.
-            StopUpgradeEffect(visual);
-            visual.ConstructionRevealSprite = completedSprite;
-            ApplySprite(visual, visual.PlotSprite);
+            }
+            visual.TargetSprite = target;
+            visual.HideMarkerUntilReveal = transaction.Kind == ProgressionTransactionKind.BuildingPurchased;
+            if (visual.HideMarkerUntilReveal && visual.PlotSprite != null)
+                ApplySprite(visual, visual.PlotSprite);
             visual.UpgradeEffect = StartCoroutine(PlayUpgrade(visual));
-            ConstructionVisibilityChanged?.Invoke();
+            if (visual.HideMarkerUntilReveal)
+                ConstructionVisibilityChanged?.Invoke();
         }
 
         private bool CanPlayBuildingEffect(BuildingVisual visual) =>
@@ -353,12 +375,13 @@ namespace ResortEmpire.UI
                     visual.Progress.SetAsLastSibling();
                     nextSmoke += SmokeInterval;
                 }
+                // Switch all silhouettes together after the smoke has built up.
+                if (elapsed >= ArtworkRevealTime)
+                    RevealBuildingArtwork(visual);
                 if (elapsed < RevealTime) continue;
 
                 if (!revealed)
                 {
-                    RevealConstruction(visual);
-                    visual.Smoke.Clear();
                     visual.Hammer.gameObject.SetActive(false);
                     visual.ImpactSpark.gameObject.SetActive(false);
                     visual.CompletionGlow.gameObject.SetActive(true);
@@ -366,9 +389,9 @@ namespace ResortEmpire.UI
                     revealed = true;
                 }
                 var revealProgress = Mathf.Clamp01((elapsed - RevealTime) / (EffectTime - RevealTime));
-                image.localScale = visual.RestScale * (1f + .12f * Mathf.Sin(revealProgress * Mathf.PI));
+                image.localScale = visual.RestScale * (1f + .045f * Mathf.Sin(revealProgress * Mathf.PI));
                 visual.CompletionGlow.color = new Color(1f, .82f, .36f,
-                    .82f * Mathf.Sin(revealProgress * Mathf.PI));
+                    .4f * Mathf.Sin(revealProgress * Mathf.PI));
                 visual.CompletionGlow.rectTransform.localScale = Vector3.one * Mathf.Lerp(.65f, 1.3f, revealProgress);
                 visual.CompletionGlow.transform.SetAsLastSibling();
                 if (visual.CompletionSpark.gameObject.activeSelf)
@@ -471,9 +494,16 @@ namespace ResortEmpire.UI
 
         private void StopUpgradeEffect(BuildingVisual visual)
         {
-            if (visual.UpgradeEffect == null) return;
-            StopCoroutine(visual.UpgradeEffect);
-            ClearUpgradeEffect(visual);
+            if (visual.UpgradeEffect != null)
+            {
+                StopCoroutine(visual.UpgradeEffect);
+                ClearUpgradeEffect(visual);
+            }
+            if (visual.PendingSprite != null)
+            {
+                ApplySprite(visual, visual.PendingSprite);
+                visual.PendingSprite = null;
+            }
         }
 
         private void ClearUpgradeEffect(BuildingVisual visual)
@@ -487,14 +517,16 @@ namespace ResortEmpire.UI
             visual.CompletionGlow.gameObject.SetActive(false);
             visual.CompletionSpark.gameObject.SetActive(false);
             visual.Smoke.Clear();
-            RevealConstruction(visual);
+            RevealBuildingArtwork(visual);
         }
 
-        private void RevealConstruction(BuildingVisual visual)
+        private void RevealBuildingArtwork(BuildingVisual visual)
         {
-            if (visual.ConstructionRevealSprite == null) return;
-            ApplySprite(visual, visual.ConstructionRevealSprite);
-            visual.ConstructionRevealSprite = null;
+            if (visual.TargetSprite == null) return;
+            ApplySprite(visual, visual.TargetSprite);
+            visual.TargetSprite = null;
+            if (!visual.HideMarkerUntilReveal) return;
+            visual.HideMarkerUntilReveal = false;
             ConstructionVisibilityChanged?.Invoke();
         }
 

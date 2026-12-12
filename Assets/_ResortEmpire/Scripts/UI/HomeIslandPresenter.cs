@@ -44,6 +44,7 @@ namespace ResortEmpire.UI
         [SerializeField] private Button unlockAreaButton;
         [SerializeField] private WorldAnchoredUiMarker unlockAreaMarker;
         [SerializeField] private PlotMarkerTarget[] plots;
+        [SerializeField, Min(.01f)] private float indicatorDetailsZoomSize = 4.2f;
         public UnityEvent<string> CommandFailed = new UnityEvent<string>();
         internal event Action<RectTransform, string> HudHelpRequested;
         private readonly List<(Button Button, UnityAction ShowHelp)> hudHelpBindings =
@@ -52,19 +53,17 @@ namespace ResortEmpire.UI
         private readonly Dictionary<BuildingId, BuildingIndicator> buildingIndicators = new();
         private WaveNeedsPresenter waveNeeds;
         private ResortIslandPresenter islandArt;
-        private readonly List<WorldAnchoredUiMarker> anchoredMarkers = new();
-        private readonly List<RectTransform> markerHudControls = new();
-        private readonly List<RectTransform> markerControls = new();
-        private readonly List<Rect> markerNeighbors = new();
 
         private enum MarkerStatus { Inactive, Normal, Full, Bottleneck, Recovering }
 
         private sealed class BuildingIndicator
         {
             public Button Button;
+            public WorldAnchoredUiMarker Anchor;
             public TextMeshProUGUI Label;
             public BuildingIndicatorGradient Face;
             public Outline Rim;
+            public GameObject WorkerBadgeFootprint;
             public RectTransform WorkerBadge;
             public BuildingIndicatorGradient WorkerFace;
             public TextMeshProUGUI WorkerCount;
@@ -88,8 +87,9 @@ namespace ResortEmpire.UI
         private static readonly Color32 ServiceGray = new(193, 201, 202, 255);
         private static readonly Color32 ServiceIdle = new(255, 231, 184, 255);
         private static readonly Color32 MarkerRim = new(111, 63, 31, 255);
-        private static readonly Color32 WarningDim = new(140, 37, 28, 255);
-        private static readonly Color32 WarningBright = new(224, 51, 35, 255);
+        private static readonly Color32 WarningRim = new(140, 37, 28, 255);
+        private const float WarningPulsePeriod = 1f;
+        private const float WarningPulseAmplitude = .12f;
         private bool ReduceIndicatorMotion => liveTablet != null && liveTablet.ReducedMotion;
         private BuildingSelectionController buildingSelection;
         internal const float StartWaveEntranceDuration = .42f;
@@ -343,8 +343,7 @@ namespace ResortEmpire.UI
                 {
                     plot.Button = useOriginal ? unlockAreaButton : Instantiate(unlockAreaButton, unlockAreaButton.transform.parent);
                     plot.Button.name = plot.Building + " Purchase Marker";
-                    if (TryStyleMarker(plot.Button, true, out _, out _, out _))
-                        RegisterMarker(plot.Button, null);
+                    TryStyleMarker(plot.Button, true, out _, out _, out _);
                     var marker = plot.Button.GetComponent<WorldAnchoredUiMarker>();
                     marker.Configure(plot.Plot, unlockAreaMarker.worldCamera, unlockAreaMarker.targetCanvas, unlockAreaMarker.worldOffset);
                     plot.Button.onClick.AddListener(() =>
@@ -388,9 +387,10 @@ namespace ResortEmpire.UI
                 var button = marker.GetComponent<Button>();
                 if (!TryStyleMarker(button, false, out var label, out var face, out var rim)) continue;
 
-                var bounds = LearningUi.Rect(marker, "Worker Badge Footprint");
-                LearningUi.Place(bounds, Vector2.one, Vector2.one * .5f, -8f, -8f, 60f, 60f);
-                var badge = LearningUi.Rect(bounds, "Worker Badge");
+                var footprint = LearningUi.Rect(marker, "Worker Badge Footprint");
+                LearningUi.Place(footprint, Vector2.one, Vector2.one * .5f, -8f, -8f, 60f, 60f);
+                footprint.gameObject.SetActive(false);
+                var badge = LearningUi.Rect(footprint, "Worker Badge");
                 LearningUi.Place(badge, Vector2.one * .5f, Vector2.one * .5f, 0f, 0f, 42f, 42f);
                 var badgeImage = badge.gameObject.AddComponent<Image>();
                 badgeImage.sprite = face.GetComponent<Image>().sprite;
@@ -405,10 +405,11 @@ namespace ResortEmpire.UI
 
                 buildingIndicators.Add(building, new BuildingIndicator
                 {
-                    Button = button, Label = label, Face = face, Rim = rim,
-                    WorkerBadge = badge, WorkerFace = workerFace, WorkerCount = count
+                    Button = button, Anchor = marker.GetComponent<WorldAnchoredUiMarker>(),
+                    Label = label, Face = face, Rim = rim,
+                    WorkerBadgeFootprint = footprint.gameObject, WorkerBadge = badge,
+                    WorkerFace = workerFace, WorkerCount = count
                 });
-                RegisterMarker(button, bounds);
             }
         }
 
@@ -425,11 +426,29 @@ namespace ResortEmpire.UI
             marker.SetSizeWithCurrentAnchors(RectTransform.Axis.Vertical, 78f);
             marker.parent.SetAsFirstSibling();
             ConfigureMarkerText(label, isPurchase ? 39f : 27f, 8f);
+            if (!isPurchase) face = CreateBuildingMarkerFace(button, face);
             rim = ConfigureMarkerRim(face, 2.5f);
             gradient = face.GetComponent<BuildingIndicatorGradient>();
             if (gradient == null) gradient = face.gameObject.AddComponent<BuildingIndicatorGradient>();
             SetMarkerFace(gradient, ServiceIdle);
             return true;
+        }
+
+        private static Image CreateBuildingMarkerFace(Button button, Image hitArea)
+        {
+            // Keep the hit area, occupancy label, and worker badge fixed while the face pulses.
+            var rect = LearningUi.Rect(button.transform, "Building Marker Face");
+            LearningUi.Fill(rect);
+            rect.SetAsFirstSibling();
+            var face = rect.gameObject.AddComponent<Image>();
+            face.sprite = hitArea.sprite;
+            face.type = hitArea.type;
+            face.preserveAspect = hitArea.preserveAspect;
+            face.color = hitArea.color;
+            face.raycastTarget = false;
+            hitArea.color = Color.clear;
+            button.targetGraphic = face;
+            return face;
         }
 
         private static Outline ConfigureMarkerRim(Image face, float width)
@@ -455,31 +474,19 @@ namespace ResortEmpire.UI
         private static void SetMarkerFace(BuildingIndicatorGradient gradient, Color tint) =>
             gradient.SetColors(Color.Lerp(Color.white, tint, .28f), tint);
 
-        private void RegisterMarker(Button button, RectTransform workerFootprint)
-        {
-            if (!button.TryGetComponent<WorldAnchoredUiMarker>(out var marker)) return;
-            marker.UseGroupedPlacement(workerFootprint);
-            anchoredMarkers.Add(marker);
-        }
-
         private void LateUpdate()
         {
-            markerControls.Clear();
-            if (markerHudControls.Count == 0)
-            {
-                foreach (var groupName in new[] { "Top", "Bottom" })
-                {
-                    var group = transform.Find(groupName);
-                    if (group == null) continue;
-                    foreach (Transform child in group)
-                        if (child is RectTransform control) markerHudControls.Add(control);
-                }
-            }
-            markerControls.AddRange(markerHudControls);
-            if (liveTablet?.VisibleTablet is RectTransform tablet) markerControls.Add(tablet);
-            markerNeighbors.Clear();
-            foreach (var marker in anchoredMarkers)
-                marker.PlaceInGroup(markerControls, markerNeighbors);
+            foreach (var view in buildingIndicators.Values)
+                RefreshWorkerBadgeVisibility(view);
+        }
+
+        private void RefreshWorkerBadgeVisibility(BuildingIndicator view)
+        {
+            var camera = view.Anchor != null ? view.Anchor.worldCamera : null;
+            var show = view.Button.isActiveAndEnabled && camera != null && camera.orthographic
+                && camera.orthographicSize <= indicatorDetailsZoomSize;
+            if (view.WorkerBadgeFootprint.activeSelf != show)
+                view.WorkerBadgeFootprint.SetActive(show);
         }
 
         private void RefreshBuildingIndicators()
@@ -497,11 +504,13 @@ namespace ResortEmpire.UI
                 if (!buildingIndicators.TryGetValue(building.BuildingId, out var view)) continue;
                 var visible = building.IsOwned && !(islandArt != null && islandArt.IsUnderConstruction(building.BuildingId));
                 view.Button.gameObject.SetActive(visible);
+                RefreshWorkerBadgeVisibility(view);
                 if (!visible)
                 {
                     view.HasTint = false;
                     view.WorkerPulseAt = float.NegativeInfinity;
                     view.WorkerBadge.localScale = Vector3.one;
+                    view.Face.transform.localScale = Vector3.one;
                     continue;
                 }
 
@@ -559,12 +568,20 @@ namespace ResortEmpire.UI
             SetMarkerFace(view.WorkerFace, view.Workers == 0 ? ServiceGray : view.CurrentTint);
 
             var warning = view.Status == MarkerStatus.Bottleneck;
-            var pulse = reducedMotion ? 1f : .5f + .5f * Mathf.Cos((now - view.TintChangedAt) * 2f * Mathf.PI);
-            var rim = warning ? Color.Lerp(WarningDim, WarningBright, pulse) : (Color)MarkerRim;
-            var width = warning ? Mathf.Lerp(3f, 5f, pulse) : 2.5f;
+            Color rim = warning ? WarningRim : MarkerRim;
+            var width = warning ? 3f : 2.5f;
             if (view.Rim.effectColor != rim) view.Rim.effectColor = rim;
             var distance = new Vector2(width, -width);
             if (view.Rim.effectDistance != distance) view.Rim.effectDistance = distance;
+
+            var scale = 1f;
+            if (warning && !reducedMotion)
+            {
+                var cycle = (now - view.TintChangedAt) * (2f * Mathf.PI / WarningPulsePeriod);
+                scale += WarningPulseAmplitude * (.5f - .5f * Mathf.Cos(cycle));
+            }
+            view.Face.transform.localScale = Vector3.one * scale;
+
             var workerScale = reducedMotion ? 1f : WorkerPulseScale(now - view.WorkerPulseAt, view.WorkerPulseFrom);
             view.WorkerBadge.localScale = Vector3.one * workerScale;
         }

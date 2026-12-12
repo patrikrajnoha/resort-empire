@@ -1,19 +1,132 @@
 #if UNITY_EDITOR
 using System;
 using System.Collections;
+using System.IO;
+using System.Linq;
 using System.Reflection;
+using UnityEditor;
+using Object = UnityEngine.Object;
 using NUnit.Framework;
 using ResortEmpire.Gameplay.Integration;
 using ResortEmpire.Gameplay.Progression;
-using UnityEditor;
+using ResortEmpire.UI;
 using UnityEngine;
+using UnityEngine.SceneManagement;
 using UnityEngine.TestTools;
 using UnityEngine.UI;
-using Object = UnityEngine.Object;
 
 namespace ResortEmpire.Gameplay.Tests
 {
     public sealed class BuildingConstructionPresentationTests
+    {
+        private const BindingFlags Private = BindingFlags.Instance | BindingFlags.NonPublic;
+
+        [UnityTest]
+        public IEnumerator CommittedTransactionsDriveConstructionAndInterruptionRestoresArtwork()
+        {
+            var root = Path.Combine(Path.GetTempPath(), "resort-construction-" + Guid.NewGuid().ToString("N"));
+            using (ResortSaveLocation.Redirect(root))
+            {
+                SceneManager.LoadScene("Resort");
+                yield return null;
+                var game = UnityEngine.Object.FindAnyObjectByType<ResortGameplayBootstrap>();
+                var presenter = UnityEngine.Object.FindObjectsByType<MonoBehaviour>(FindObjectsSortMode.None)
+                    .Single(component => component.GetType().Name == "ResortIslandPresenter");
+                Assert.That(game, Is.Not.Null);
+                Assert.That(presenter, Is.Not.Null);
+                var config = game.ProgressionConfiguration;
+                var save = ResortProgressionRuntime.CreateDebugWavePreset(config, 7);
+                save.Coins = 10000;
+                var persistence = new JsonFileProgressionPersistence(Path.Combine(root, "construction.json"));
+                persistence.Save(save);
+                Assert.That(game.TryReloadProgression(persistence), Is.True);
+                yield return null;
+                Assert.That(ActiveEffects(presenter), Is.Zero, "Loading eligible plots must not animate construction.");
+
+                var reception = Visual(presenter, BuildingId.Reception);
+                var images = (Image[])reception.GetType().GetField("Images").GetValue(reception);
+                var old = images[0].sprite;
+                Assert.That(game.TryUpgradeBuilding(BuildingId.Reception).Succeeded, Is.True);
+                Assert.That(ActiveEffects(presenter), Is.EqualTo(1));
+                Assert.That(images[0].sprite, Is.EqualTo(old), "Previous art remains at the start.");
+                // A second transaction interrupts the first and must leave the latest level visible.
+                Assert.That(game.TryUpgradeBuilding(BuildingId.Reception).Succeeded, Is.True);
+                Assert.That(ActiveEffects(presenter), Is.EqualTo(1));
+                presenter.enabled = false;
+                var sprites = (Sprite[])reception.GetType().GetField("LevelSprites").GetValue(reception);
+                Assert.That(images.All(image => image == null || image.sprite == sprites[2]), Is.True);
+                presenter.enabled = true;
+                Assert.That(ActiveEffects(presenter), Is.Zero);
+                Assert.That(game.TryUpgradeBuilding(BuildingId.Reception).Succeeded, Is.False);
+                Assert.That(ActiveEffects(presenter), Is.Zero);
+
+                Assert.That(game.TryPurchaseBuilding(BuildingId.Pool).Succeeded, Is.True);
+                Assert.That(game.TryPurchaseBuilding(BuildingId.Bungalows).Succeeded, Is.True);
+                Assert.That(GameObject.Find("PoolButton"), Is.Null);
+                Assert.That(GameObject.Find("BungalowsButton"), Is.Null);
+                Assert.That(ActiveEffects(presenter), Is.EqualTo(2));
+                Assert.That(game.TryPurchaseBuilding(BuildingId.Pool).Succeeded, Is.False);
+                Assert.That(ActiveEffects(presenter), Is.EqualTo(2));
+                presenter.enabled = false;
+                AssertPurchasedArtAndMarker(presenter, BuildingId.Pool, "PoolButton");
+                AssertPurchasedArtAndMarker(presenter, BuildingId.Bungalows, "BungalowsButton");
+                presenter.enabled = true;
+                Assert.That(ActiveEffects(presenter), Is.Zero);
+
+                // Reopen the same profile while the purchase is still animating.
+                persistence.Save(save);
+                Assert.That(game.TryReloadProgression(persistence), Is.True);
+                Assert.That(game.TryPurchaseBuilding(BuildingId.Pool).Succeeded, Is.True);
+                Assert.That(GameObject.Find("PoolButton"), Is.Null);
+                Assert.That(game.TryReloadProgression(persistence), Is.True);
+                Assert.That(ActiveEffects(presenter), Is.Zero, "Loading purchased buildings must not animate.");
+                AssertPurchasedArtAndMarker(presenter, BuildingId.Pool, "PoolButton");
+
+                var tablet = (ResponsiveEdgePanel)presenter.GetType().GetField("tablet", Private).GetValue(presenter);
+                Assert.That(tablet, Is.Not.Null);
+                Assert.That(game.TryPurchaseBuilding(BuildingId.Bungalows).Succeeded, Is.True);
+                Assert.That(GameObject.Find("BungalowsButton"), Is.Null);
+                typeof(ResponsiveEdgePanel).GetField("reducedMotion", Private).SetValue(tablet, true);
+                yield return null;
+                yield return null;
+                Assert.That(ActiveEffects(presenter), Is.Zero);
+                AssertPurchasedArtAndMarker(presenter, BuildingId.Bungalows, "BungalowsButton");
+
+                persistence.Save(save);
+                Assert.That(game.TryReloadProgression(persistence), Is.True);
+                Assert.That(game.TryPurchaseBuilding(BuildingId.Bungalows).Succeeded, Is.True);
+                Assert.That(ActiveEffects(presenter), Is.Zero);
+                AssertPurchasedArtAndMarker(presenter, BuildingId.Bungalows, "BungalowsButton");
+                Assert.That(game.TryUpgradeBuilding(BuildingId.Restaurant).Succeeded, Is.True);
+                Assert.That(ActiveEffects(presenter), Is.Zero);
+                var restaurant = Visual(presenter, BuildingId.Restaurant);
+                var restaurantImages = (Image[])restaurant.GetType().GetField("Images").GetValue(restaurant);
+                var restaurantSprites = (Sprite[])restaurant.GetType().GetField("LevelSprites").GetValue(restaurant);
+                Assert.That(restaurantImages.All(image => image == null || image.sprite == restaurantSprites[1]), Is.True);
+                typeof(ResponsiveEdgePanel).GetField("reducedMotion", Private).SetValue(tablet, false);
+                SceneManager.LoadScene("MainMenu");
+                yield return null;
+            }
+        }
+
+        private static void AssertPurchasedArtAndMarker(MonoBehaviour presenter, BuildingId id, string marker)
+        {
+            var visual = Visual(presenter, id);
+            var images = (Image[])visual.GetType().GetField("Images").GetValue(visual);
+            var sprites = (Sprite[])visual.GetType().GetField("LevelSprites").GetValue(visual);
+            Assert.That(images.All(image => image == null || image.sprite == sprites[0]), Is.True, id.ToString());
+            Assert.That(GameObject.Find(marker), Is.Not.Null);
+        }
+
+        private static object[] Visuals(MonoBehaviour presenter) =>
+            ((Array)presenter.GetType().GetField("buildings", Private).GetValue(presenter)).Cast<object>().ToArray();
+        private static object Visual(MonoBehaviour presenter, BuildingId id) =>
+            Visuals(presenter).Single(v => (BuildingId)v.GetType().GetField("Building").GetValue(v) == id);
+        private static int ActiveEffects(MonoBehaviour presenter) =>
+            Visuals(presenter).Count(v => v.GetType().GetField("UpgradeEffect").GetValue(v) != null);
+    }
+
+    public sealed class BuildingConstructionFixtureTests
     {
         private const BindingFlags Instance = BindingFlags.Instance | BindingFlags.NonPublic;
         private GameObject root;
@@ -81,10 +194,11 @@ namespace ResortEmpire.Gameplay.Tests
             Assert.That(bungalows.sprite, Is.SameAs(levelOne));
 
             Assert.That(game.TryUpgradeBuilding(BuildingId.Reception).Succeeded, Is.True);
-            Assert.That(reception.sprite, Is.SameAs(levelTwo));
+            Assert.That(reception.sprite, Is.SameAs(levelOne), "Previous art stays visible while smoke gathers.");
             Assert.That(HammerActive(reception), Is.True);
             yield return new WaitForSecondsRealtime(2.4f);
             Assert.That(HammerActive(reception), Is.False);
+            Assert.That(reception.sprite, Is.SameAs(levelTwo));
             Assert.That(reception.rectTransform.localScale, Is.EqualTo(Vector3.one));
         }
 
