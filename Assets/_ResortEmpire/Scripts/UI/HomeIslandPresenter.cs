@@ -67,6 +67,12 @@ namespace ResortEmpire.UI
             public RectTransform WorkerBadge;
             public BuildingIndicatorGradient WorkerFace;
             public TextMeshProUGUI WorkerCount;
+            public RectTransform WorkerFeedback;
+            public CanvasGroup WorkerFeedbackCanvas;
+            public TextMeshProUGUI WorkerFeedbackText;
+            public bool WorkerFeedbackPending;
+            public bool WorkerFeedbackAdded;
+            public float WorkerFeedbackAt = float.NegativeInfinity;
             public int Workers = -1;
             public int Occupied = -1;
             public int Capacity = -1;
@@ -90,6 +96,7 @@ namespace ResortEmpire.UI
         private static readonly Color32 WarningRim = new(140, 37, 28, 255);
         private const float WarningPulsePeriod = 1f;
         private const float WarningPulseAmplitude = .12f;
+        private const float WorkerFeedbackDuration = .75f;
         private bool ReduceIndicatorMotion => liveTablet != null && liveTablet.ReducedMotion;
         private BuildingSelectionController buildingSelection;
         internal const float StartWaveEntranceDuration = .42f;
@@ -229,9 +236,31 @@ namespace ResortEmpire.UI
         private void HandleWorkerAssignmentChanged(WorkerAssignmentChange change)
         {
             RefreshBuildingIndicators();
-            if (ReduceIndicatorMotion || !buildingIndicators.TryGetValue(change.DestinationBuildingId, out var view)) return;
-            view.WorkerPulseFrom = view.WorkerBadge.localScale.x;
-            view.WorkerPulseAt = Time.unscaledTime;
+            if (buildingIndicators.TryGetValue(change.SourceBuildingId, out var source))
+                QueueWorkerFeedback(source, false);
+            if (!buildingIndicators.TryGetValue(change.DestinationBuildingId, out var destination)) return;
+            QueueWorkerFeedback(destination, true);
+            if (ReduceIndicatorMotion) return;
+            destination.WorkerPulseFrom = destination.WorkerBadge.localScale.x;
+            destination.WorkerPulseAt = Time.unscaledTime;
+        }
+
+        private void QueueWorkerFeedback(BuildingIndicator view, bool added)
+        {
+            view.WorkerFeedbackAdded = added;
+            view.WorkerFeedbackPending = navigation != null && navigation.IsWorkerAllocationOpen;
+            if (view.WorkerFeedbackPending) view.WorkerFeedback.gameObject.SetActive(false);
+            else StartWorkerFeedback(view, Time.unscaledTime, ReduceIndicatorMotion);
+        }
+
+        private static void StartWorkerFeedback(BuildingIndicator view, float now, bool reducedMotion)
+        {
+            view.WorkerFeedbackPending = false;
+            view.WorkerFeedbackAt = now;
+            view.WorkerFeedbackText.text = view.WorkerFeedbackAdded ? "+1" : "-1";
+            view.WorkerFeedbackText.color = view.WorkerFeedbackAdded ? LearningUi.Lagoon : WarningRim;
+            view.WorkerFeedback.gameObject.SetActive(true);
+            AnimateWorkerFeedback(view, now, reducedMotion);
         }
         private void HandleWaveResultReady(WaveResult result) => Refresh();
         private void HandleBuildingInfoOpened(BuildingId _) => RefreshStartWaveVisibility();
@@ -403,12 +432,28 @@ namespace ResortEmpire.UI
                 count.fontStyle = label.fontStyle;
                 ConfigureMarkerText(count, 20f, 2f);
 
+                var feedback = LearningUi.Rect(marker, "Worker Assignment Feedback");
+                LearningUi.Place(feedback, Vector2.one * .5f, Vector2.one * .5f, 0f, 62f, 72f, 44f);
+                var feedbackCanvas = feedback.gameObject.AddComponent<CanvasGroup>();
+                feedbackCanvas.blocksRaycasts = false;
+                feedbackCanvas.interactable = false;
+                var feedbackText = LearningUi.Rect(feedback, "Worker Assignment Text").gameObject.AddComponent<TextMeshProUGUI>();
+                feedbackText.font = label.font;
+                feedbackText.fontStyle = label.fontStyle;
+                ConfigureMarkerText(feedbackText, 32f, 0f);
+                var feedbackShadow = feedbackText.gameObject.AddComponent<Shadow>();
+                feedbackShadow.effectColor = LearningUi.Cream;
+                feedbackShadow.effectDistance = new Vector2(2f, -2f);
+                feedback.gameObject.SetActive(false);
+
                 buildingIndicators.Add(building, new BuildingIndicator
                 {
                     Button = button, Anchor = marker.GetComponent<WorldAnchoredUiMarker>(),
                     Label = label, Face = face, Rim = rim,
                     WorkerBadgeFootprint = footprint.gameObject, WorkerBadge = badge,
-                    WorkerFace = workerFace, WorkerCount = count
+                    WorkerFace = workerFace, WorkerCount = count,
+                    WorkerFeedback = feedback, WorkerFeedbackCanvas = feedbackCanvas,
+                    WorkerFeedbackText = feedbackText
                 });
             }
         }
@@ -509,6 +554,9 @@ namespace ResortEmpire.UI
                 {
                     view.HasTint = false;
                     view.WorkerPulseAt = float.NegativeInfinity;
+                    view.WorkerFeedbackPending = false;
+                    view.WorkerFeedbackAt = float.NegativeInfinity;
+                    view.WorkerFeedback.gameObject.SetActive(false);
                     view.WorkerBadge.localScale = Vector3.one;
                     view.Face.transform.localScale = Vector3.one;
                     continue;
@@ -584,6 +632,22 @@ namespace ResortEmpire.UI
 
             var workerScale = reducedMotion ? 1f : WorkerPulseScale(now - view.WorkerPulseAt, view.WorkerPulseFrom);
             view.WorkerBadge.localScale = Vector3.one * workerScale;
+        }
+
+        private static void AnimateWorkerFeedback(BuildingIndicator view, float now, bool reducedMotion)
+        {
+            if (!view.WorkerFeedback.gameObject.activeSelf) return;
+            var elapsed = now - view.WorkerFeedbackAt;
+            if (elapsed >= WorkerFeedbackDuration)
+            {
+                view.WorkerFeedback.gameObject.SetActive(false);
+                return;
+            }
+            var progress = Mathf.Clamp01(elapsed / WorkerFeedbackDuration);
+            var rise = reducedMotion ? 0f : Mathf.SmoothStep(0f, 22f, progress);
+            view.WorkerFeedback.anchoredPosition = new Vector2(0f, 62f + rise);
+            view.WorkerFeedbackCanvas.alpha = Mathf.Min(1f, (1f - progress) * 2f);
+            view.WorkerFeedback.localScale = Vector3.one;
         }
 
         private static float WorkerPulseScale(float elapsed, float from)
@@ -722,8 +786,13 @@ namespace ResortEmpire.UI
             var now = Time.unscaledTime;
             var reducedMotion = ReduceIndicatorMotion;
             foreach (var view in buildingIndicators.Values)
-                if (view.HasTint && view.Button.isActiveAndEnabled)
-                    AnimateBuildingIndicator(view, now, reducedMotion);
+            {
+                if (!view.Button.isActiveAndEnabled) continue;
+                if (view.HasTint) AnimateBuildingIndicator(view, now, reducedMotion);
+                if (view.WorkerFeedbackPending && (navigation == null || !navigation.IsWorkerAllocationOpen))
+                    StartWorkerFeedback(view, now, reducedMotion);
+                AnimateWorkerFeedback(view, now, reducedMotion);
+            }
             if (gameplay != null && !gameplay.IsAwaitingWaveResume && Time.unscaledTime >= nextLiveStatusRefresh
                 && gameplay.CurrentPhase is GamePhase.WAVE_INCOMING or GamePhase.WAVE_ACTIVE or GamePhase.WAVE_RESOLVING)
             {

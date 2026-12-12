@@ -93,6 +93,52 @@ namespace ResortEmpire.Gameplay.Tests
         }
 
         [Test]
+        public void WorkerMoveShowsBothBuildingFeedbacksAndFinishesAfterTheRise()
+        {
+            var destination = marker.transform.Find("Worker Assignment Feedback") as RectTransform;
+            var source = root.transform.Find("Middle/Marker 0/Worker Assignment Feedback") as RectTransform;
+            Assert.That(destination, Is.Not.Null);
+            Assert.That(source, Is.Not.Null);
+            Assert.That(destination.gameObject.activeSelf, Is.False);
+            Assert.That(source.gameObject.activeSelf, Is.False);
+
+            Assert.That(game.TryReassignWorker(BuildingId.Reception, BuildingId.BeachBar).Succeeded, Is.True);
+            Assert.That(destination.GetComponentInChildren<TextMeshProUGUI>().text, Is.EqualTo("+1"));
+            Assert.That(source.GetComponentInChildren<TextMeshProUGUI>().text, Is.EqualTo("-1"));
+            Assert.That(destination.GetComponentsInChildren<Image>(), Is.Empty);
+            Assert.That(source.GetComponentsInChildren<Image>(), Is.Empty);
+            Assert.That(destination.gameObject.activeSelf, Is.True);
+            Assert.That(source.gameObject.activeSelf, Is.True);
+            Assert.That(destination.GetComponent<CanvasGroup>().blocksRaycasts, Is.False);
+
+            var startY = destination.anchoredPosition.y;
+            TickFeedback(.4f);
+            Assert.That(destination.anchoredPosition.y, Is.GreaterThan(startY));
+            Assert.That(destination.GetComponent<CanvasGroup>().alpha, Is.LessThan(1f));
+            TickFeedback(.8f);
+            Assert.That(destination.gameObject.activeSelf, Is.False);
+            Assert.That(source.gameObject.activeSelf, Is.False);
+        }
+
+        [Test]
+        public void WorkerMoveWaitsForAllocationWindowToClose()
+        {
+            var navigation = root.AddComponent<ResortUiStateCoordinator>();
+            var window = new GameObject("Worker allocation");
+            window.transform.SetParent(root.transform, false);
+            Set(navigation, "workerAllocationWindow", window);
+            Set(home, "navigation", navigation);
+
+            Assert.That(game.TryReassignWorker(BuildingId.Reception, BuildingId.BeachBar).Succeeded, Is.True);
+            var feedback = marker.transform.Find("Worker Assignment Feedback");
+            Assert.That(feedback.gameObject.activeSelf, Is.False);
+
+            window.SetActive(false);
+            Call(home, "Update");
+            Assert.That(feedback.gameObject.activeSelf, Is.True);
+        }
+
+        [Test]
         public void BottleneckPulsesOnlyTheMarkerFaceAndRecoveryRestoresItsScale()
         {
             Assert.That(game.TryReassignWorker(BuildingId.Reception, BuildingId.BeachBar).Succeeded, Is.True);
@@ -184,6 +230,14 @@ namespace ResortEmpire.Gameplay.Tests
         {
             home.GetType().GetMethod("AnimateBuildingIndicator", BindingFlags.Static | BindingFlags.NonPublic)
                 .Invoke(null, new object[] { Indicator(), Time.unscaledTime + offset, reducedMotion });
+        }
+
+        private void TickFeedback(float offset)
+        {
+            var indicators = (System.Collections.IDictionary)home.GetType().GetField("buildingIndicators", Instance).GetValue(home);
+            var animate = home.GetType().GetMethod("AnimateWorkerFeedback", BindingFlags.Static | BindingFlags.NonPublic);
+            foreach (var indicator in indicators.Values)
+                animate.Invoke(null, new object[] { indicator, Time.unscaledTime + offset, false });
         }
 
         private object Indicator() =>
