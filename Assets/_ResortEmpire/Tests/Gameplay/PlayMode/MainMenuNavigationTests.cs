@@ -746,16 +746,18 @@ namespace ResortEmpire.Gameplay.Tests
             Tap(TabletButton());
             yield return WaitUntil(() => tablet.IsFullyOpen, "the first QA wave tablet");
             StopAutomaticWaveAdvance(game);
-            for (var step = 0; step < 260 && !TabletShows(tablet, "COMPLETE")
+            for (var step = 0; step < 220 && !TabletShows(tablet, "COMPLETE")
                 && (game.CurrentPhase == GamePhase.WAVE_INCOMING || game.CurrentPhase == GamePhase.WAVE_ACTIVE); step++)
             {
-                game.AdvanceSimulation(1d);
+                game.AdvanceSimulation(game.CurrentWaveSnapshot.ArrivalsClosed ? 4d : 1d);
                 yield return new WaitForSecondsRealtime(0.11f);
             }
             var firstAttempt = game.CurrentWaveSnapshot;
             Assert.That(TabletShows(tablet, "COMPLETE"), Is.True,
                 $"A service finishes while the wave drains. Phase {game.CurrentPhase}, " +
-                $"served {firstAttempt.CompletedUnits}/{firstAttempt.DemandTotal}, elapsed {firstAttempt.ArrivalElapsed:0.0}s.");
+                $"served {firstAttempt.CompletedUnits}/{firstAttempt.DemandTotal}, elapsed {firstAttempt.ArrivalElapsed:0.0}s. " +
+                string.Join(", ", firstAttempt.Needs.Select(n =>
+                    $"{n.BuildingId} served {n.CompletedUnits}/{n.DemandTotal}, queued {n.WaitingQueueLength}, in service {n.ActiveServiceCount}")));
             Assert.That(game.CurrentPhase, Is.EqualTo(GamePhase.WAVE_ACTIVE));
 
             Assert.That(commands.ExecuteResult("complete_wave").Succeeded, Is.True);
