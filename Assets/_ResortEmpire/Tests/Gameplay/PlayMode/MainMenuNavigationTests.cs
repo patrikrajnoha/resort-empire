@@ -745,13 +745,17 @@ namespace ResortEmpire.Gameplay.Tests
             var tablet = SceneComponent<ResortEmpire.UI.ResponsiveEdgePanel>("WaveNeedsPanel");
             Tap(TabletButton());
             yield return WaitUntil(() => tablet.IsFullyOpen, "the first QA wave tablet");
+            StopAutomaticWaveAdvance(game);
             for (var step = 0; step < 260 && !TabletShows(tablet, "COMPLETE")
-                && game.CurrentPhase == GamePhase.WAVE_ACTIVE; step++)
+                && (game.CurrentPhase == GamePhase.WAVE_INCOMING || game.CurrentPhase == GamePhase.WAVE_ACTIVE); step++)
             {
                 game.AdvanceSimulation(1d);
                 yield return new WaitForSecondsRealtime(0.11f);
             }
-            Assert.That(TabletShows(tablet, "COMPLETE"), Is.True, "A service finishes while the wave drains.");
+            var firstAttempt = game.CurrentWaveSnapshot;
+            Assert.That(TabletShows(tablet, "COMPLETE"), Is.True,
+                $"A service finishes while the wave drains. Phase {game.CurrentPhase}, " +
+                $"served {firstAttempt.CompletedUnits}/{firstAttempt.DemandTotal}, elapsed {firstAttempt.ArrivalElapsed:0.0}s.");
             Assert.That(game.CurrentPhase, Is.EqualTo(GamePhase.WAVE_ACTIVE));
 
             Assert.That(commands.ExecuteResult("complete_wave").Succeeded, Is.True);
