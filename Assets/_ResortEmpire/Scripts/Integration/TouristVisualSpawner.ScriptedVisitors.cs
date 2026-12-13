@@ -338,7 +338,12 @@ namespace ResortEmpire.Gameplay.Integration
                         continue;
                     if (!TryAssignOnshoreRepresentative(service.NeedUnitId, seated, limit)) break;
                 }
+            }
 
+            // A waiting line at an earlier building must not take the only
+            // available representative before occupied seats are reconciled.
+            foreach (var flow in snapshot.Needs)
+            {
                 foreach (var id in flow.WaitingUnitIds)
                 {
                     // Waiting units beyond the reachable queue layout are not represented.
