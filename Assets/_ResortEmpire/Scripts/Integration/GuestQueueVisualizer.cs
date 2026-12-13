@@ -497,10 +497,11 @@ namespace ResortEmpire.Gameplay.Integration
                 view.SpawnPoints.Clear();
                 view.Route.Clear();
                 var authored = TryGetAuthoredLine(buildingId, routeBuffer);
-                if (authored && individualVisitors && !touristSpawner.CanApproachAuthoredQueueHead(routeBuffer[0]))
+                var useLandingRoute = individualVisitors && buildingId == BuildingId.BeachBar;
+                if (authored && useLandingRoute && !touristSpawner.CanApproachAuthoredQueueHead(routeBuffer[0]))
                     authored = false;
                 if (HasNeed(snapshot, buildingId) && (authored ||
-                    touristSpawner.TryGetQueueRoute(buildingId, routeBuffer, fromLandingRegion: individualVisitors)))
+                    touristSpawner.TryGetQueueRoute(buildingId, routeBuffer, fromLandingRegion: useLandingRoute)))
                 {
                     view.Route.AddRange(routeBuffer);
                     var distances = new List<float>(settings.MaxVisibleGuests);
@@ -554,7 +555,8 @@ namespace ResortEmpire.Gameplay.Integration
                 var target = Mathf.Min(snapshot.VisualGuestCount, flow.DemandTotal + rush);
                 var tail = slots.Count > 0 ? slots[slots.Count - 1]
                     : view.Route.Count > 0 ? view.Route[0] : Vector2.zero;
-                if (touristSpawner.TryGetQueueRoute(flow.BuildingId, queueExtension, fromLandingRegion: true))
+                if (touristSpawner.TryGetQueueRoute(flow.BuildingId, queueExtension,
+                    fromLandingRegion: flow.BuildingId == BuildingId.BeachBar))
                 {
                     if (slots.Count == 0)
                         tail = queueExtension[0];
