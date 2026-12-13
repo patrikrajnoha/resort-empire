@@ -10,7 +10,7 @@ namespace ResortEmpire.UI
         private const string WorkerPracticeCopy = "Tap a staffed building to move its Worker to a vacant building.";
         private const string WorkerEffectCopy = "Moving Workers changes how quickly your buildings serve guests.";
         private const string UpgradeGuideCopy =
-            "Great job completing your first wave! Double-tap a building to see how you can upgrade it.";
+            "Great job! Your first upgrade is free. Double-tap a building to open its upgrade panel.";
         private const float WorkerEffectDuration = 3f;
 
         private BuildingId? guidedWorkerSource;

@@ -5,7 +5,7 @@ namespace ResortEmpire.Gameplay.Progression
 {
     public readonly struct BuildingStateSnapshot
     {
-        internal BuildingStateSnapshot(BuildingSaveData state, ProgressionConfig config, int completedWaves)
+        internal BuildingStateSnapshot(BuildingSaveData state, ProgressionConfig config, int completedWaves, bool freeTutorialUpgrade)
         {
             BuildingId = state.BuildingId;
             Level = state.Level;
@@ -14,8 +14,10 @@ namespace ResortEmpire.Gameplay.Progression
             Capacity = config.Capacities[Math.Max(0, Level - 1)];
             ServiceDuration = config.ServiceDurations[(int)BuildingId];
             PurchaseCost = config.PurchaseCosts[(int)BuildingId];
-            UpgradeCost = Level > 0 && Level < config.Capacities.Length ? (int?)config.UpgradeCosts[Level - 1] : null;
-            NextCapacity = UpgradeCost.HasValue ? (int?)config.Capacities[Level] : null;
+            var canUpgrade = Level > 0 && Level < config.Capacities.Length;
+            IsTutorialUpgradeFree = canUpgrade && freeTutorialUpgrade;
+            RegularUpgradeCost = canUpgrade ? (int?)config.UpgradeCosts[Level - 1] : null;
+            NextCapacity = canUpgrade ? (int?)config.Capacities[Level] : null;
         }
         public BuildingId BuildingId { get; }
         public NeedType NeedType => BuildingNeedMapping.GetNeedType(BuildingId);
@@ -27,7 +29,9 @@ namespace ResortEmpire.Gameplay.Progression
         public int WorkerSlotCount => 1;
         public double ServiceDuration { get; }
         public int PurchaseCost { get; }
-        public int? UpgradeCost { get; }
+        public int? UpgradeCost => IsTutorialUpgradeFree ? 0 : RegularUpgradeCost;
+        public int? RegularUpgradeCost { get; }
+        public bool IsTutorialUpgradeFree { get; }
         public int? NextCapacity { get; }
     }
 
@@ -47,9 +51,11 @@ namespace ResortEmpire.Gameplay.Progression
             var buildings = new List<BuildingSnapshot>();
             var states = new List<BuildingStateSnapshot>();
             var completed = state.ClaimedWaves + (state.Result != null && !state.Result.Claimed ? 1 : 0);
+            var freeTutorialUpgrade = state.Phase == GamePhase.AWAITING_WAVE && state.ClaimedWaves == 1
+                && state.Tutorial == TutorialMilestone.Completed && !state.TutorialUpgradeConsumed;
             foreach (var data in state.Buildings)
             {
-                var item = new BuildingStateSnapshot(data, config, completed);
+                var item = new BuildingStateSnapshot(data, config, completed, freeTutorialUpgrade);
                 states.Add(item);
                 buildings.Add(new BuildingSnapshot(item.BuildingId, item.IsOwned, item.Capacity, item.ServiceDuration, item.WorkerSlotCount));
             }

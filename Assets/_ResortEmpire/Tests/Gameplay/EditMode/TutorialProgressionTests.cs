@@ -171,6 +171,57 @@ namespace ResortEmpire.Gameplay.Tests
         }
 
         [Test]
+        public void FailedFreeUpgradeKeepsTheOfferAndRetryCommitsItWithTheLevel()
+        {
+            var config = EconomyTestFixtures.Config();
+            var slot = new TestProgressionPersistence();
+            using (var game = new ResortProgressionRuntime(config, slot))
+            {
+                EconomyTestFixtures.FinishWaves(game, 1);
+                var coins = game.Resources.Coins;
+                var quote = game.Buildings.States[(int)BuildingId.Reception];
+                Assert.That(quote.IsTutorialUpgradeFree, Is.True);
+                Assert.That(quote.UpgradeCost, Is.Zero);
+                slot.FailWrites = true;
+                Assert.That(game.TryUpgradeBuilding(BuildingId.Reception), Is.False);
+                Assert.That(game.LastFailureWasPersistence, Is.True);
+                Assert.That(slot.Data.TutorialUpgradeConsumed, Is.False);
+                Assert.That(game.Buildings.States[(int)BuildingId.Reception].Level, Is.EqualTo(quote.Level));
+                Assert.That(game.Buildings.States[(int)BuildingId.Reception].UpgradeCost, Is.Zero);
+                Assert.That(game.Resources.Coins, Is.EqualTo(coins));
+
+                slot.FailWrites = false;
+                Assert.That(game.TryUpgradeBuilding(BuildingId.Reception), Is.True, game.LastCommandError);
+                Assert.That(slot.Data.TutorialUpgradeConsumed, Is.True);
+                Assert.That(slot.Data.Buildings[(int)BuildingId.Reception].Level, Is.EqualTo(quote.Level + 1));
+                Assert.That(game.Buildings.States[(int)BuildingId.Reception].Capacity, Is.EqualTo(quote.NextCapacity));
+                Assert.That(game.Resources.Coins, Is.EqualTo(coins));
+            }
+
+            using var restored = new ResortProgressionRuntime(config, slot);
+            Assert.That(restored.Buildings.States[(int)BuildingId.Reception].UpgradeCost, Is.EqualTo(config.UpgradeCosts[1]));
+            Assert.That(restored.Buildings.States[(int)BuildingId.Restaurant].UpgradeCost, Is.EqualTo(config.UpgradeCosts[0]));
+        }
+
+        [Test]
+        public void SkippedTutorialKeepsTheNormalUpgradePriceAfterWaveOne()
+        {
+            var config = EconomyTestFixtures.Config(1000);
+            var slot = new TestProgressionPersistence();
+            using var game = new ResortProgressionRuntime(config, slot);
+            Assert.That(game.TryAdvanceTutorial(TutorialMilestone.Skipped), Is.True);
+            EconomyTestFixtures.FinishWaves(game, 1);
+
+            var coins = game.Resources.Coins;
+            var quote = game.Buildings.States[(int)BuildingId.Reception];
+            Assert.That(quote.IsTutorialUpgradeFree, Is.False);
+            Assert.That(quote.UpgradeCost, Is.EqualTo(config.UpgradeCosts[0]));
+            Assert.That(game.TryUpgradeBuilding(BuildingId.Reception), Is.True);
+            Assert.That(game.Resources.Coins, Is.EqualTo(coins - quote.UpgradeCost.Value));
+            Assert.That(slot.Data.TutorialUpgradeConsumed, Is.False);
+        }
+
+        [Test]
         public void SkippingAnExistingActiveCheckpointRetainsItsSavedWaveAndWorkerState()
         {
             var config = EconomyTestFixtures.Config();

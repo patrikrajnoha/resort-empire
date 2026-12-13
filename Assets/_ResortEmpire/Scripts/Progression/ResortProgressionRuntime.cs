@@ -502,10 +502,12 @@ namespace ResortEmpire.Gameplay.Progression
             var building = next.Buildings[(int)id];
             if (building.Level == 0) return Reject("Purchase this building first.");
             if (building.Level >= config.Capacities.Length) return Reject("This building is already at level 3.");
-            var cost = config.UpgradeCosts[building.Level - 1];
+            var quote = Buildings.States[(int)id];
+            var cost = quote.UpgradeCost.Value;
             if (!resources.CanAffordCoins(cost)) return Reject("Not enough Coins.");
             next.Coins -= cost;
             building.Level++;
+            next.TutorialUpgradeConsumed |= quote.IsTutorialUpgradeFree;
             return true;
         }
 
