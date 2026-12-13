@@ -196,13 +196,15 @@ namespace ResortEmpire.UI
             }
 
             var state = building.Value;
-            if (state.Level != displayedLevel || state.UpgradeCost != displayedCost)
+            var price = IsInspectingLiveWave ? state.RegularUpgradeCost : state.UpgradeCost;
+            var isFree = !IsInspectingLiveWave && state.IsTutorialUpgradeFree;
+            if (state.Level != displayedLevel || price != displayedCost)
                 CancelUpgradePress();
             displayedLevel = state.Level;
-            displayedCost = state.UpgradeCost;
+            displayedCost = price;
 
-            var hasNext = state.UpgradeCost.HasValue;
-            var cost = state.UpgradeCost.GetValueOrDefault();
+            var hasNext = price.HasValue;
+            var cost = price.GetValueOrDefault();
             var missingCoins = Mathf.Max(0, cost - gameplay.Resources.Coins);
             var nextCapacity = state.NextCapacity.GetValueOrDefault(state.Capacity);
             var capacityChange = nextCapacity - state.Capacity;
@@ -232,7 +234,8 @@ namespace ResortEmpire.UI
             previewMessage.text = "Preview unavailable";
             previewMessage.gameObject.SetActive(hasNext && artwork == null);
 
-            upgradeCostText.text = hasNext ? ResortUiText.Number(cost) : string.Empty;
+            upgradeCostText.text = isFree ? "FREE" : hasNext ? ResortUiText.Number(cost) : string.Empty;
+            coinIcon.enabled = !isFree;
             upgradePrice.SetActive(hasNext);
             var available = !IsInspectingLiveWave && hasNext && missingCoins == 0 && !upgradePending && unlockAt <= 0f;
             upgradeButtonLabel.text = !hasNext ? "Fully upgraded" : missingCoins > 0 && !IsInspectingLiveWave
@@ -251,6 +254,7 @@ namespace ResortEmpire.UI
         {
             if (upgradePending || !CanOpen || !selectedBuilding.HasValue || !upgradeButton.IsInteractable()) return;
             var building = selectedBuilding.Value;
+            var spendsCoins = displayedCost.GetValueOrDefault() > 0;
             upgradePending = true;
             upgradeButton.interactable = false;
             var result = gameplay.TryUpgradeBuilding(building);
@@ -260,7 +264,7 @@ namespace ResortEmpire.UI
             feedbackUntil = Time.unscaledTime + 2.4f;
             if (result.Succeeded)
             {
-                if (motionSettings == null || !motionSettings.ReducedMotion)
+                if (spendsCoins && (motionSettings == null || !motionSettings.ReducedMotion))
                 {
                     var wallet = FindAnyObjectByType<HomeIslandPresenter>()?.CoinsIconTarget;
                     CoinSpendAnimation.Play(coinIcon, wallet, coinIcon.rectTransform);

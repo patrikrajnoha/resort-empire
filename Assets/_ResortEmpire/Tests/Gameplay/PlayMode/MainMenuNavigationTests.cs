@@ -2122,7 +2122,7 @@ namespace ResortEmpire.Gameplay.Tests
             Assert.That(game.NextWaveForecast.WaveId, Is.EqualTo(2));
             yield return WaitUntil(() => GameObject.Find("Summer Upgrade Advice") != null, "Summer's one-time building lesson");
             Assert.That(SummerLessonText("Summer Upgrade Advice"), Is.EqualTo(
-                "Great job completing your first wave! Double-tap a building to see how you can upgrade it."));
+                "Great job! Your first upgrade is free. Double-tap a building to open its upgrade panel."));
             Assert.That(game.SeenIslandTutorialTips.HasFlag(IslandTutorialTip.UpgradeLocation), Is.False);
             Assert.That(GameObject.Find("WaveComplete"), Is.Null);
             Assert.That(GameObject.Find("UpgradeSuggestionPanel"), Is.Null);
@@ -2162,7 +2162,7 @@ namespace ResortEmpire.Gameplay.Tests
         }
 
         [UnityTest]
-        public IEnumerator OpeningUpgradeDetailsWithTooFewCoinsCompletesSummerLessonAcrossReload()
+        public IEnumerator ClosingFreeUpgradeWithTooFewCoinsPreservesItAcrossReload()
         {
             var config = Economy();
             Assert.That(MainMenuSaves.TryCreateNewGame(root, 1, config, out var error), Is.True, error);
@@ -2185,16 +2185,14 @@ namespace ResortEmpire.Gameplay.Tests
             var marker = new[] { "HotelButton", "RestaurantButton", "BarButton" }[(int)target];
             Assert.That(Gameplay().Resources.Coins, Is.EqualTo(70));
             yield return DoubleTapBuildingMarker(marker);
-            Assert.That(SceneComponent<Button>("UpgradeButton").IsInteractable(), Is.False);
-            Assert.That(SceneComponent<Image>("UpgradeButton").overrideSprite.name, Does.StartWith("upgrade-disabled"));
-            Assert.That(SceneComponent<TextMeshProUGUI>("Upgrade Label").text, Is.EqualTo("Not enough coins"));
-            Assert.That(SceneComponent<TextMeshProUGUI>("Upgrade Price").color.r,
-                Is.GreaterThan(SceneComponent<TextMeshProUGUI>("Upgrade Price").color.g));
+            Assert.That(SceneComponent<Button>("UpgradeButton").IsInteractable(), Is.True);
+            Assert.That(SceneComponent<TextMeshProUGUI>("Upgrade Price").text, Is.EqualTo("FREE"));
             Assert.That(GameObject.Find("Summer Upgrade Advice"), Is.Null);
             Assert.That(slot.Load().SeenIslandTutorialTips.HasFlag(IslandTutorialTip.UpgradeLocation), Is.True);
             var tutorial = Gameplay().GetComponents<MonoBehaviour>().Single(component => component.GetType().Name == "TutorialController");
             var details = PrivateField<MonoBehaviour>(tutorial, "buildingInfo");
             Tap(details.GetComponentsInChildren<Button>().Single(button => button.name == "CancelButton"));
+            Assert.That(slot.Load().TutorialUpgradeConsumed, Is.False);
             yield return WaitUntil(() => MenuButton().IsInteractable(), "Menu after closing Building Info");
             Tap(MenuButton());
             yield return WaitForMainMenu();
@@ -2202,8 +2200,13 @@ namespace ResortEmpire.Gameplay.Tests
             yield return WaitForGameplay();
             Assert.That(GameObject.Find("Summer Upgrade Advice"), Is.Null);
             Assert.That(Gameplay().Resources.Coins, Is.EqualTo(70));
-            yield return TapStartWave();
-            Assert.That(Gameplay().CurrentPhase, Is.EqualTo(GamePhase.WAVE_INCOMING));
+            yield return DoubleTapBuildingMarker(marker);
+            Assert.That(SceneComponent<TextMeshProUGUI>("Upgrade Price").text, Is.EqualTo("FREE"));
+            using (var input = new SimulatedTouchscreen())
+                yield return Touch(input.Device, SceneComponent<Button>("UpgradeButton"));
+            Assert.That(Gameplay().Resources.Coins, Is.EqualTo(70));
+            Assert.That(slot.Load().TutorialUpgradeConsumed, Is.True);
+            Assert.That(SceneComponent<TextMeshProUGUI>("Upgrade Label").text, Is.EqualTo("Not enough coins"));
         }
 
         [UnityTest]
@@ -2324,6 +2327,7 @@ namespace ResortEmpire.Gameplay.Tests
 
             var before = game.Buildings.Single(item => item.BuildingId == BuildingId.BeachBar);
             var coins = game.Resources.Coins;
+            Assert.That(SceneComponent<TextMeshProUGUI>("Upgrade Price").text, Is.EqualTo("FREE"));
             using (var input = new SimulatedTouchscreen())
             {
                 var press = Centre(upgrade);
@@ -2343,7 +2347,8 @@ namespace ResortEmpire.Gameplay.Tests
             Assert.That(GameObject.Find("Tutorial Upgrade Hand"), Is.Null);
             Assert.That(game.Buildings.Single(item => item.BuildingId == BuildingId.BeachBar).Capacity,
                 Is.EqualTo(before.NextCapacity.Value));
-            Assert.That(game.Resources.Coins, Is.EqualTo(coins - before.UpgradeCost.Value));
+            Assert.That(game.Resources.Coins, Is.EqualTo(coins));
+            Assert.That(slot.Load().TutorialUpgradeConsumed, Is.True);
             Assert.That(islandImage.sprite, Is.SameAs(current), "The previous artwork remains while smoke gathers.");
             Assert.That(GameObject.Find("Upgrade Progress"), Is.Not.Null);
             Assert.That(SceneComponent<RectTransform>("Upgrade Progress")
@@ -2364,8 +2369,11 @@ namespace ResortEmpire.Gameplay.Tests
             Assert.That(GameObject.Find("Upgrade Completion Glow"), Is.Not.Null);
             Assert.That(SceneComponent<Image>("Next Level Sprite").sprite, Is.Not.SameAs(next));
             yield return WaitUntil(() => upgrade.IsInteractable(), "the next upgrade after feedback");
+            Assert.That(SceneComponent<TextMeshProUGUI>("Upgrade Price").text,
+                Is.EqualTo(config.UpgradeCosts[1].ToString("N0", System.Globalization.CultureInfo.InvariantCulture)));
             using (var input = new SimulatedTouchscreen())
                 yield return Touch(input.Device, upgrade);
+            Assert.That(game.Resources.Coins, Is.EqualTo(coins - config.UpgradeCosts[1]));
             Assert.That(upgrade.IsInteractable(), Is.False);
             Assert.That(SceneComponent<TextMeshProUGUI>("Upgrade Label").text, Is.EqualTo("Fully upgraded"));
             Assert.That(GameObject.Find("CapacityGainBadge"), Is.Null);
@@ -2380,6 +2388,8 @@ namespace ResortEmpire.Gameplay.Tests
             yield return WaitForGameplay();
             Assert.That(Gameplay().CompletedWaves, Is.EqualTo(1));
             Assert.That(GameObject.Find("Summer Upgrade Advice"), Is.Null);
+            Assert.That(Gameplay().Buildings.Single(item => item.BuildingId == BuildingId.Reception).UpgradeCost,
+                Is.EqualTo(config.UpgradeCosts[0]));
         }
 
         [UnityTest]

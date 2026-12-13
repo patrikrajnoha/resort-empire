@@ -24,6 +24,7 @@ namespace ResortEmpire.Gameplay.Progression
         public TutorialMilestone Tutorial;
         public bool TutorialTabletStarted;
         public bool TutorialWorkerPracticed;
+        public bool TutorialUpgradeConsumed;
         public IslandTutorialTip SeenIslandTutorialTips;
 
         public ProgressionSaveData Copy()
