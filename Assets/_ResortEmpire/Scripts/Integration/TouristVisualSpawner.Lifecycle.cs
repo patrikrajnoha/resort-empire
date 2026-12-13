@@ -170,7 +170,8 @@ namespace ResortEmpire.Gameplay.Integration
         private void RouteIndividual(TouristRoutineState routine, TouristVisitSnapshot visit, bool restoring)
         {
             var phase = visit.State.Phase;
-            if (routine.LeavingBuilding)
+            if (routine.LeavingBuilding || routine.PortalExitRouteIndex >= 0
+                && routine.RouteIndex == routine.PortalExitRouteIndex && !routine.AtDestination)
                 return;
             if ((routine.RouteReady || routine.RouteRetryRemaining > 0f)
                 && routine.VisitPhase == phase && routine.NeedUnitId == visit.NeedUnitId

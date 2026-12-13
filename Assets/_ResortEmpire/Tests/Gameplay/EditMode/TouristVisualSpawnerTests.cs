@@ -251,6 +251,30 @@ namespace ResortEmpire.Gameplay.Tests
         }
 
         [Test]
+        public void IndividualTouristWalksThroughPortalBeforeReappearing()
+        {
+            FindPrivateMethod("SetWaveVisibility", 1).Invoke(spawner, new object[] { true });
+            var routine = ((IList)GetPrivateField(spawner, "touristRoutines"))[0];
+            var entrance = new Vector2(10f, 50f);
+            var exit = new Vector2(100f, 50f);
+            SetLastLeg(routine, entrance, entrance);
+            ((IList)GetPrivateField(routine, "Route")).Add(exit);
+            ((IList)GetPrivateField(routine, "Route")).Add(exit + Vector2.right * 20f);
+            SetPrivateField(routine, "TouristId", 1);
+            SetPrivateField(routine, "PortalEntryRouteIndex", 0);
+            SetPrivateField(routine, "PortalExitRouteIndex", 1);
+            var guest = (GameObject)GetPrivateField(routine, "Tourist");
+            var step = FindPrivateMethod("MoveAlongRoutine", 2);
+            step.Invoke(spawner, new[] { routine, (object)0.1f });
+            var position = (Vector2)GetPrivateField(routine, "PathPosition");
+            Assert.That(position.x, Is.GreaterThan(entrance.x).And.LessThan(exit.x));
+            Assert.That(guest.activeSelf, Is.False);
+            step.Invoke(spawner, new[] { routine, (object)5f });
+            Assert.That(GetPrivateField(routine, "PathPosition"), Is.EqualTo(exit));
+            Assert.That(guest.activeSelf, Is.True);
+        }
+
+        [Test]
         public void TouristUsesItsWholeWalkingStepAcrossWaypointsWithoutBobbingOffThePath()
         {
             FindPrivateMethod("SetWaveVisibility", 1).Invoke(spawner, new object[] { true });

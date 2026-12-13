@@ -351,14 +351,18 @@ namespace ResortEmpire.Gameplay.Integration
 
         private bool TryAssignOnshoreRepresentative(long id, LiveNeed need, int limit)
         {
-            var returning = FindReturningVisitor(need);
-            if (returning != null)
+            SortReturningVisitors(need);
+            var mapPier = islandBase.InverseTransformPoint(touristContainer.TransformPoint(GetSpawnPointPosition()));
+            foreach (var returning in returningCandidates)
             {
+                var start = returning.PathPosition;
+                var mapStart = islandBase.InverseTransformPoint(touristContainer.TransformPoint(start));
+                if (!TryFindWalkableRoute(mapStart, mapPier, routeProbe))
+                    continue;
                 if (TryRouteOnshoreRepresentative(returning, returning.PathPosition, id, need))
                     return true;
                 // Restore the walk back to the pier.
                 BeginLeaving(returning);
-                return false;
             }
 
             if (CountActiveSynchronizedRoutines() >= scriptedVisitorsArrived
@@ -411,7 +415,7 @@ namespace ResortEmpire.Gameplay.Integration
         private readonly List<TouristRoutineState> returningCandidates = new List<TouristRoutineState>();
         private readonly List<Vector2> routeProbe = new List<Vector2>();
 
-        private TouristRoutineState FindReturningVisitor(LiveNeed need)
+        private void SortReturningVisitors(LiveNeed need)
         {
             // A line is entered through its reachable front slot.
             var target = need.IsWaiting
@@ -429,19 +433,6 @@ namespace ResortEmpire.Gameplay.Integration
 
             // Prefer someone who was not just served there, then whoever is closest.
             returningCandidates.Sort((left, right) => Score(left).CompareTo(Score(right)));
-            // Only a visitor standing on the walkable island: the bar exit and similar art positions
-            // are off the map. From there, PrepareRoutine finds the building's own route (stairs,
-            // portals), and the walk back to the pier stays available if it cannot.
-            var mapPier = islandBase.InverseTransformPoint(touristContainer.TransformPoint(GetSpawnPointPosition()));
-            foreach (var guest in returningCandidates)
-            {
-                var mapStart = islandBase.InverseTransformPoint(touristContainer.TransformPoint(guest.PathPosition));
-                if (TryFindWalkableRoute(mapStart, mapPier, routeProbe))
-                    return guest;
-            }
-
-            return null;
-
             float Score(TouristRoutineState guest) => (guest.PathPosition - target).sqrMagnitude
                 + (guest.AssignedBuilding == need.Building ? 1e8f : 0f);
         }

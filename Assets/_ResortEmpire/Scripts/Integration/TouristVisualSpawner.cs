@@ -1443,8 +1443,12 @@ namespace ResortEmpire.Gameplay.Integration
                     continue;
 
                 route.AddRange(entryRoute);
+                if (routine.TouristId != 0)
+                    route.Add(entry);
                 routine.PortalEntryRouteIndex = route.Count - 1;
                 routine.PortalExitRouteIndex = route.Count;
+                if (routine.TouristId != 0)
+                    route.Add(exit);
                 route.AddRange(destinationRoute);
                 return true;
             }
@@ -1503,6 +1507,9 @@ namespace ResortEmpire.Gameplay.Integration
             do
             {
                 targetIndex = Mathf.Clamp(routine.RouteIndex, 0, routine.Route.Count - 1);
+                if (routine.TouristId != 0 && targetIndex == routine.PortalExitRouteIndex
+                    && routine.PortalEntryRouteIndex >= 0)
+                    HideAtBuildingEntrance(routine);
                 onRestaurantStairs = routine.IsOnRestaurantStairRoute;
                 target = routine.Route[targetIndex];
                 var previous = routine.PathPosition;
@@ -1514,8 +1521,17 @@ namespace ResortEmpire.Gameplay.Integration
 
                 routine.RouteIndex++;
                 remainingDistance -= distanceToTarget;
+                if (routine.TouristId != 0 && targetIndex == routine.PortalExitRouteIndex)
+                {
+                    // Finish the interior leg at walking speed before revealing the
+                    // tourist. Moving straight to the exit looks like a new arrival.
+                    SetWalkingPosition(rectTransform, routine.PathPosition);
+                    SetTouristActive(routine.Tourist, true);
+                    break;
+                }
                 // Render a portal threshold or the end of the stairs before changing layers.
-                if (routine.RouteIndex == routine.PortalExitRouteIndex || routine.RouteIndex >= routine.Route.Count
+                if (routine.TouristId == 0 && routine.RouteIndex == routine.PortalExitRouteIndex
+                    || routine.RouteIndex >= routine.Route.Count
                     || onRestaurantStairs != routine.IsOnRestaurantStairRoute)
                     break;
             } while (remainingDistance > 0f);
@@ -1524,7 +1540,7 @@ namespace ResortEmpire.Gameplay.Integration
                 IsAtForegroundEntrance(routine, targetIndex, target),
                 IsAtBarApproach(routine, targetIndex));
             SetWalkingPosition(rectTransform, routine.PathPosition);
-            if (routine.RouteIndex == routine.PortalExitRouteIndex)
+            if (routine.TouristId == 0 && routine.RouteIndex == routine.PortalExitRouteIndex)
             {
                 HideAtBuildingEntrance(routine);
                 SetWalkingLayer(rectTransform, false);
