@@ -71,6 +71,9 @@ namespace ResortEmpire.Gameplay.Integration
             public long NeedUnitId;
             // Scheduled visitors can be on the gangway before a real service or queue slot is available.
             public bool Disembarking;
+            // Joined a line from the island (SCRUM-139), not from the boat: never a boarding.
+            public bool Onshore;
+            public float WaitingPropTime;
             public TouristPose? Pose;
             /// <summary>Stays invisible during its start delay, so staggered departures appear one by one.</summary>
             public bool HiddenUntilStart;
@@ -1069,8 +1072,14 @@ namespace ResortEmpire.Gameplay.Integration
                 }
 
                 var seatedAtBar = routine.AtDestination && routine.BarSeatIndex >= 0 && !routine.WaitingForBarSeat;
-                routine.ActivityView?.AdvanceDrink(seatedAtBar && (!routine.Synchronized || routine.NeedUnitId != 0),
-                    deltaTime, routine.BarSeatIndex * 0.6f);
+                if (routine.Synchronized && routine.WaitingForService && routine.AtDestination && routine.NeedUnitId != 0)
+                    AdvanceWaitingProp(routine, deltaTime);
+                else
+                {
+                    routine.WaitingPropTime = 0f;
+                    routine.ActivityView?.AdvanceDrink(seatedAtBar && (!routine.Synchronized || routine.NeedUnitId != 0),
+                        deltaTime, routine.BarSeatIndex * 0.6f);
+                }
 
                 if (routine.AtDestination)
                 {
@@ -1103,6 +1112,27 @@ namespace ResortEmpire.Gameplay.Integration
 
             if (synchronizeWithService)
                 RemoveFinishedSynchronizedRoutines();
+        }
+
+        // Idle, phone, idle, photo, idle: a guest waiting in a real line passes the time.
+        private const float WaitingPhoneStart = 1.2f;
+        private const float WaitingPhotoStart = WaitingPhoneStart + TouristActivityView.PhoneDuration + 1.6f;
+        private const float WaitingPropCycle = WaitingPhotoStart + TouristActivityView.PhotoDuration + 1.6f;
+
+        private static void AdvanceWaitingProp(TouristRoutineState routine, float deltaTime)
+        {
+            if (routine.ActivityView == null)
+                return;
+
+            routine.WaitingPropTime = (routine.WaitingPropTime + deltaTime) % WaitingPropCycle;
+            // Offset by the need ID so neighbours in the line do not move in unison.
+            var time = (routine.WaitingPropTime + routine.NeedUnitId % 4 * 2.1f) % WaitingPropCycle;
+            if (time >= WaitingPhoneStart && time < WaitingPhoneStart + TouristActivityView.PhoneDuration)
+                routine.ActivityView.ShowQueueProp(TouristPropActivity.CheckPhone, time - WaitingPhoneStart, 1f);
+            else if (time >= WaitingPhotoStart && time < WaitingPhotoStart + TouristActivityView.PhotoDuration)
+                routine.ActivityView.ShowQueueProp(TouristPropActivity.TakePhoto, time - WaitingPhotoStart, 1f);
+            else
+                routine.ActivityView.ShowQueueProp(TouristPropActivity.None, 0f, 1f);
         }
 
         private static bool IsPurchasedDestination(int destinationIndex)

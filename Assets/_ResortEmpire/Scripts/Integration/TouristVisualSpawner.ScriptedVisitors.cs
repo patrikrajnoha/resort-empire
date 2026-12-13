@@ -27,11 +27,13 @@ namespace ResortEmpire.Gameplay.Integration
 
         private readonly int[] arrivalsByBuilding = new int[DestinationCount];
         private readonly int[] representedServiceCounts = new int[DestinationCount];
+        private readonly int[] representableSeats = new int[DestinationCount];
         private readonly Dictionary<long, LiveNeed> representedNeeds = new Dictionary<long, LiveNeed>();
         private readonly HashSet<long> boundNeeds = new HashSet<long>();
         private readonly HashSet<long> failedRoutes = new HashSet<long>();
         private readonly Dictionary<BuildingId, List<Vector2>> fallbackQueueRoutes = new Dictionary<BuildingId, List<Vector2>>();
         private GuestQueueVisualizer queueVisualizer;
+        private WaveSnapshot latestSnapshot;
         private bool observedWaveStart;
         private double? restoredArrivalElapsed;
         private int representedWaveId;
@@ -41,6 +43,7 @@ namespace ResortEmpire.Gameplay.Integration
 
         private void ReconcileVisitors(WaveSnapshot snapshot)
         {
+            latestSnapshot = snapshot;
             var profile = gameplayBootstrap.ProfileId;
             var newWave = representedWaveId != snapshot.WaveId || representedProfile != profile;
             if (newWave)
@@ -90,6 +93,11 @@ namespace ResortEmpire.Gameplay.Integration
 
                 while (scriptedVisitorsArrived < due && TryAddRepresentative(snapshot, limit, allowDisembarkation: true))
                     scriptedVisitorsArrived++;
+
+                // Between boardings and during drain, nobody new comes off the boat, yet guests keep
+                // being admitted and the real FIFO keeps forming. Visitors already ashore take those
+                // seats and places in line, so the island matches the service counts.
+                RepresentNeedsOnshore(snapshot, limit);
             }
             else
             {
@@ -114,6 +122,11 @@ namespace ResortEmpire.Gameplay.Integration
                 if (!IsBuildingShown(destination)) continue;
 
                 var seats = GetVisualCapacity(destination);
+                // Guests hidden inside need no seat art. Follow the real seat count there, so the
+                // figure a waiting need came with can walk in when the need is admitted.
+                if (GetActivity(destination) == TouristActivity.HideInside)
+                    seats = Math.Max(seats, flow.Capacity);
+                representableSeats[(int)flow.BuildingId] = seats;
                 // Keep existing service representatives before allocating unused seats. A queue
                 // admission must not evict an active representative just because art has fewer seats.
                 foreach (var service in flow.ActiveUnits)
@@ -141,8 +154,10 @@ namespace ResortEmpire.Gameplay.Integration
 
         private bool IsAlreadyRepresentingService(long unitId)
         {
+            // Includes the figure that waited in line for this need and is now being admitted.
             foreach (var guest in touristRoutines)
-                if (guest.NeedUnitId == unitId && IsOccupant(guest))
+                if (guest.NeedUnitId == unitId && (IsOccupant(guest)
+                        || (guest.Synchronized && guest.WaitingForService && !guest.Completed && !guest.Leaving)))
                     return true;
             return false;
         }
@@ -163,7 +178,7 @@ namespace ResortEmpire.Gameplay.Integration
                 if (need.IsWaiting)
                 {
                     if ((!guest.WaitingForService || (guest.Route[guest.Route.Count - 1] - need.QueueSlot).sqrMagnitude > 1f)
-                        && !PrepareScriptedQueueRoute(guest, guest.PathPosition, need.QueueSlot))
+                        && !PrepareQueuePlace(guest, guest.PathPosition, need))
                     {
                         BeginLeaving(guest);
                         continue;
@@ -252,7 +267,7 @@ namespace ResortEmpire.Gameplay.Integration
                 }
                 else if (need.IsWaiting)
                 {
-                    prepared = PrepareScriptedQueueRoute(guest, start, need.QueueSlot, fromPier);
+                    prepared = PrepareQueuePlace(guest, start, need, fromPier);
                 }
                 else
                 {
@@ -289,7 +304,7 @@ namespace ResortEmpire.Gameplay.Integration
                 var candidate = entry.Value;
                 if (boundNeeds.Contains(entry.Key) || failedRoutes.Contains(entry.Key)) continue;
                 var index = (int)candidate.Building;
-                if (!candidate.IsWaiting && representedServiceCounts[index] >= GetVisualCapacity(ToDestinationIndex(candidate.Building)))
+                if (!candidate.IsWaiting && representedServiceCounts[index] >= representableSeats[index])
                     continue;
 
                 // Use the existing demand mix to distribute scheduled visitors. An active seat
@@ -302,6 +317,133 @@ namespace ResortEmpire.Gameplay.Integration
             }
 
             return id != 0;
+        }
+
+        /// <summary>
+        /// Gives each represented need without a figure a visitor who is already ashore: guests in
+        /// service first (up to the seats the art can show), then the line in FIFO order. Uses a
+        /// visitor walking back to the pier, or a pooled figure while fewer figures are ashore than
+        /// have boarded. Never counts as a boarding.
+        /// </summary>
+        private void RepresentNeedsOnshore(WaveSnapshot snapshot, int limit)
+        {
+            foreach (var flow in snapshot.Needs)
+            {
+                var building = (int)flow.BuildingId;
+                foreach (var service in flow.ActiveUnits)
+                {
+                    if (representedServiceCounts[building] >= representableSeats[building]) break;
+                    if (boundNeeds.Contains(service.NeedUnitId)
+                        || !representedNeeds.TryGetValue(service.NeedUnitId, out var seated) || seated.IsWaiting)
+                        continue;
+                    if (!TryAssignOnshoreRepresentative(service.NeedUnitId, seated, limit)) break;
+                }
+
+                foreach (var id in flow.WaitingUnitIds)
+                {
+                    // Waiting units beyond the reachable queue layout are not represented.
+                    if (!representedNeeds.TryGetValue(id, out var need) || !need.IsWaiting) break;
+                    if (boundNeeds.Contains(id)) continue;
+                    if (!TryAssignOnshoreRepresentative(id, need, limit)) break;
+                }
+            }
+        }
+
+        private bool TryAssignOnshoreRepresentative(long id, LiveNeed need, int limit)
+        {
+            var returning = FindReturningVisitor(need);
+            if (returning != null)
+            {
+                if (TryRouteOnshoreRepresentative(returning, returning.PathPosition, id, need))
+                    return true;
+                // Restore the walk back to the pier.
+                BeginLeaving(returning);
+                return false;
+            }
+
+            if (CountActiveSynchronizedRoutines() >= scriptedVisitorsArrived
+                || !TryAcquireTourist(out var visual, Mathf.Max(0, limit - synchronizedTouristLimit)))
+                return false;
+
+            var guest = CreateSynchronizedRoutine(visual, need.Building, representedWaveId);
+            guest.Onshore = true;
+            var landing = GetSpawnPointPosition();
+            guest.PathPosition = landing;
+            if (!TryRouteOnshoreRepresentative(guest, landing, id, need))
+            {
+                SetTouristActive(visual, false);
+                return false;
+            }
+
+            touristRoutines.Add(guest);
+            return true;
+        }
+
+        private bool TryRouteOnshoreRepresentative(TouristRoutineState guest, Vector2 start, long id, LiveNeed need)
+        {
+            guest.AssignedBuilding = need.Building;
+            guest.RoutineIndex = ToDestinationIndex(need.Building);
+            guest.NeedUnitId = id;
+            guest.WaitingForService = need.IsWaiting;
+            guest.Disembarking = false;
+            guest.Leaving = false;
+            guest.LeavingBarSeat = false;
+            guest.Completed = false;
+
+            var prepared = need.IsWaiting
+                ? PrepareQueuePlace(guest, start, need)
+                : PrepareRoutine(guest, start, 0f, start) && !guest.WaitingForBarSeat;
+            if (prepared && !guest.Leaving && !guest.Completed)
+            {
+                boundNeeds.Add(id);
+                if (!need.IsWaiting) representedServiceCounts[(int)need.Building]++;
+                arrivalsByBuilding[(int)need.Building]++;
+                return true;
+            }
+
+            ReleaseBarSeat(guest);
+            guest.NeedUnitId = 0;
+            guest.WaitingForService = false;
+            guest.PathPosition = start;
+            return false;
+        }
+
+        private readonly List<TouristRoutineState> returningCandidates = new List<TouristRoutineState>();
+        private readonly List<Vector2> routeProbe = new List<Vector2>();
+
+        private TouristRoutineState FindReturningVisitor(LiveNeed need)
+        {
+            // A line is entered through its reachable front slot.
+            var target = need.IsWaiting
+                ? (latestSnapshot != null && TryGetScriptedQueuePosition(latestSnapshot, need.Building, 0, out var front) ? front : need.QueueSlot)
+                : GetExitPosition(ToDestinationIndex(need.Building));
+            returningCandidates.Clear();
+            foreach (var guest in touristRoutines)
+            {
+                if (!guest.Synchronized || !guest.Leaving || guest.Completed || guest.DepartureFeedbackAssigned
+                    || guest.BoardingFadeRemaining > 0f || guest.HiddenUntilStart || guest.Tourist == null
+                    || !guest.Tourist.activeSelf || guest.IsOnRestaurantStairRoute)
+                    continue;
+                returningCandidates.Add(guest);
+            }
+
+            // Prefer someone who was not just served there, then whoever is closest.
+            returningCandidates.Sort((left, right) => Score(left).CompareTo(Score(right)));
+            // Only a visitor standing on the walkable island: the bar exit and similar art positions
+            // are off the map. From there, PrepareRoutine finds the building's own route (stairs,
+            // portals), and the walk back to the pier stays available if it cannot.
+            var mapPier = islandBase.InverseTransformPoint(touristContainer.TransformPoint(GetSpawnPointPosition()));
+            foreach (var guest in returningCandidates)
+            {
+                var mapStart = islandBase.InverseTransformPoint(touristContainer.TransformPoint(guest.PathPosition));
+                if (TryFindWalkableRoute(mapStart, mapPier, routeProbe))
+                    return guest;
+            }
+
+            return null;
+
+            float Score(TouristRoutineState guest) => (guest.PathPosition - target).sqrMagnitude
+                + (guest.AssignedBuilding == need.Building ? 1e8f : 0f);
         }
 
         private void StartUnassignedDeparture(TouristRoutineState guest)
@@ -333,6 +475,66 @@ namespace ResortEmpire.Gameplay.Integration
             if (distance > GuestQueueLayout.GetLength(route)) return false;
             position = GuestQueueLayout.Sample(route, distance);
             return true;
+        }
+
+        /// <summary>
+        /// Routes a visitor to its place in a real line. Authored line slots behind the front can
+        /// snap to a navigation region the island cannot reach (Beach Bar ranks 1-3), so a visitor
+        /// already standing in the line steps along it, and a newcomer walks to the reachable front
+        /// slot and then along the line to its place.
+        /// </summary>
+        private bool PrepareQueuePlace(TouristRoutineState routine, Vector2 start, LiveNeed need, bool boarding = false)
+        {
+            if (PrepareScriptedQueueRoute(routine, start, need.QueueSlot, boarding))
+                return true;
+
+            if (latestSnapshot == null || need.QueueRank < 0)
+                return false;
+
+            var line = new List<Vector2>();
+            for (var rank = 0; rank <= Math.Max(need.QueueRank, QueueSlotsChecked - 1); rank++)
+            {
+                if (!TryGetScriptedQueuePosition(latestSnapshot, need.Building, rank, out var position)) break;
+                line.Add(position);
+            }
+            if (line.Count <= need.QueueRank)
+                return false;
+
+            if (!boarding && routine.WaitingForService && routine.AssignedBuilding == need.Building
+                && IsInLine(start, line))
+            {
+                routine.Route.Clear();
+                routine.Route.Add(start);
+                routine.Route.Add(need.QueueSlot);
+                routine.RouteIndex = 0;
+                routine.StairStartIndex = 0;
+                routine.StairEndIndex = 0;
+                routine.PortalEntryRouteIndex = -1;
+                routine.PortalExitRouteIndex = -1;
+                routine.PathPosition = start;
+                routine.AtDestination = false;
+                routine.WaitingForService = true;
+                SetTouristPosition(routine);
+                SetTouristActive(routine.Tourist, true);
+                return true;
+            }
+
+            if (need.QueueRank == 0 || !PrepareScriptedQueueRoute(routine, start, line[0], boarding))
+                return false;
+            for (var rank = 1; rank <= need.QueueRank; rank++)
+                routine.Route.Add(line[rank]);
+            return true;
+        }
+
+        private const int QueueSlotsChecked = 8;
+        private const float InLineDistance = 45f;
+
+        private static bool IsInLine(Vector2 position, List<Vector2> line)
+        {
+            foreach (var slot in line)
+                if ((slot - position).sqrMagnitude <= InLineDistance * InLineDistance)
+                    return true;
+            return false;
         }
 
         private bool PrepareScriptedQueueRoute(TouristRoutineState routine, Vector2 start, Vector2 slot, bool boarding = false)

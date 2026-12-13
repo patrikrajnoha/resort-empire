@@ -16,7 +16,8 @@ slot. The schedule and NPC pool do not create or complete gameplay demand.
 | --- | --- |
 | Wave incoming, boat not docked | No tourists. |
 | A need is admitted directly | If selected for display, a visitor walks from the boat towards its service position. |
-| Guests are waiting for seats | Representatives use distinct authored queue positions in FIFO order. If a line runs out of room, the tablet still shows the full count. |
+| Guests are waiting for seats | Representatives use distinct authored queue positions in FIFO order. If a line runs out of room, the tablet still shows the full count. While they stand in line they take turns checking a phone and taking photos. |
+| A need waits or is admitted between boardings, or during drain (SCRUM-139) | A visitor already ashore takes it: one walking back to the pier, or, while fewer figures are ashore than have boarded, a figure from the pier landing. This never counts as a boarding. |
 | A represented waiting need is admitted | The same tourist follows the route from the line into service. A Worker transfer alone does not remove anyone from the line. |
 | Service finishes | Its representative releases the position and returns to the pier, even if it was still walking. A Bar guest clears the drink prop immediately. |
 | Wave paused | Tourists, queues and bubbles freeze in place. |
@@ -30,9 +31,9 @@ pauses and reloads. The NPCs do not own service progress, and no new data is sto
 
 | Building | Physical presentation |
 | --- | --- |
-| Reception and Bungalows | Enter and disappear inside. The cap for hidden representatives is two per building. |
+| Reception and Bungalows | Enter and disappear inside. Hidden representatives follow the real seat count (at least two), so a guest admitted from the line keeps their figure. |
 | Restaurant | Uses existing stairs, table positions and dining visuals. |
-| Beach Bar | Uses the existing stools, excluding the cat's reserved stool. Only a seated representative of an active Drink service holds a drink. |
+| Beach Bar | Uses the existing stools, excluding the cat's reserved stool. Only a seated representative of an active Drink service holds a drink. Line slots behind the front lie outside the walkable map: newcomers walk to the front slot and along the line, and the line steps forward slot by slot. |
 | Pool | Uses the existing 3/5/7 lounger layouts for represented Relax services. |
 
 The island marker displays the **gameplay** occupied-seat count and capacity, even
