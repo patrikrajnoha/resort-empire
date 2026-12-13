@@ -64,6 +64,19 @@ namespace ResortEmpire.Gameplay.Integration
             return navigationMap.IsWalkable(target) && navigationMap.TryFindPath(from, target, queuePathProbe);
         }
 
+        internal bool CanApproachAuthoredQueueHead(Vector2 position)
+        {
+            if (!EnsureNavigationMap("Tourist queues cannot be placed"))
+                return false;
+            var from = islandBase.InverseTransformPoint(touristContainer.TransformPoint(GetSpawnPointPosition()));
+            var target = islandBase.InverseTransformPoint(touristContainer.TransformPoint(position));
+            if (!TryFindWalkableRoute(from, target, queuePathProbe) || queuePathProbe.Count == 0)
+                return false;
+            var reached = (Vector2)touristContainer.InverseTransformPoint(
+                islandBase.TransformPoint(queuePathProbe[queuePathProbe.Count - 1]));
+            return (reached - position).sqrMagnitude <= 30f * 30f;
+        }
+
         private bool StepIndividualTourists(float deltaTime)
         {
             if (!UsesIndividualTourists)

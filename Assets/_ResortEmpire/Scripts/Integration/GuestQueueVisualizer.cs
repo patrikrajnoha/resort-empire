@@ -484,6 +484,7 @@ namespace ResortEmpire.Gameplay.Integration
             layoutWaveId = snapshot?.WaveId ?? 0;
             CollectArtShapes();
             reservedSlots.Clear();
+            var individualVisitors = touristSpawner.UsesIndividualTourists;
             foreach (var buildingId in LayoutOrder)
             {
                 if (!views.TryGetValue(buildingId, out var view))
@@ -496,7 +497,10 @@ namespace ResortEmpire.Gameplay.Integration
                 view.SpawnPoints.Clear();
                 view.Route.Clear();
                 var authored = TryGetAuthoredLine(buildingId, routeBuffer);
-                if (HasNeed(snapshot, buildingId) && (authored || touristSpawner.TryGetQueueRoute(buildingId, routeBuffer)))
+                if (authored && individualVisitors && !touristSpawner.CanApproachAuthoredQueueHead(routeBuffer[0]))
+                    authored = false;
+                if (HasNeed(snapshot, buildingId) && (authored ||
+                    touristSpawner.TryGetQueueRoute(buildingId, routeBuffer, fromLandingRegion: individualVisitors)))
                 {
                     view.Route.AddRange(routeBuffer);
                     var distances = new List<float>(settings.MaxVisibleGuests);
@@ -525,7 +529,7 @@ namespace ResortEmpire.Gameplay.Integration
                 // Guests beyond the new layout leave; the rest walk to their new places.
                 SyncLine(view, Mathf.Min(view.Line.Count, view.Slots.Count));
             }
-            if (touristSpawner.UsesIndividualTourists && snapshot != null)
+            if (individualVisitors && snapshot != null)
                 ExtendIndividualQueues(snapshot);
         }
 
@@ -550,7 +554,7 @@ namespace ResortEmpire.Gameplay.Integration
                 var target = Mathf.Min(snapshot.VisualGuestCount, flow.DemandTotal + rush);
                 var tail = slots.Count > 0 ? slots[slots.Count - 1]
                     : view.Route.Count > 0 ? view.Route[0] : Vector2.zero;
-                if (touristSpawner.TryGetQueueRoute(flow.BuildingId, queueExtension))
+                if (touristSpawner.TryGetQueueRoute(flow.BuildingId, queueExtension, fromLandingRegion: true))
                 {
                     if (slots.Count == 0)
                         tail = queueExtension[0];

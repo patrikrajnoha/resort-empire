@@ -810,7 +810,10 @@ namespace ResortEmpire.Gameplay.Integration
         /// back toward the pier, so evenly spaced positions along it never leave the island paths.
         /// This reads navigation data only and does not reserve seats or affect roaming tourists.
         /// </summary>
-        public bool TryGetQueueRoute(BuildingId buildingId, List<Vector2> route)
+        public bool TryGetQueueRoute(BuildingId buildingId, List<Vector2> route) =>
+            TryGetQueueRoute(buildingId, route, fromLandingRegion: false);
+
+        internal bool TryGetQueueRoute(BuildingId buildingId, List<Vector2> route, bool fromLandingRegion)
         {
             if (route == null)
                 throw new ArgumentNullException(nameof(route));
@@ -832,14 +835,23 @@ namespace ResortEmpire.Gameplay.Integration
             var baseAnchor = islandBase.InverseTransformPoint(touristContainer.TransformPoint(anchorPosition));
             var baseSpawn = islandBase.InverseTransformPoint(touristContainer.TransformPoint(GetSpawnPointPosition()));
             var baseRoute = new List<Vector2>();
-            if (!navigationMap.TryFindPathToNearestReachable(baseAnchor, baseSpawn, baseRoute) || baseRoute.Count == 0)
-                return false;
+            if (fromLandingRegion)
+            {
+                if (!navigationMap.TryFindPathToNearestReachableInStartRegion(baseSpawn, baseAnchor, baseRoute))
+                    return false;
+                baseRoute.Reverse();
+            }
+            else
+            {
+                if (!navigationMap.TryFindPathToNearestReachable(baseAnchor, baseSpawn, baseRoute))
+                    return false;
+                route.Add(anchorPosition);
+            }
 
-            route.Add(anchorPosition);
             for (var index = 0; index < baseRoute.Count; index++)
             {
                 Vector2 point = touristContainer.InverseTransformPoint(islandBase.TransformPoint(baseRoute[index]));
-                if (Vector2.Distance(route[route.Count - 1], point) > 0.5f)
+                if (route.Count == 0 || Vector2.Distance(route[route.Count - 1], point) > 0.5f)
                     route.Add(point);
             }
 
