@@ -68,6 +68,10 @@ namespace ResortEmpire.Gameplay.Integration
         public WaveSnapshot CurrentWaveSnapshot => waveManager == null ? null : waveManager.CaptureSnapshot();
         internal WaveSnapshot ReadTouristWaveSnapshot() =>
             waveManager?.CaptureSnapshot(includeCompletionRecords: false, includeLiveUnits: true);
+        internal WaveManager TouristWave => waveManager;
+        internal TouristVisualSpawner TouristPresentation { get; set; }
+        public bool CanAnimateTourists => !applicationSuspended && Time.timeScale > 0f
+            && progression?.IsEnergyVideoOpen != true;
         public (int Served, int Total) ReadWaveServiceProgress()
         {
             var wave = CurrentWaveSnapshot;
@@ -269,9 +273,9 @@ namespace ResortEmpire.Gameplay.Integration
                 if (!result.Succeeded) Debug.LogWarning(result.Message, this);
                 return;
             }
-            AdvanceSimulation((double)deltaSeconds * debugSimulationSpeed);
+            AdvanceWaveSimulation((double)deltaSeconds * debugSimulationSpeed);
 #else
-            AdvanceSimulation(deltaSeconds);
+            AdvanceWaveSimulation(deltaSeconds);
 #endif
             SaveActiveWaveIfDue();
         }
@@ -331,6 +335,25 @@ namespace ResortEmpire.Gameplay.Integration
         public void AdvanceSimulation(double deltaSeconds)
         {
             if (!IsConfigured || applicationSuspended || progression?.IsEnergyVideoOpen == true) return;
+            if (Application.isPlaying && waveManager.HasIndividualTourists && TouristPresentation != null
+                && double.IsFinite(deltaSeconds) && deltaSeconds > 0d && CanAnimateTourists)
+            {
+                // Manual scene stepping (including Developer Mode) must advance the
+                // same physical arrivals and service transitions as rendered frames.
+                while (deltaSeconds > 0d && (CurrentPhase == GamePhase.WAVE_INCOMING || CurrentPhase == GamePhase.WAVE_ACTIVE))
+                {
+                    var step = Math.Min(0.1d, deltaSeconds);
+                    AdvanceWaveSimulation(step);
+                    TouristPresentation.StepManualWave((float)step);
+                    deltaSeconds -= step;
+                }
+                return;
+            }
+            AdvanceWaveSimulation(deltaSeconds);
+        }
+
+        private void AdvanceWaveSimulation(double deltaSeconds)
+        {
             waveManager.Advance(deltaSeconds);
             analytics?.Sample();
         }
@@ -529,6 +552,8 @@ namespace ResortEmpire.Gameplay.Integration
 
         public ResortGameplayCommandResult TryStartWave()
         {
+            if (waveManager != null)
+                waveManager.UseIndividualTourists = TouristPresentation?.DrivesIndividualTourists == true;
             if (progression != null) return ProgressionCommand(progression.TryStartWave);
             if (!IsConfigured)
                 return ResortGameplayCommandResult.Unavailable(GetUnavailableMessage());

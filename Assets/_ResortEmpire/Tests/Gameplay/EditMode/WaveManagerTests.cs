@@ -36,6 +36,51 @@ namespace ResortEmpire.Gameplay.Tests
         }
 
         [Test]
+        public void IndividualTouristsReserveInFifoOrderAndMustSeatAndBoardPhysically()
+        {
+            var scenario = PhaseTwoTestData.CreateScenario(capacity: 1, serviceDuration: 2d);
+            var waves = scenario.Waves;
+            waves.UseIndividualTourists = true;
+            Assert.That(waves.StartWave(new WaveDefinition(1, 4d,
+                new[] { new NeedDemandDefinition(NeedType.Rooms, 2) }, visualGuestCount: 2)), Is.True);
+            waves.Advance(4d);
+
+            Assert.That(waves.TryDisembarkTourist(false, out _), Is.False);
+            Assert.That(waves.TryDisembarkTourist(true, out var first), Is.True);
+            Assert.That(waves.TryDisembarkTourist(true, out _), Is.False);
+            Assert.That(waves.TryReachIsland(first), Is.True);
+            Assert.That(waves.TryDisembarkTourist(true, out var second), Is.True);
+            Assert.That(waves.TryReachIsland(second), Is.True);
+            Assert.That(second, Is.Not.EqualTo(first));
+
+            Assert.That(waves.CaptureSnapshot().WaitingQueueLength, Is.Zero);
+            Assert.That(waves.TryJoinTouristQueue(second), Is.True);
+            waves.Advance(0.1d);
+            Assert.That(waves.TryJoinTouristQueue(first), Is.True);
+            Assert.That(waves.TryAdmitTourist(first), Is.False, "The first physical arrival leads the queue.");
+            Assert.That(waves.TryAdmitTourist(second), Is.True);
+            Assert.That(waves.TryAdmitTourist(first), Is.False, "A reserved seat cannot be admitted twice.");
+            Assert.That(waves.TrySeatTourist(first), Is.False);
+            Assert.That(waves.CaptureSnapshot().ActiveServiceCount, Is.Zero);
+
+            Assert.That(waves.TrySeatTourist(second), Is.True);
+            Assert.That(waves.TrySeatTourist(second), Is.False);
+            Assert.That(waves.CaptureSnapshot().ActiveServiceCount, Is.EqualTo(1));
+            waves.Advance(3d);
+            Assert.That(waves.TryAdmitTourist(first), Is.True);
+            Assert.That(waves.TrySeatTourist(first), Is.True);
+            waves.Advance(3d);
+            Assert.That(waves.CaptureSnapshot().CompletionRecords.Select(record => record.NeedUnitId),
+                Is.EqualTo(new long[] { 2, 1 }));
+            Assert.That(waves.CurrentPhase, Is.EqualTo(GamePhase.WAVE_ACTIVE));
+            Assert.That(waves.TryBoardTourist(first), Is.True);
+            Assert.That(waves.TryBoardTourist(first), Is.False);
+            Assert.That(waves.TryBoardTourist(second), Is.True);
+            waves.Advance(0d);
+            Assert.That(waves.CurrentPhase, Is.EqualTo(GamePhase.WAVE_COMPLETE));
+        }
+
+        [Test]
         public void LargeAdvanceEmitsExactDemandAndDoesNotLoseUnits()
         {
             var scenario = PhaseTwoTestData.CreateScenario(capacity: 2, serviceDuration: 1d);

@@ -18278,6 +18278,7 @@ MonoBehaviour:
   barTalkingBounceHeight: 0.45
   barTalkingSpeed: 1.6
   synchronizeWithService: 1
+  individualTouristLifecycle: 1
   synchronizedTouristLimit: 12
   hiddenOccupantLimit: 2
   synchronizationInterval: 0.25

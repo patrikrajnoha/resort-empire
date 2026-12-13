@@ -59,12 +59,16 @@ namespace ResortEmpire.UI
         private void OnEnable()
         {
             CacheReferences();
+            if (arrivalSignal != null)
+                arrivalSignal.ManualSimulationStep += AdvanceArrival;
             BindToGameplay();
             SynchronizeImmediately();
         }
 
         private void OnDisable()
         {
+            if (arrivalSignal != null)
+                arrivalSignal.ManualSimulationStep -= AdvanceArrival;
             UnbindFromGameplay();
             ApplyCommand(state.Apply(GamePhase.AWAITING_WAVE));
             ShowHidden();
@@ -75,12 +79,15 @@ namespace ResortEmpire.UI
             UnbindFromGameplay();
         }
 
-        private void Update()
+        private void Update() => AdvanceArrival(Time.unscaledDeltaTime);
+
+        private void AdvanceArrival(float deltaTime)
         {
-            if (!IsMoving || boatRoot == null)
+            if (!IsMoving || boatRoot == null
+                || gameplayFacade is ResortGameplayBootstrap gameplay && !gameplay.CanAnimateTourists)
                 return;
 
-            elapsed += Mathf.Min(Time.unscaledDeltaTime, MaxFrameStep);
+            elapsed += Mathf.Min(deltaTime, MaxFrameStep);
             var normalizedTime = Mathf.Clamp01(elapsed / Mathf.Max(0.1f, arrivalDuration));
             var easedTime = Mathf.SmoothStep(0f, 1f, normalizedTime);
             boatRoot.anchoredPosition = Vector2.LerpUnclamped(startPosition, dockPosition, easedTime);

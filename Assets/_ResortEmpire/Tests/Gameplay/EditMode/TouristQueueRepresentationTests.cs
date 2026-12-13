@@ -63,6 +63,8 @@ namespace ResortEmpire.Gameplay.Tests
             nodes = scene.GetRootGameObjects().SelectMany(root => root.GetComponentsInChildren<RectTransform>(true)).ToArray();
             spawner = nodes.Single(node => node.name == "TouristVisuals").GetComponent<TouristVisualSpawner>();
             queues = spawner.GetComponent<GuestQueueVisualizer>();
+            // These characterize the representative mode used by older active saves.
+            Set(spawner, "individualTouristLifecycle", false);
             Set(spawner, "gameplayBootstrap", bootstrap);
             Set(spawner, "boatArrivalSignal", boatArrivalSignal);
             Set(spawner, "receptionEntryPoint", nodes.Single(node => node.name == "ReceptionEntrancePoint"));

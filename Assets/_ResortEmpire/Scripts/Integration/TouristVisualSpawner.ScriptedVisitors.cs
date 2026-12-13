@@ -483,18 +483,20 @@ namespace ResortEmpire.Gameplay.Integration
         /// already standing in the line steps along it, and a newcomer walks to the reachable front
         /// slot and then along the line to its place.
         /// </summary>
-        private bool PrepareQueuePlace(TouristRoutineState routine, Vector2 start, LiveNeed need, bool boarding = false)
+        private bool PrepareQueuePlace(TouristRoutineState routine, Vector2 start, LiveNeed need,
+            bool boarding = false, WaveSnapshot layout = null)
         {
             if (PrepareScriptedQueueRoute(routine, start, need.QueueSlot, boarding))
                 return true;
 
-            if (latestSnapshot == null || need.QueueRank < 0)
+            layout ??= latestSnapshot;
+            if (layout == null || need.QueueRank < 0)
                 return false;
 
             var line = new List<Vector2>();
             for (var rank = 0; rank <= Math.Max(need.QueueRank, QueueSlotsChecked - 1); rank++)
             {
-                if (!TryGetScriptedQueuePosition(latestSnapshot, need.Building, rank, out var position)) break;
+                if (!TryGetScriptedQueuePosition(layout, need.Building, rank, out var position)) break;
                 line.Add(position);
             }
             if (line.Count <= need.QueueRank)

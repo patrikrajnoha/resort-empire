@@ -19,6 +19,7 @@ namespace ResortEmpire.Gameplay.Integration
         [SerializeField] private TMP_FontAsset barCatSleepFont;
 
         private readonly int[] barCatSeatIndices = { -1, -1 };
+        private string barCatProfile;
         private Image sleepingBarCat;
         private TextMeshProUGUI[] barCatSleepLetters;
         private float barCatSleepTime;
@@ -52,10 +53,23 @@ namespace ResortEmpire.Gameplay.Integration
             if (stoolCount == 0)
                 return -1;
 
-            // Keep each level's seat for this resort visit, including across wave transitions.
+            var profile = gameplayBootstrap?.ProfileId;
+            if (barCatProfile != profile)
+            {
+                barCatProfile = profile;
+                for (var index = 0; index < barCatSeatIndices.Length; index++)
+                    barCatSeatIndices[index] = -1;
+            }
             var seatIndex = GetBarCatSeatIndex(level, stoolCount);
             if (seatIndex < 0)
-                barCatSeatIndices[level - 1] = seatIndex = Random.Range(0, stoolCount);
+            {
+                // Reserve the same stool when a saved profile returns to this level.
+                uint seed = (uint)level;
+                if (profile != null)
+                    foreach (var character in profile)
+                        seed = unchecked(seed * 31 + character);
+                barCatSeatIndices[level - 1] = seatIndex = (int)(seed % (uint)stoolCount);
+            }
 
             return seatIndex;
         }

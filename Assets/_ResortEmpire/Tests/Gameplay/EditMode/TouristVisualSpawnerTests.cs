@@ -921,10 +921,10 @@ namespace ResortEmpire.Gameplay.Tests
                 Assert.That(((GameObject)tourist).activeSelf, Is.False);
         }
 
-        [TestCase(1, 4)]
-        [TestCase(2, 4)]
-        [TestCase(3, 5)]
-        public void RestaurantFillsDistinctTablesAndReusesVacatedPlaces(int level, int tableCount)
+        [TestCase(1, 4, 2)]
+        [TestCase(2, 5, 1)]
+        [TestCase(3, 7, 2)]
+        public void RestaurantFillsDistinctTablesAndReusesVacatedPlaces(int level, int tableCount, int facingLeft)
         {
             const string root = "Assets/_ResortEmpire/";
             var prefab = AssetDatabase.LoadAssetAtPath<GameObject>(root + "Prefabs/Buildings/Restaurant.prefab");
@@ -953,8 +953,8 @@ namespace ResortEmpire.Gameplay.Tests
 
             foreach (var guest in guests)
             {
-                show.Invoke(stairs, new object[] { guest });
-                show.Invoke(stairs, new object[] { guest });
+                show.Invoke(stairs, new object[] { guest, -1 });
+                show.Invoke(stairs, new object[] { guest, -1 });
             }
 
             var occupied = restaurant.GetComponentsInChildren<RestaurantDiningVisual>();
@@ -962,11 +962,11 @@ namespace ResortEmpire.Gameplay.Tests
             Assert.That(occupied.Select(seat => seat.transform.position).Distinct().Count(), Is.EqualTo(tableCount));
             var portraits = occupied.Select(seat => (Image)GetPrivateField(seat, "portrait")).ToArray();
             Assert.That(portraits.Select(image => image.sprite), Is.EquivalentTo(sprites.Take(tableCount)));
-            Assert.That(portraits.Count(image => image.rectTransform.localScale.x < 0f), Is.EqualTo(level == 1 ? 2 : 0));
+            Assert.That(portraits.Count(image => image.rectTransform.localScale.x < 0f), Is.EqualTo(facingLeft));
             var freedSeat = occupied.Single(seat => ReferenceEquals(GetPrivateField(seat, "guest"), guests[0]));
             release.Invoke(stairs, new object[] { guests[0] });
             Assert.That(restaurant.GetComponentsInChildren<RestaurantDiningVisual>(), Has.Length.EqualTo(tableCount - 1));
-            show.Invoke(stairs, new object[] { guests[tableCount] });
+            show.Invoke(stairs, new object[] { guests[tableCount], -1 });
             Assert.That(GetPrivateField(freedSeat, "guest"), Is.SameAs(guests[tableCount]));
             Assert.That(restaurant.GetComponentsInChildren<RestaurantDiningVisual>(true), Has.Length.EqualTo(tableCount + 1));
             clear.Invoke(stairs, null);

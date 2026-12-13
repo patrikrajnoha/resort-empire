@@ -60,7 +60,8 @@ namespace ResortEmpire.Gameplay.Integration
             var count = 0;
             foreach (var routine in touristRoutines)
             {
-                if (IsOccupant(routine) && routine.AssignedBuilding == buildingId)
+                if (IsOccupant(routine) && routine.AssignedBuilding == buildingId
+                    && (routine.TouristId == 0 || routine.AtDestination && routine.VisitPhase == TouristVisitPhase.InService))
                     count++;
             }
 
@@ -170,7 +171,10 @@ namespace ResortEmpire.Gameplay.Integration
             foreach (var guest in touristRoutines)
             {
                 if (guest.NeedUnitId != record.NeedUnitId || guest.Completed || guest.Leaving) continue;
-                BeginLeaving(guest);
+                if (guest.TouristId != 0)
+                    FinishIndividualService(guest);
+                else
+                    BeginLeaving(guest);
                 break;
             }
             synchronizationRemaining = 0f;

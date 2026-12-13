@@ -1,77 +1,48 @@
-# Tourist NPC Synchronization
+# Tourist NPC synchronization
 
-`TouristVisualSpawner` on `IslandContent/TouristVisuals` has **Synchronize With Service** enabled in
-the Resort scene. The spawner reads `CurrentWaveSnapshot`, `NeedCompleted` and `WaveCompleted`
-to route visitors and display service and queue activity. With the toggle off, tourists follow
-the ambient loop.
+The Resort scene runs regular scripted waves with individual tourists. The boat schedule
+still releases 12, 18, 24, 26, 34, 40, 42 and 52 people over the authored arrival window.
+`VisualGuestCount` is the number of people. For example, Wave 1 has 12 tourists and
+22 service needs. Wave 8 has 52 tourists and up to 135 needs when all destinations are owned.
 
-## What the island shows
+The wave simulation assigns the scheduled need releases to stable tourist IDs. A tourist
+can have several visits and completes one at a time. The Wave 2 rush keeps its configured
+timing and chooses the currently unstaffed building as before. Its potential visits are
+assigned in advance so the tourists involved can finish them before returning to the boat.
 
-Regular waves still schedule 12, 18, 24, 26, 34, 40, 42 and 52 pier arrivals over their
-90-second arrival windows. A visitor can be a representative of one real need, or
-disembark without joining a service when the island has no available presentation
-slot. The schedule and NPC pool do not create or complete gameplay demand.
-
-| Gameplay state | Tourist visuals |
+| Phase | Simulation and presentation |
 | --- | --- |
-| Wave incoming, boat not docked | No tourists. |
-| A need is admitted directly | If selected for display, a visitor walks from the boat towards its service position. |
-| Guests are waiting for seats | Representatives use distinct authored queue positions in FIFO order. If a line runs out of room, the tablet still shows the full count. While they stand in line they take turns checking a phone and taking photos. |
-| A need waits or is admitted between boardings, or during drain (SCRUM-139) | A visitor already ashore takes it: one walking back to the pier, or, while fewer figures are ashore than have boarded, a figure from the pier landing. This never counts as a boarding. |
-| A represented waiting need is admitted | The same tourist follows the route from the line into service. A Worker transfer alone does not remove anyone from the line. |
-| Service finishes | Its representative releases the position and returns to the pier, even if it was still walking. A Bar guest clears the drink prop immediately. |
-| Wave paused | Tourists, queues and bubbles freeze in place. |
-| Restored active wave or reopened island | The boat docks without replaying the arrival. Once presentation can resume, existing services are seated or hidden directly and waiting representatives appear in their queue positions. Only future scheduled visitors disembark. |
-| Wave complete, then results claimed | Departures can finish behind the result view. Claiming the result clears any remaining visuals. |
+| On boat | The scheduled time and the dock signal must both be ready. Only one tourist traverses the gangway at a time. |
+| Traveling | The same tourist is routed to their next service via the island navigation map. Traveling visitors use neither a waiting spot nor an occupied seat in the counters. |
+| Waiting | The visitor physically reaches the line before joining the building's FIFO. Authored slots are used first. Longer lines extend along existing paths and into separated, reachable positions. The queue retains its identities during Worker transfers. Guests check their phones, take photos and show feedback as their actual wait crosses the patience threshold. |
+| Admitted | The person at the front leaves the line and reserves one available service position while walking to it. The reservation prevents a second admission from taking that position. |
+| In service | Only a tourist who has reached the service position starts service and counts in the marker and Tablet occupancy. Completing service clears that position before the tourist leaves. |
+| Departing | After their last need, the tourist visibly returns to the boat. A tourist who had a wait past the patience grace can show a departure bubble. The visitor is released at the boarding point, and the final wave result waits for everybody to board. |
 
-The spawner reads FIFO waiting IDs and occupied service IDs from a read-only wave
-snapshot. A visual is bound to at most one live need. Exact completion notifications
-release the corresponding view, while snapshots reconcile progress across late frames,
-pauses and reloads. The NPCs do not own service progress, and no new data is stored in saves.
+Beach Bar guests take individual stools and use the drink animation, with the cat's stool
+reserved on its authored levels. Restaurant guests use the existing approach, stairs and dining
+visuals, including chairs added to cover the upgraded capacities. Pool guests use the lounger
+layouts and the deck approaches. Reception and Bungalows figures enter at the authored
+entrances. Their artwork hides the interiors, so the occupied positions remain in the
+gameplay count while the corresponding people are inside.
 
-| Building | Physical presentation |
-| --- | --- |
-| Reception and Bungalows | Enter and disappear inside. Hidden representatives follow the real seat count (at least two), so a guest admitted from the line keeps their figure. |
-| Restaurant | Uses existing stairs, table positions and dining visuals. |
-| Beach Bar | Uses the existing stools, excluding the cat's reserved stool. Only a seated representative of an active Drink service holds a drink. Line slots behind the front lie outside the walkable map: newcomers walk to the front slot and along the line, and the line steps forward slot by slot. |
-| Pool | Uses the existing 3/5/7 lounger layouts for represented Relax services. |
+Service demand, service durations, Worker utilization, boost rules and reward formulas use
+the existing configuration. Waiting for satisfaction starts on arrival at the line and ends
+when the tourist reaches the service position. Travel between destinations is excluded.
+Physical approaches and boarding can therefore change measured waits and time to results.
 
-The island marker displays the **gameplay** occupied-seat count and capacity, even
-when artwork or the visitor budget can show fewer figures. The fallback for waves
-without a scripted visitor count still uses the configured presentation limit of 12.
+Active-wave checkpoints store the issued itinerary, current visit, queued and reserved needs,
+progress, and the physical position and path needed to resume. Continuing from the menu
+restores the boat at the dock and resumes the same tourists and future disembarkations. The
+simulation and walking freeze on pause and app suspension. Existing in-progress saves
+created before individual IDs were introduced can finish under their original presentation
+rules. Newly started scripted waves in the Resort use individual tourists.
 
-## Dissatisfied departures
+## Validation
 
-When the wave completes, `DissatisfiedGuestPlanner` counts the served guests whose wait gave
-them less than full marks under the economy's own unit score (`WaveRewardCalculator`). Those
-records are the ones the final wave result is computed from. A perfect wave sends nobody.
-
-The count is scaled down to `maxDissatisfiedDepartures` (6) on `GuestQueueVisualizer`.
-Scripted waves display this feedback using visitors already departing from each building.
-Configurations without scripted guest counts can show a separate farewell walk.
-
-## New NPC assets (SCRUM-122)
-
-The visuals use the `touristPrefab` and `touristSprites` set on the spawner, so a new character
-prefab can be dropped in. If the prefab has a component implementing `ITouristPoseView`, it is
-told the pose each time it changes: `Idle`, `Walking`, `Seated` (bar stool) or `Lounging`
-(pool). Use this to switch animation clips. The spawner still moves, flips (negative
-`localScale.x`) and seats the prefab's `RectTransform`, so animations should not move the root.
-
-## Manual check (Play Mode and Android)
-
-1. Start a wave. No tourists appear until the boat docks. Then guests walk from the pier to
-   buildings as service starts.
-2. With the debug HUD or the Tablet open, compare the authoritative occupancy count with the bounded representatives at the
-   Bar, Restaurant and Pool. Every visibly settled representative must back a live service.
-3. Leave a building unstaffed. A queue forms, and as guests are admitted they step from the
-   queue into the building.
-4. Open the pause menu, and also send the app to the background on Android: everything freezes.
-   Resume: no extra or duplicated guests, and the docked boat does not sail in again
-   (`BoatArrivalStateMachine`, SCRUM-111). If the boat was still sailing, it continues from
-   where it stopped.
-5. Mid-wave, return to the main menu and press **Continue**, then **Resume**. Once the boat
-   docks, in-service guests are already seated or inside, and queues match the Tablet.
-6. Let the wave finish with some long waits. Guests walk to the pier, and unhappy guests leave
-   with sad bubbles. The results screen's satisfaction and rewards are unaffected.
-7. Claim the results: the island is empty for the next wave.
+The Resort-scene regression drives all eight scripted waves using the authored navigation,
+layout and activity assets. It checks docking, unique arrivals and departures, occupied seats,
+queue counts, upgrades, Worker reassignment, and a paused save/load through the local JSON
+format. For a live check, compare the Bar and Restaurant markers to visible seats, open the
+Tablet during a queue, then continue a saved wave and watch the last tourist board before
+results appear.
