@@ -391,6 +391,18 @@ namespace ResortEmpire.Gameplay.Tests
             Assert.That(tourist.transform.parent, Is.SameAs(containerObject.transform));
             Assert.That(tourist.activeSelf, Is.True);
 
+            ((RectTransform)GetPrivateField(spawner, "receptionPoint")).anchoredPosition = door + new Vector2(20f, -100f);
+            SetLastLeg(routine, door + Vector2.up * 15f, door);
+            move.Invoke(spawner, new[] { routine, (object)0.05f });
+            Assert.That(tourist.transform.parent, Is.SameAs(containerObject.transform));
+
+            SetLastLeg(routine, door + new Vector2(11f, -55f), door + new Vector2(6f, -32f));
+            ((IList)GetPrivateField(routine, "Route")).Add(door);
+            move.Invoke(spawner, new[] { routine, (object)0.05f });
+            Assert.That((int)GetPrivateField(routine, "RouteIndex"), Is.Zero);
+            Assert.That(tourist.transform.parent.name, Is.EqualTo("TouristEntryLayer"));
+            Assert.That(tourist.activeSelf, Is.True);
+
             SetLastLeg(routine, door + Vector2.down * 15f, door);
             move.Invoke(spawner, new[] { routine, (object)0.05f });
             Assert.That(tourist.transform.parent.name, Is.EqualTo("TouristEntryLayer"));

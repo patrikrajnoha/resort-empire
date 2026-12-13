@@ -2154,6 +2154,25 @@ namespace ResortEmpire.Gameplay.Integration
                     || Vector2.Dot(offset, (door - GetPointPosition(receptionExitPoint)).normalized) >= -0.5f);
         }
 
+        private bool IsOnReceptionEntranceApproach(Vector2 position, Vector2 door)
+        {
+            if (receptionPoint == null)
+                return IsOnReceptionDoorstep(position, door);
+
+            var approach = GetPointPosition(receptionPoint) - door;
+            var length = approach.magnitude;
+            if (length <= ForegroundEntranceDistance)
+                return IsOnReceptionDoorstep(position, door);
+
+            // The authored front marker is below the steps. A tourist can be
+            // in front of the steps before reaching the final navigation leg.
+            var direction = approach / length;
+            var offset = position - door;
+            var depth = Vector2.Dot(offset, direction);
+            return depth >= -0.5f && depth <= length
+                && (offset - direction * depth).sqrMagnitude <= ForegroundEntranceDistance * ForegroundEntranceDistance;
+        }
+
         private bool IsAtForegroundEntrance(TouristRoutineState routine, int targetIndex, Vector2 target)
         {
             if (routine.TouristId != 0)
@@ -2168,8 +2187,13 @@ namespace ResortEmpire.Gameplay.Integration
                 if (targetIndex == routine.PortalEntryRouteIndex && IsReceptionFrontThreshold(target))
                     return IsOnReceptionDoorstep(routine.PathPosition, target);
                 if (routine.RoutineIndex == 0)
-                    return !routine.WaitingForService && targetIndex == routine.Route.Count - 1
-                        && IsOnReceptionDoorstep(routine.PathPosition, target);
+                {
+                    var entrance = GetReceptionEntryPoint();
+                    var door = GetPointPosition(entrance);
+                    return !routine.WaitingForService && entrance != null
+                        && (routine.Route[routine.Route.Count - 1] - door).sqrMagnitude <= 1f
+                        && IsOnReceptionEntranceApproach(routine.PathPosition, door);
+                }
             }
             if (routine.WaitingForService || targetIndex != routine.Route.Count - 1)
                 return false;
