@@ -374,7 +374,7 @@ namespace ResortEmpire.Gameplay.Integration
         private void FindReceptionLevelEntryPoints()
         {
             receptionLevelEntryPoints.Clear();
-            var markers = touristContainer.root.GetComponentsInChildren<RectTransform>(true);
+            var markers = FindObjectsByType<RectTransform>(FindObjectsInactive.Include);
             for (var index = 0; index < markers.Length; index++)
             {
                 var marker = markers[index];
