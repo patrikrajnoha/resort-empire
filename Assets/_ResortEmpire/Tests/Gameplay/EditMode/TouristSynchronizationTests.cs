@@ -311,7 +311,8 @@ namespace ResortEmpire.Gameplay.Tests
                 Step(0.05f);
                 foreach (var routine in Routines())
                 {
-                    if (arrivals.Add(routine))
+                    // Visitors already ashore who take a later place in line are not boardings (SCRUM-139).
+                    if (!Flag(routine, "Onshore") && arrivals.Add(routine))
                         Assert.That(Vector2.Distance((Vector2)Get(routine, "PathPosition"), pier), Is.LessThan(25f));
 
                     if ((bool)Get(routine, "WaitingForService"))
@@ -368,7 +369,8 @@ namespace ResortEmpire.Gameplay.Tests
                     visualizerStep.Invoke(sceneQueues, new object[] { 0.05f });
                     foreach (var visitor in (IList)Get(sceneSpawner, "touristRoutines"))
                     {
-                        if (arrivals.Add(visitor))
+                        // Visitors already ashore who take a later place in line are not boardings (SCRUM-139).
+                        if (!Flag(visitor, "Onshore") && arrivals.Add(visitor))
                         {
                             Assert.That(Vector2.Distance((Vector2)Get(visitor, "PathPosition"), pier), Is.LessThan(25f));
                         }
@@ -379,6 +381,7 @@ namespace ResortEmpire.Gameplay.Tests
                 }
 
                 Assert.That(arrivals, Has.Count.EqualTo(52));
+                Assert.That((int)Get(sceneSpawner, "scriptedVisitorsArrived"), Is.EqualTo(52), "Queue assignment adds no boardings.");
                 if (blockPoolEntrance)
                 {
                     Assert.That(sawPoolService, Is.True, "An unreachable entrance must not block gameplay service.");
