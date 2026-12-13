@@ -77,8 +77,35 @@ namespace ResortEmpire.Gameplay.Waves
         {
             public TouristCheckpoint State;
             public readonly LinkedList<NeedRuntime> Needs = new LinkedList<NeedRuntime>();
+            public readonly Queue<PlannedVisit> Itinerary = new Queue<PlannedVisit>();
             public Dictionary<long, NeedRuntime> RestoringNeeds;
             public NeedRuntime Current => Needs.First?.Value;
+        }
+
+        private readonly struct PlannedVisit
+        {
+            public PlannedVisit(NeedFlowRuntime flow, ScheduledEventRuntime scheduled, int index)
+            {
+                Flow = flow;
+                Scheduled = scheduled;
+                Index = index;
+            }
+
+            private NeedFlowRuntime Flow { get; }
+            private ScheduledEventRuntime Scheduled { get; }
+            private int Index { get; }
+            public bool ReleasedOrFiltered => Scheduled == null ? Index < Flow.BaseEmitted
+                : Scheduled.IsFiltered || Index < Scheduled.Emitted;
+            public BuildingId? Destination => (Scheduled == null ? Flow : Scheduled.Flow)?.Building.BuildingId;
+        }
+
+        private static BuildingId? NextDestination(Tourist tourist)
+        {
+            if (tourist.Current != null)
+                return tourist.Current.BuildingId;
+            while (tourist.Itinerary.Count > 0 && tourist.Itinerary.Peek().ReleasedOrFiltered)
+                tourist.Itinerary.Dequeue();
+            return tourist.Itinerary.Count == 0 ? null : tourist.Itinerary.Peek().Destination;
         }
 
         private Tourist[] tourists = Array.Empty<Tourist>();
@@ -111,13 +138,13 @@ namespace ResortEmpire.Gameplay.Waves
             // Consecutive releases go to the same tourist so a later visit is usually ready
             // by the time they finish their current one. The rush reserves visits before its
             // target is chosen, so a tourist can never be recalled after leaving.
-            var tickets = new List<(double Time, int[] Assignments, int Index, int Order)>();
+            var tickets = new List<(double Time, int[] Assignments, int Index, int Order, PlannedVisit Visit)>();
             foreach (var flow in flows)
             {
                 flow.Tourists = new int[flow.BaseDemandTotal];
                 for (var index = 0; index < flow.Tourists.Length; index++)
                     tickets.Add((definition.ArrivalDuration * (index + 1d) / flow.Tourists.Length,
-                        flow.Tourists, index, tickets.Count));
+                        flow.Tourists, index, tickets.Count, new PlannedVisit(flow, null, index)));
             }
             foreach (var scheduled in scheduledEvents)
             {
@@ -127,7 +154,7 @@ namespace ResortEmpire.Gameplay.Waves
                 for (var index = 0; index < scheduled.Tourists.Length; index++)
                     tickets.Add((scheduled.Definition.StartTime
                         + scheduled.Definition.Duration * (index + 1d) / scheduled.Tourists.Length,
-                        scheduled.Tourists, index, tickets.Count));
+                        scheduled.Tourists, index, tickets.Count, new PlannedVisit(null, scheduled, index)));
             }
             tickets.Sort((left, right) =>
             {
@@ -139,7 +166,9 @@ namespace ResortEmpire.Gameplay.Waves
                 var ticket = tickets[index];
                 var touristIndex = (int)((long)index * tourists.Length / tickets.Count);
                 ticket.Assignments[ticket.Index] = touristIndex;
-                tourists[touristIndex].State.UnreleasedNeeds++;
+                var tourist = tourists[touristIndex];
+                tourist.Itinerary.Enqueue(ticket.Visit);
+                tourist.State.UnreleasedNeeds++;
             }
         }
 
@@ -166,12 +195,14 @@ namespace ResortEmpire.Gameplay.Waves
 
         private static void UpdateItinerary(Tourist tourist)
         {
-            if (tourist.State.Phase != TouristVisitPhase.BetweenVisits)
+            if (tourist.State.Phase != TouristVisitPhase.BetweenVisits && tourist.State.Phase != TouristVisitPhase.Traveling)
                 return;
-            if (tourist.Current != null)
+            if (NextDestination(tourist).HasValue)
                 tourist.State.Phase = TouristVisitPhase.Traveling;
             else if (tourist.State.UnreleasedNeeds == 0)
                 tourist.State.Phase = TouristVisitPhase.Departing;
+            else
+                tourist.State.Phase = TouristVisitPhase.BetweenVisits;
         }
 
         public bool TryDisembarkTourist(bool boatDocked, out int id)
@@ -183,7 +214,8 @@ namespace ResortEmpire.Gameplay.Waves
             if (scheduledTime > waveElapsed)
                 return false;
             var tourist = tourists[nextDisembarkation];
-            if (tourist.State.Phase != TouristVisitPhase.OnBoat)
+            if (tourist.State.Phase != TouristVisitPhase.OnBoat
+                || tourist.State.UnreleasedNeeds > 0 && !NextDestination(tourist).HasValue)
                 return false;
             tourist.State.Phase = TouristVisitPhase.Disembarking;
             id = tourist.State.Id;
@@ -204,7 +236,7 @@ namespace ResortEmpire.Gameplay.Waves
         public bool TryJoinTouristQueue(int id)
         {
             var tourist = GetMovingTourist(id, TouristVisitPhase.Traveling);
-            if (tourist == null)
+            if (tourist?.Current == null)
                 return false;
             var need = tourist.Current;
             // Waiting is timed from physical arrival at the line. Travel before this
@@ -309,20 +341,28 @@ namespace ResortEmpire.Gameplay.Waves
                 queueRanks.Add(building.BuildingId, waiting.Count);
             }
             foreach (var tourist in tourists)
-            {
-                var need = tourist.Current;
-                var phase = tourist.State.Phase;
-                if (phase == TouristVisitPhase.OnBoat || phase == TouristVisitPhase.Boarded)
-                    continue;
-                var building = need?.BuildingId ?? tourist.State.LastBuilding;
-                var rank = -1;
-                if (phase == TouristVisitPhase.Waiting)
-                    rank = waitingRanks[need.NeedUnitId];
-                else if (phase == TouristVisitPhase.Traveling)
-                    rank = queueRanks[building]++;
-                var wait = phase == TouristVisitPhase.Waiting ? clock.CurrentTime - need.ArrivalTime : 0d;
-                result.Add(new TouristVisitSnapshot(tourist.State, need?.NeedUnitId ?? 0L, building, rank, wait));
-            }
+                if (tourist.State.Phase != TouristVisitPhase.Traveling || tourist.Current != null)
+                    AppendTouristVisit(result, tourist);
+            // Travellers whose visits have released take precedence at the approach.
+            foreach (var tourist in tourists)
+                if (tourist.State.Phase == TouristVisitPhase.Traveling && tourist.Current == null)
+                    AppendTouristVisit(result, tourist);
+        }
+
+        private void AppendTouristVisit(List<TouristVisitSnapshot> result, Tourist tourist)
+        {
+            var need = tourist.Current;
+            var phase = tourist.State.Phase;
+            if (phase == TouristVisitPhase.OnBoat || phase == TouristVisitPhase.Boarded)
+                return;
+            var building = NextDestination(tourist) ?? tourist.State.LastBuilding;
+            var rank = -1;
+            if (phase == TouristVisitPhase.Waiting)
+                rank = waitingRanks[need.NeedUnitId];
+            else if (phase == TouristVisitPhase.Traveling)
+                rank = queueRanks[building]++;
+            var wait = phase == TouristVisitPhase.Waiting ? clock.CurrentTime - need.ArrivalTime : 0d;
+            result.Add(new TouristVisitSnapshot(tourist.State, need?.NeedUnitId ?? 0L, building, rank, wait));
         }
 
         private TouristCheckpoint[] CaptureTouristCheckpoints(List<WaveUnitCheckpoint> units)
@@ -383,8 +423,10 @@ namespace ResortEmpire.Gameplay.Waves
                         && Array.TrueForAll(path.Points, float.IsFinite));
                 if (phase == TouristVisitPhase.Boarded || phase == TouristVisitPhase.Departing)
                     Check(state.NeedIds.Length == 0 && state.UnreleasedNeeds == 0);
-                if (phase >= TouristVisitPhase.Traveling && phase <= TouristVisitPhase.InService)
+                if (phase >= TouristVisitPhase.Waiting && phase <= TouristVisitPhase.InService)
                     Check(state.NeedIds.Length > 0);
+                if (phase == TouristVisitPhase.Traveling)
+                    Check(state.NeedIds.Length > 0 || state.UnreleasedNeeds > 0);
                 Check(!stillOnBoat || phase == TouristVisitPhase.OnBoat);
                 stillOnBoat |= phase == TouristVisitPhase.OnBoat || phase == TouristVisitPhase.Disembarking;
                 if (!stillOnBoat)
@@ -414,6 +456,7 @@ namespace ResortEmpire.Gameplay.Waves
                 Check(tourist.State.Phase != TouristVisitPhase.InService || tourist.Current.State == NeedUnitState.IN_SERVICE);
                 tourist.State.NeedIds = null;
                 tourist.RestoringNeeds = null;
+                UpdateItinerary(tourist);
             }
         }
     }

@@ -175,8 +175,11 @@ namespace ResortEmpire.Gameplay.Integration
                 return;
             if ((routine.RouteReady || routine.RouteRetryRemaining > 0f)
                 && routine.VisitPhase == phase && routine.NeedUnitId == visit.NeedUnitId
-                && routine.QueueRank == visit.QueueRank)
+                && routine.AssignedBuilding == visit.Building && routine.QueueRank == visit.QueueRank)
                 return;
+            var continuingApproach = routine.RouteReady && phase == TouristVisitPhase.Traveling
+                && routine.VisitPhase == phase && routine.AssignedBuilding == visit.Building
+                && routine.QueueRank == visit.QueueRank;
             routine.RouteRetryRemaining = 0f;
 
             if (routine.NeedUnitId != visit.NeedUnitId)
@@ -187,6 +190,8 @@ namespace ResortEmpire.Gameplay.Integration
             routine.VisitPhase = phase;
             routine.QueueRank = visit.QueueRank;
             routine.NeedUnitId = visit.NeedUnitId;
+            if (continuingApproach)
+                return;
             routine.AssignedBuilding = visit.Building;
             routine.RoutineIndex = ToDestinationIndex(visit.Building);
             routine.WaitingForService = phase == TouristVisitPhase.Waiting || phase == TouristVisitPhase.Traveling;

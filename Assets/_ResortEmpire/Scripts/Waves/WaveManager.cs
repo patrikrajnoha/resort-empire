@@ -492,6 +492,9 @@ namespace ResortEmpire.Gameplay.Waves
                 }
 
                 eventRuntime.IsStarted = true;
+                if (eventRuntime.Definition.Kind == ScheduledDemandEventKind.SuddenRush)
+                    foreach (var tourist in tourists)
+                        UpdateItinerary(tourist);
             }
         }
 

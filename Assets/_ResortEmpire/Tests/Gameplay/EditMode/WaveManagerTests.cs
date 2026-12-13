@@ -36,6 +36,40 @@ namespace ResortEmpire.Gameplay.Tests
         }
 
         [Test]
+        public void IndividualTouristHeadsToPlannedVisitsBeforeDemandReleases()
+        {
+            var waves = PhaseTwoTestData.CreateScenario(capacity: 1, serviceDuration: 1d).Waves;
+            waves.UseIndividualTourists = true;
+            Assert.That(waves.StartWave(new WaveDefinition(1, 12d, new[]
+            {
+                new NeedDemandDefinition(NeedType.Rooms, 1),
+                new NeedDemandDefinition(NeedType.Food, 2)
+            }, visualGuestCount: 1)), Is.True);
+            waves.Advance(0d);
+            Assert.That(waves.TryDisembarkTourist(true, out var id), Is.True);
+            var visits = new List<TouristVisitSnapshot>();
+            waves.ReadTouristVisits(visits);
+            Assert.That(visits.Single().Building, Is.EqualTo(BuildingId.Restaurant));
+            Assert.That(waves.TryReachIsland(id), Is.True);
+            waves.ReadTouristVisits(visits);
+            Assert.That(visits.Single().State.Phase, Is.EqualTo(TouristVisitPhase.Traveling));
+            Assert.That(waves.TryJoinTouristQueue(id), Is.False);
+            Assert.That(waves.CaptureSnapshot().DemandArrived, Is.Zero);
+
+            waves.Advance(6d);
+            Assert.That(waves.TryJoinTouristQueue(id), Is.True);
+            Assert.That(waves.TryAdmitTourist(id), Is.True);
+            Assert.That(waves.TrySeatTourist(id), Is.True);
+            waves.Advance(3d);
+            waves.ReadTouristVisits(visits);
+            Assert.That(visits.Single().State.Phase, Is.EqualTo(TouristVisitPhase.Traveling));
+            Assert.That(visits.Single().Building, Is.EqualTo(BuildingId.Reception));
+            Assert.That(visits.Single().NeedUnitId, Is.Zero);
+            Assert.That(waves.TryJoinTouristQueue(id), Is.False);
+            Assert.That(waves.CaptureSnapshot().DemandArrived, Is.EqualTo(1));
+        }
+
+        [Test]
         public void IndividualTouristsReserveInFifoOrderAndMustSeatAndBoardPhysically()
         {
             var scenario = PhaseTwoTestData.CreateScenario(capacity: 1, serviceDuration: 2d);
