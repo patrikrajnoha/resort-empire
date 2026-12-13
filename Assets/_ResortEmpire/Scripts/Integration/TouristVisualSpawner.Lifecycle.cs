@@ -581,7 +581,8 @@ namespace ResortEmpire.Gameplay.Integration
                     StairStart = routine.StairStartIndex, StairEnd = routine.StairEndIndex,
                     PortalEntry = routine.PortalEntryRouteIndex, PortalExit = routine.PortalExitRouteIndex,
                     PortalDelay = routine.PortalDelayRemaining, BoardingFade = routine.BoardingFadeRemaining,
-                    BarAisle = routine.LeavingBarSeat, AtDestination = routine.AtDestination,
+                    BarAisle = routine.LeavingBarSeat, LeavingReceptionFrontDoor = routine.LeavingReceptionFrontDoor,
+                    AtDestination = routine.AtDestination,
                     Visible = routine.Tourist.activeSelf, Phase = routine.VisitPhase
                 });
             }
@@ -600,11 +601,14 @@ namespace ResortEmpire.Gameplay.Integration
             routine.PortalDelayRemaining = path.PortalDelay;
             routine.BoardingFadeRemaining = path.BoardingFade;
             routine.LeavingBarSeat = path.BarAisle;
+            routine.LeavingReceptionFrontDoor = path.LeavingReceptionFrontDoor;
             routine.AtDestination = path.AtDestination;
             routine.RouteReady = true;
             routine.PathPosition = position;
             var rect = (RectTransform)routine.Tourist.transform;
-            SetWalkingLayer(rect, routine.IsOnRestaurantStairRoute, atBar: path.BarAisle);
+            var targetIndex = Mathf.Clamp(routine.RouteIndex, 0, routine.Route.Count - 1);
+            SetWalkingLayer(rect, routine.IsOnRestaurantStairRoute,
+                IsAtForegroundEntrance(routine, targetIndex, routine.Route[targetIndex]), path.BarAisle);
             SetWalkingPosition(rect, position);
             SetTouristActive(routine.Tourist, path.Visible);
         }

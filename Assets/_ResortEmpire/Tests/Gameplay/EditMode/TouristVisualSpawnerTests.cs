@@ -372,6 +372,72 @@ namespace ResortEmpire.Gameplay.Tests
             Assert.That(other.transform.parent, Is.SameAs(containerObject.transform));
         }
 
+        [Test]
+        public void IndividualReceptionGuestUsesForegroundOnlyOnTheDoorstep()
+        {
+            containerObject.transform.SetParent(islandBaseObject.transform, false);
+            var reception = new GameObject("Reception", typeof(RectTransform)).transform;
+            reception.SetParent(islandBaseObject.transform, false);
+            SetPrivateField(spawner, "receptionNavigationObstacle", reception);
+            ((RectTransform)GetPrivateField(spawner, "receptionExitPoint")).anchoredPosition = new Vector2(190f, 20f);
+            FindPrivateMethod("SetWaveVisibility", 1).Invoke(spawner, new object[] { true });
+            var routine = ((IList)GetPrivateField(spawner, "touristRoutines"))[0];
+            var tourist = (GameObject)GetPrivateField(routine, "Tourist");
+            var move = FindPrivateMethod("MoveAlongRoutine", 2);
+            var door = receptionEntryPoint.anchoredPosition;
+            SetPrivateField(routine, "TouristId", 1);
+            SetLastLeg(routine, door + Vector2.up * 15f, door);
+            move.Invoke(spawner, new[] { routine, (object)0.05f });
+            Assert.That(tourist.transform.parent, Is.SameAs(containerObject.transform));
+            Assert.That(tourist.activeSelf, Is.True);
+
+            SetLastLeg(routine, door + Vector2.down * 15f, door);
+            move.Invoke(spawner, new[] { routine, (object)0.05f });
+            Assert.That(tourist.transform.parent.name, Is.EqualTo("TouristEntryLayer"));
+            Assert.That(tourist.transform.parent.GetSiblingIndex(), Is.GreaterThan(reception.GetSiblingIndex()));
+            Assert.That(tourist.activeSelf, Is.True);
+            move.Invoke(spawner, new[] { routine, (object)1f });
+            Assert.That(GetPrivateField(routine, "PathPosition"), Is.EqualTo(door));
+            Assert.That(tourist.activeSelf, Is.False);
+        }
+
+        [TestCase(true)]
+        [TestCase(false)]
+        public void ReceptionPortalExitRevealsOnTheAuthoredSide(bool front)
+        {
+            containerObject.transform.SetParent(islandBaseObject.transform, false);
+            var reception = new GameObject("Reception", typeof(RectTransform)).transform;
+            reception.SetParent(islandBaseObject.transform, false);
+            SetPrivateField(spawner, "receptionNavigationObstacle", reception);
+            var frontDoor = new Vector2(190f, -45f);
+            var rearDoor = new Vector2(190f, 20f);
+            ((RectTransform)GetPrivateField(spawner, "receptionPoint")).anchoredPosition = frontDoor;
+            ((RectTransform)GetPrivateField(spawner, "receptionExitPoint")).anchoredPosition = rearDoor;
+            FindPrivateMethod("SetWaveVisibility", 1).Invoke(spawner, new object[] { true });
+            var routine = ((IList)GetPrivateField(spawner, "touristRoutines"))[0];
+            var tourist = (GameObject)GetPrivateField(routine, "Tourist");
+            var entry = front ? rearDoor : frontDoor;
+            var exit = front ? frontDoor : rearDoor;
+            SetLastLeg(routine, entry, entry);
+            var route = (IList)GetPrivateField(routine, "Route");
+            route.Add(exit);
+            route.Add(exit + (front ? Vector2.down : Vector2.up) * 70f);
+            SetPrivateField(routine, "TouristId", 1);
+            SetPrivateField(routine, "PortalEntryRouteIndex", 0);
+            SetPrivateField(routine, "PortalExitRouteIndex", 1);
+            var move = FindPrivateMethod("MoveAlongRoutine", 2);
+            move.Invoke(spawner, new[] { routine, (object)0.1f });
+            Assert.That(tourist.activeSelf, Is.False);
+            move.Invoke(spawner, new[] { routine, (object)5f });
+            Assert.That(tourist.activeSelf, Is.True);
+            Assert.That(GetPrivateField(routine, "PathPosition"), Is.EqualTo(exit));
+            Assert.That(tourist.transform.parent.name, Is.EqualTo(front ? "TouristEntryLayer" : "TouristContainer"));
+            move.Invoke(spawner, new[] { routine, (object)0.1f });
+            Assert.That(tourist.transform.parent.name, Is.EqualTo(front ? "TouristEntryLayer" : "TouristContainer"));
+            move.Invoke(spawner, new[] { routine, (object)0.8f });
+            Assert.That(tourist.transform.parent, Is.SameAs(containerObject.transform));
+        }
+
         private static void SetLastLeg(object routine, Vector2 position, Vector2 door)
         {
             var route = (IList)GetPrivateField(routine, "Route");

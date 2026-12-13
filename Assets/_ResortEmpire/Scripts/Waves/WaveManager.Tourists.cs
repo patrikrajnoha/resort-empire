@@ -42,6 +42,7 @@ namespace ResortEmpire.Gameplay.Waves
         public bool AtDestination;
         public bool Visible;
         public bool BarAisle;
+        public bool LeavingReceptionFrontDoor;
         public TouristVisitPhase Phase;
     }
 
