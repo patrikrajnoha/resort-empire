@@ -12,8 +12,8 @@ assigned in advance so the tourists involved can finish them before returning to
 
 | Phase | Simulation and presentation |
 | --- | --- |
-| On boat | The scheduled time, dock signal and first destination must be ready. Only one tourist traverses the gangway at a time. |
-| Traveling | The same tourist walks toward their next planned service, including before its demand releases. An early arrival stays at the approach until that need releases. Traveling visitors use neither a waiting spot nor an occupied seat in the counters. |
+| On boat | The scheduled time and dock signal must be ready, and the tourist's first visit must have released. A tourist therefore never lands only to stand at a door waiting for demand. Only one tourist traverses the gangway at a time. |
+| Traveling | The same tourist walks toward their next planned service, including before its demand releases. An early arrival stays at the approach until that need releases, checking their phone and taking photos meanwhile. Traveling visitors use neither a waiting spot nor an occupied seat in the counters. |
 | Waiting | The visitor physically reaches the line before joining the building's FIFO. Authored slots are used first. Longer lines extend along existing paths and into separated, reachable positions. The queue retains its identities during Worker transfers. Guests check their phones, take photos and show feedback as their actual wait crosses the patience threshold. |
 | Admitted | The person at the front leaves the line and reserves one available service position while walking to it. The reservation prevents a second admission from taking that position. |
 | In service | Only a tourist who has reached the service position starts service and counts in the marker and Tablet occupancy. Completing service clears that position before the tourist leaves. |
@@ -23,7 +23,8 @@ Beach Bar guests take individual stools and use the drink animation, with the ca
 reserved on its authored levels. Restaurant guests use the existing approach, stairs and dining
 visuals, including chairs added to cover the upgraded capacities. Pool guests use the lounger
 layouts and the deck approaches. Reception and Bungalows figures enter at the authored
-entrances. Their artwork hides the interiors, so the occupied positions remain in the
+entrances. Reception guests come back out of the same front door and down its steps; the marker
+behind Reception has no door in the artwork and is not used as an individual tourist's exit. Their artwork hides the interiors, so the occupied positions remain in the
 gameplay count while the corresponding people are inside.
 
 Service demand, service durations, Worker utilization, boost rules and reward formulas use

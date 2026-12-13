@@ -1106,7 +1106,10 @@ namespace ResortEmpire.Gameplay.Integration
                 }
 
                 var seatedAtBar = routine.AtDestination && routine.BarSeatIndex >= 0 && !routine.WaitingForBarSeat;
-                if (routine.Synchronized && routine.WaitingForService && routine.AtDestination && routine.NeedUnitId != 0)
+                // Guests in a real line, and individual tourists who reached a building
+                // before their visit released, pass the time instead of standing idle.
+                if (routine.Synchronized && routine.WaitingForService && routine.AtDestination
+                    && (routine.NeedUnitId != 0 || routine.TouristId != 0))
                     AdvanceWaitingProp(routine, deltaTime);
                 else
                 {
@@ -1160,7 +1163,8 @@ namespace ResortEmpire.Gameplay.Integration
 
             routine.WaitingPropTime = (routine.WaitingPropTime + deltaTime) % WaitingPropCycle;
             // Offset by the need ID so neighbours in the line do not move in unison.
-            var time = (routine.WaitingPropTime + routine.NeedUnitId % 4 * 2.1f) % WaitingPropCycle;
+            var stagger = routine.NeedUnitId != 0 ? routine.NeedUnitId : routine.TouristId;
+            var time = (routine.WaitingPropTime + stagger % 4 * 2.1f) % WaitingPropCycle;
             if (time >= WaitingPhoneStart && time < WaitingPhoneStart + TouristActivityView.PhoneDuration)
                 routine.ActivityView.ShowQueueProp(TouristPropActivity.CheckPhone, time - WaitingPhoneStart, 1f);
             else if (time >= WaitingPhotoStart && time < WaitingPhotoStart + TouristActivityView.PhotoDuration)
@@ -1193,7 +1197,7 @@ namespace ResortEmpire.Gameplay.Integration
             routine.PortalExitRouteIndex = -1;
             routine.HideFromStartUntilPortalExit = false;
             routine.LeavingReceptionFrontDoor = routine.LeavingReceptionFrontDoor
-                && IsOnReceptionDoorstep(startPosition, GetPointPosition(receptionPoint));
+                && IsLeavingReceptionFrontDoor(routine, startPosition);
             routine.LeavingBarSeat = false;
             int destinationIndex = routine.RoutineIndex;
             var isPurchasedDestination = IsPurchasedDestination(destinationIndex);
@@ -1771,7 +1775,13 @@ namespace ResortEmpire.Gameplay.Integration
         private Vector2 GetDeparturePosition(TouristRoutineState routine)
         {
             if (routine.RoutineIndex == 0)
-                return GetPointPosition(receptionExitPoint);
+            {
+                // Individual tourists leave through the door they entered. The exit
+                // marker behind Reception has no door in the artwork, so reappearing
+                // there looks like a spawn point beside the palm.
+                var entrance = routine.TouristId != 0 ? GetReceptionEntryPoint() : null;
+                return GetPointPosition(entrance != null ? entrance : receptionExitPoint);
+            }
 
             if (routine.RoutineIndex == PoolDestination)
                 return routine.TouristId != 0 && routine.PoolSeat != null
@@ -2154,6 +2164,17 @@ namespace ResortEmpire.Gameplay.Integration
                     || Vector2.Dot(offset, (door - GetPointPosition(receptionExitPoint)).normalized) >= -0.5f);
         }
 
+        // Leaving through the front: from the door, down the steps to the front marker.
+        private bool IsLeavingReceptionFrontDoor(TouristRoutineState routine, Vector2 position)
+        {
+            if (receptionPoint == null)
+                return false;
+            if (IsOnReceptionDoorstep(position, GetPointPosition(receptionPoint)))
+                return true;
+            var entrance = routine.TouristId != 0 ? GetReceptionEntryPoint() : null;
+            return entrance != null && IsOnReceptionEntranceApproach(position, GetPointPosition(entrance));
+        }
+
         private bool IsOnReceptionEntranceApproach(Vector2 position, Vector2 door)
         {
             if (receptionPoint == null)
@@ -2179,8 +2200,7 @@ namespace ResortEmpire.Gameplay.Integration
             {
                 if (routine.LeavingReceptionFrontDoor)
                 {
-                    routine.LeavingReceptionFrontDoor = IsOnReceptionDoorstep(
-                        routine.PathPosition, GetPointPosition(receptionPoint));
+                    routine.LeavingReceptionFrontDoor = IsLeavingReceptionFrontDoor(routine, routine.PathPosition);
                     if (routine.LeavingReceptionFrontDoor)
                         return true;
                 }
