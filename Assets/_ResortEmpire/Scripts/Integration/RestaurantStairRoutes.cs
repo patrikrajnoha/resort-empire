@@ -48,7 +48,9 @@ namespace ResortEmpire.Gameplay.Integration
             return true;
         }
 
-        internal void ShowDiner(GameObject tourist)
+        internal int GetDinerSeat(GameObject tourist) => diningSeats.FindIndex(seat => seat.Guest == tourist);
+
+        internal void ShowDiner(GameObject tourist, int preferredSeat = -1)
         {
             if (diningSeatTemplate == null)
                 return;
@@ -63,7 +65,7 @@ namespace ResortEmpire.Gameplay.Integration
             var seatCount = route.DiningTables.Length;
             for (var offset = 0; offset < seatCount; offset++)
             {
-                var index = (nextDiningSeat + offset) % seatCount;
+                var index = ((preferredSeat >= 0 ? preferredSeat : nextDiningSeat) + offset) % seatCount;
                 while (index >= diningSeats.Count)
                     diningSeats.Add(Instantiate(diningSeatTemplate, diningSeatTemplate.transform.parent, false));
 

@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using ResortEmpire.Gameplay;
+using ResortEmpire.Gameplay.Waves;
 using UnityEngine;
 using UnityEngine.UI;
 
@@ -54,6 +55,7 @@ namespace ResortEmpire.Gameplay.Integration
             public int PortalExitRouteIndex = -1;
             public float PortalDelayRemaining;
             public bool HideFromStartUntilPortalExit;
+            public bool LeavingReceptionFrontDoor;
             public int BarSeatIndex = -1;
             public bool WaitingForBarSeat;
             public bool LeavingBarSeat;
@@ -78,6 +80,15 @@ namespace ResortEmpire.Gameplay.Integration
             /// <summary>Stays invisible during its start delay, so staggered departures appear one by one.</summary>
             public bool HiddenUntilStart;
             public float BoardingFadeRemaining;
+            public int TouristId;
+            public TouristVisitPhase VisitPhase;
+            public int QueueRank = -1;
+            public int PreferredSeat = -1;
+            public bool LeavingBuilding;
+            public bool RouteReady;
+            public float RouteRetryRemaining;
+            public bool WaitingFeedbackShown;
+            public bool UnhappyFeedbackShown;
 
             public bool IsOnRestaurantStairRoute =>
                 RouteIndex >= StairStartIndex && RouteIndex < StairEndIndex;
@@ -273,6 +284,8 @@ namespace ResortEmpire.Gameplay.Integration
         private void Step(float deltaTime)
         {
             AdvanceBarCat(deltaTime);
+            if (StepIndividualTourists(deltaTime))
+                return;
             if (synchronizeWithService)
                 StepSynchronized(deltaTime);
             if (ActiveTouristCount == 0 && !presentingWave)
@@ -285,6 +298,7 @@ namespace ResortEmpire.Gameplay.Integration
         {
             ResortDebugLevelOverride.Changed -= HandleDebugLevelChanged;
             UnbindFromGameplay();
+            StopCapturingIndividualPaths();
             DeactivateTourists();
             RefreshBarCat(-1);
             barSeatLayoutLevel = 0;
@@ -297,6 +311,7 @@ namespace ResortEmpire.Gameplay.Integration
             if (sleepingBarCat != null && Application.isPlaying)
                 Destroy(sleepingBarCat.gameObject);
             UnbindFromGameplay();
+            StopCapturingIndividualPaths();
             if (touristEntryLayer != null && Application.isPlaying)
                 Destroy(touristEntryLayer.gameObject);
             if (touristBarApproachLayer != null && Application.isPlaying)
@@ -377,7 +392,7 @@ namespace ResortEmpire.Gameplay.Integration
         private void FindBarSeatEntryPoints()
         {
             barSeatEntryPoints.Clear();
-            var markers = FindObjectsByType<RectTransform>(FindObjectsInactive.Include);
+            var markers = touristContainer.root.GetComponentsInChildren<RectTransform>(true);
             for (var index = 0; index < markers.Length; index++)
             {
                 var marker = markers[index];
@@ -483,6 +498,8 @@ namespace ResortEmpire.Gameplay.Integration
                 return;
 
             gameplayFacade = gameplayBootstrap;
+            if (DrivesIndividualTourists)
+                gameplayBootstrap.TouristPresentation = this;
             gameplayFacade.StateChanged += HandleStateChanged;
             gameplayFacade.NeedCompleted += HandleNeedCompleted;
             gameplayFacade.BuildingsChanged += HandleBarCatBuildingsChanged;
@@ -501,6 +518,8 @@ namespace ResortEmpire.Gameplay.Integration
             gameplayFacade.BuildingsChanged -= HandleBarCatBuildingsChanged;
             if (boatArrivalSignal != null)
                 boatArrivalSignal.Arrived -= HandleBoatArrived;
+            if (gameplayBootstrap != null && gameplayBootstrap.TouristPresentation == this)
+                gameplayBootstrap.TouristPresentation = null;
             gameplayFacade = null;
             subscribed = false;
         }
@@ -792,7 +811,10 @@ namespace ResortEmpire.Gameplay.Integration
         /// back toward the pier, so evenly spaced positions along it never leave the island paths.
         /// This reads navigation data only and does not reserve seats or affect roaming tourists.
         /// </summary>
-        public bool TryGetQueueRoute(BuildingId buildingId, List<Vector2> route)
+        public bool TryGetQueueRoute(BuildingId buildingId, List<Vector2> route) =>
+            TryGetQueueRoute(buildingId, route, fromLandingRegion: false);
+
+        internal bool TryGetQueueRoute(BuildingId buildingId, List<Vector2> route, bool fromLandingRegion)
         {
             if (route == null)
                 throw new ArgumentNullException(nameof(route));
@@ -814,14 +836,23 @@ namespace ResortEmpire.Gameplay.Integration
             var baseAnchor = islandBase.InverseTransformPoint(touristContainer.TransformPoint(anchorPosition));
             var baseSpawn = islandBase.InverseTransformPoint(touristContainer.TransformPoint(GetSpawnPointPosition()));
             var baseRoute = new List<Vector2>();
-            if (!navigationMap.TryFindPathToNearestReachable(baseAnchor, baseSpawn, baseRoute) || baseRoute.Count == 0)
-                return false;
+            if (fromLandingRegion)
+            {
+                if (!navigationMap.TryFindPathToNearestReachableInStartRegion(baseSpawn, baseAnchor, baseRoute))
+                    return false;
+                baseRoute.Reverse();
+            }
+            else
+            {
+                if (!navigationMap.TryFindPathToNearestReachable(baseAnchor, baseSpawn, baseRoute))
+                    return false;
+                route.Add(anchorPosition);
+            }
 
-            route.Add(anchorPosition);
             for (var index = 0; index < baseRoute.Count; index++)
             {
                 Vector2 point = touristContainer.InverseTransformPoint(islandBase.TransformPoint(baseRoute[index]));
-                if (Vector2.Distance(route[route.Count - 1], point) > 0.5f)
+                if (route.Count == 0 || Vector2.Distance(route[route.Count - 1], point) > 0.5f)
                     route.Add(point);
             }
 
@@ -1025,6 +1056,7 @@ namespace ResortEmpire.Gameplay.Integration
             restoredArrivalElapsed = null;
             fallbackQueueRoutes.Clear();
             representedNeeds.Clear();
+            individualRoutines.Clear();
         }
 
         private void AnimateTourists()
@@ -1058,6 +1090,8 @@ namespace ResortEmpire.Gameplay.Integration
                         visibility.alpha = Mathf.Clamp01(routine.BoardingFadeRemaining / BoardingFadeSeconds);
                     if (routine.BoardingFadeRemaining <= 0f)
                     {
+                        if (routine.TouristId != 0)
+                            gameplayBootstrap.TouristWave.TryBoardTourist(routine.TouristId);
                         SetTouristActive(routine.Tourist, false);
                         CompleteRoutine(routine);
                     }
@@ -1158,6 +1192,8 @@ namespace ResortEmpire.Gameplay.Integration
             routine.PortalEntryRouteIndex = -1;
             routine.PortalExitRouteIndex = -1;
             routine.HideFromStartUntilPortalExit = false;
+            routine.LeavingReceptionFrontDoor = routine.LeavingReceptionFrontDoor
+                && IsOnReceptionDoorstep(startPosition, GetPointPosition(receptionPoint));
             routine.LeavingBarSeat = false;
             int destinationIndex = routine.RoutineIndex;
             var isPurchasedDestination = IsPurchasedDestination(destinationIndex);
@@ -1239,6 +1275,7 @@ namespace ResortEmpire.Gameplay.Integration
 
             // Use the exact entrance or aisle point after the snapped navigation path.
             if (hasRestaurantStairs || barSeat.HasValue
+                || destinationIndex == 0 && routine.TouristId != 0 && routine.Route[routine.Route.Count - 1] != destination
                 || Vector2.Distance(routine.Route[routine.Route.Count - 1], destination) > 1f)
                 routine.Route.Add(destination);
             if (barSeat.HasValue)
@@ -1274,6 +1311,12 @@ namespace ResortEmpire.Gameplay.Integration
                 var touristRect = routine.Tourist.GetComponent<RectTransform>();
                 SetHorizontalFacing(touristRect, routine.Route[0].x - startPosition.x);
                 SetWalkingLayer(touristRect, true);
+                SetWalkingPosition(touristRect, startPosition);
+            }
+            else if (routine.LeavingReceptionFrontDoor)
+            {
+                var touristRect = (RectTransform)routine.Tourist.transform;
+                SetWalkingLayer(touristRect, false, atEntrance: true);
                 SetWalkingPosition(touristRect, startPosition);
             }
             SetTouristActive(routine.Tourist, !routine.HideFromStartUntilPortalExit);
@@ -1410,8 +1453,12 @@ namespace ResortEmpire.Gameplay.Integration
                     continue;
 
                 route.AddRange(entryRoute);
+                if (routine.TouristId != 0)
+                    route.Add(entry);
                 routine.PortalEntryRouteIndex = route.Count - 1;
                 routine.PortalExitRouteIndex = route.Count;
+                if (routine.TouristId != 0)
+                    route.Add(exit);
                 route.AddRange(destinationRoute);
                 return true;
             }
@@ -1462,12 +1509,22 @@ namespace ResortEmpire.Gameplay.Integration
 
             SetPose(routine, TouristPose.Walking);
             var remainingDistance = walkSpeed * deltaTime;
+            if (routine.TouristId != 0)
+                remainingDistance = SpaceIndividualWalk(routine, remainingDistance);
             bool onRestaurantStairs;
+            var revealAtExit = false;
             int targetIndex;
             Vector2 target;
             do
             {
                 targetIndex = Mathf.Clamp(routine.RouteIndex, 0, routine.Route.Count - 1);
+                if (routine.TouristId != 0 && targetIndex == routine.PortalExitRouteIndex
+                    && routine.PortalEntryRouteIndex >= 0 && routine.Tourist.activeSelf)
+                {
+                    SetWalkingLayer(rectTransform, false, IsReceptionFrontThreshold(routine.PathPosition));
+                    SetWalkingPosition(rectTransform, routine.PathPosition);
+                    HideAtBuildingEntrance(routine);
+                }
                 onRestaurantStairs = routine.IsOnRestaurantStairRoute;
                 target = routine.Route[targetIndex];
                 var previous = routine.PathPosition;
@@ -1479,8 +1536,17 @@ namespace ResortEmpire.Gameplay.Integration
 
                 routine.RouteIndex++;
                 remainingDistance -= distanceToTarget;
+                if (routine.TouristId != 0 && targetIndex == routine.PortalExitRouteIndex)
+                {
+                    // Finish the interior leg at walking speed before revealing the
+                    // tourist. Moving straight to the exit looks like a new arrival.
+                    routine.LeavingReceptionFrontDoor = IsReceptionFrontThreshold(target);
+                    revealAtExit = true;
+                    break;
+                }
                 // Render a portal threshold or the end of the stairs before changing layers.
-                if (routine.RouteIndex == routine.PortalExitRouteIndex || routine.RouteIndex >= routine.Route.Count
+                if (routine.TouristId == 0 && routine.RouteIndex == routine.PortalExitRouteIndex
+                    || routine.RouteIndex >= routine.Route.Count
                     || onRestaurantStairs != routine.IsOnRestaurantStairRoute)
                     break;
             } while (remainingDistance > 0f);
@@ -1489,7 +1555,9 @@ namespace ResortEmpire.Gameplay.Integration
                 IsAtForegroundEntrance(routine, targetIndex, target),
                 IsAtBarApproach(routine, targetIndex));
             SetWalkingPosition(rectTransform, routine.PathPosition);
-            if (routine.RouteIndex == routine.PortalExitRouteIndex)
+            if (revealAtExit)
+                SetTouristActive(routine.Tourist, true);
+            if (routine.TouristId == 0 && routine.RouteIndex == routine.PortalExitRouteIndex)
             {
                 HideAtBuildingEntrance(routine);
                 SetWalkingLayer(rectTransform, false);
@@ -1537,7 +1605,7 @@ namespace ResortEmpire.Gameplay.Integration
                 var entryPoint = routine.RoutineIndex == 2 && routine.RestaurantStairs.Count > 0
                     ? null
                     : GetEntryPoint(routine.RoutineIndex);
-                if (entryPoint != null)
+                if (entryPoint != null && (routine.TouristId == 0 || routine.RoutineIndex != 0))
                 {
                     routine.PathPosition = GetPointPosition(entryPoint);
                     SetTouristPosition(routine);
@@ -1545,7 +1613,7 @@ namespace ResortEmpire.Gameplay.Integration
 
                 HideAtBuildingEntrance(routine);
                 if (routine.RoutineIndex == 2 && restaurantStairRoutes != null)
-                    restaurantStairRoutes.ShowDiner(routine.Tourist);
+                    restaurantStairRoutes.ShowDiner(routine.Tourist, routine.PreferredSeat);
                 return;
             }
 
@@ -1553,6 +1621,8 @@ namespace ResortEmpire.Gameplay.Integration
             {
                 if (routine.BarSeatIndex < 0)
                 {
+                    if (routine.TouristId != 0)
+                        return;
                     if (routine.Synchronized)
                     {
                         BeginLeaving(routine);
@@ -1570,7 +1640,7 @@ namespace ResortEmpire.Gameplay.Integration
             else if (routine.Activity == TouristActivity.RelaxInPool)
             {
                 var seated = TryPlaceAtPoolSeat(routine);
-                if (!seated && routine.Synchronized)
+                if (!seated && routine.Synchronized && routine.TouristId == 0)
                     BeginLeaving(routine);
                 else if (!routine.Synchronized)
                     routine.DwellRemaining = seated ? poolDwellSeconds : 0f;
@@ -1579,6 +1649,26 @@ namespace ResortEmpire.Gameplay.Integration
 
         private bool TryPlaceAtPoolSeat(TouristRoutineState routine)
         {
+            if (!ReservePoolSeat(routine))
+                return false;
+            var seat = routine.PoolSeat;
+            var tourist = (RectTransform)routine.Tourist.transform;
+            tourist.SetParent(seat, false);
+            // The marker is aligned to the lounger. Fit the existing guest
+            // sprite inside its cushion without changing the walking pose.
+            tourist.localRotation = Quaternion.identity;
+            var scale = Mathf.Min(seat.rect.width / tourist.rect.width, seat.rect.height / tourist.rect.height);
+            tourist.localScale = Vector3.one * scale;
+            routine.PathPosition = Vector2.zero;
+            SetTouristPosition(routine);
+            SetPose(routine, TouristPose.Lounging);
+            return true;
+        }
+
+        private bool ReservePoolSeat(TouristRoutineState routine)
+        {
+            if (routine.PoolSeat != null)
+                return true;
             var levelIndex = GetBuildingLevel(BuildingId.Pool) - 1;
             if (poolSeatLayouts == null || levelIndex < 0 || levelIndex >= poolSeatLayouts.Length)
                 return false;
@@ -1587,23 +1677,14 @@ namespace ResortEmpire.Gameplay.Integration
             if (layout == null || !layout.gameObject.activeInHierarchy)
                 return false;
 
-            for (var index = 0; index < layout.childCount; index++)
+            for (var offset = 0; offset < layout.childCount; offset++)
             {
+                var index = (Mathf.Max(0, routine.PreferredSeat) + offset) % layout.childCount;
                 var seat = layout.GetChild(index) as RectTransform;
                 if (seat == null || !seat.gameObject.activeInHierarchy || IsPoolSeatOccupied(seat))
                     continue;
 
                 routine.PoolSeat = seat;
-                var tourist = (RectTransform)routine.Tourist.transform;
-                tourist.SetParent(seat, false);
-                // The marker is aligned to the lounger. Fit the existing guest
-                // sprite inside its cushion without changing the walking pose.
-                tourist.localRotation = Quaternion.identity;
-                var scale = Mathf.Min(seat.rect.width / tourist.rect.width, seat.rect.height / tourist.rect.height);
-                tourist.localScale = Vector3.one * scale;
-                routine.PathPosition = Vector2.zero;
-                SetTouristPosition(routine);
-                SetPose(routine, TouristPose.Lounging);
                 return true;
             }
 
@@ -1693,7 +1774,9 @@ namespace ResortEmpire.Gameplay.Integration
                 return GetPointPosition(receptionExitPoint);
 
             if (routine.RoutineIndex == PoolDestination)
-                return GetPointPosition(poolEntrancePoint);
+                return routine.TouristId != 0 && routine.PoolSeat != null
+                    ? (Vector2)touristContainer.InverseTransformPoint(routine.PoolSeat.position)
+                    : GetPointPosition(poolEntrancePoint);
 
             if (routine.RoutineIndex == 2)
             {
@@ -1926,7 +2009,7 @@ namespace ResortEmpire.Gameplay.Integration
 
             // Keep the established Level-1 visual ordering where possible,
             // then choose the next unreserved stool.
-            var preferredSeat = routine.SpawnSlot % capacity;
+            var preferredSeat = (routine.PreferredSeat >= 0 ? routine.PreferredSeat : routine.SpawnSlot) % capacity;
             for (var offset = 0; offset < capacity; offset++)
             {
                 var candidate = (preferredSeat + offset) % capacity;
@@ -2060,8 +2143,58 @@ namespace ResortEmpire.Gameplay.Integration
                 1f);
         }
 
-        private static bool IsAtForegroundEntrance(TouristRoutineState routine, int targetIndex, Vector2 target)
+        private bool IsReceptionFrontThreshold(Vector2 position) => receptionPoint != null
+            && (position - GetPointPosition(receptionPoint)).sqrMagnitude <= 1f;
+
+        private bool IsOnReceptionDoorstep(Vector2 position, Vector2 door)
         {
+            var offset = position - door;
+            return offset.sqrMagnitude <= ForegroundEntranceDistance * ForegroundEntranceDistance
+                && (receptionExitPoint == null
+                    || Vector2.Dot(offset, (door - GetPointPosition(receptionExitPoint)).normalized) >= -0.5f);
+        }
+
+        private bool IsOnReceptionEntranceApproach(Vector2 position, Vector2 door)
+        {
+            if (receptionPoint == null)
+                return IsOnReceptionDoorstep(position, door);
+
+            var approach = GetPointPosition(receptionPoint) - door;
+            var length = approach.magnitude;
+            if (length <= ForegroundEntranceDistance)
+                return IsOnReceptionDoorstep(position, door);
+
+            // The authored front marker is below the steps. A tourist can be
+            // in front of the steps before reaching the final navigation leg.
+            var direction = approach / length;
+            var offset = position - door;
+            var depth = Vector2.Dot(offset, direction);
+            return depth >= -0.5f && depth <= length
+                && (offset - direction * depth).sqrMagnitude <= ForegroundEntranceDistance * ForegroundEntranceDistance;
+        }
+
+        private bool IsAtForegroundEntrance(TouristRoutineState routine, int targetIndex, Vector2 target)
+        {
+            if (routine.TouristId != 0)
+            {
+                if (routine.LeavingReceptionFrontDoor)
+                {
+                    routine.LeavingReceptionFrontDoor = IsOnReceptionDoorstep(
+                        routine.PathPosition, GetPointPosition(receptionPoint));
+                    if (routine.LeavingReceptionFrontDoor)
+                        return true;
+                }
+                if (targetIndex == routine.PortalEntryRouteIndex && IsReceptionFrontThreshold(target))
+                    return IsOnReceptionDoorstep(routine.PathPosition, target);
+                if (routine.RoutineIndex == 0)
+                {
+                    var entrance = GetReceptionEntryPoint();
+                    var door = GetPointPosition(entrance);
+                    return !routine.WaitingForService && entrance != null
+                        && (routine.Route[routine.Route.Count - 1] - door).sqrMagnitude <= 1f
+                        && IsOnReceptionEntranceApproach(routine.PathPosition, door);
+                }
+            }
             if (routine.WaitingForService || targetIndex != routine.Route.Count - 1)
                 return false;
 
@@ -2083,7 +2216,8 @@ namespace ResortEmpire.Gameplay.Integration
             if (routine.LeavingBarSeat)
                 return targetIndex <= 1;
             return routine.RoutineIndex == 1 && routine.BarSeatIndex >= 0
-                && !routine.WaitingForService && targetIndex == routine.Route.Count - 1;
+                && !routine.WaitingForService
+                && (targetIndex == routine.Route.Count - 1 || routine.TouristId != 0);
         }
 
         private void KeepBarExitInFrontOfBar(TouristRoutineState routine)
@@ -2152,8 +2286,10 @@ namespace ResortEmpire.Gameplay.Integration
             // keep their authored layer behind buildings, including Reception's roof.
             touristEntryLayer = (RectTransform)new GameObject("TouristEntryLayer", typeof(RectTransform)).transform;
             touristEntryLayer.SetParent(touristContainer.parent, false);
-            if (barSeatOverlay != null && barSeatOverlay.parent == touristEntryLayer.parent)
-                touristEntryLayer.SetSiblingIndex(barSeatOverlay.GetSiblingIndex());
+            var firstForegroundIndex = receptionVisual.GetSiblingIndex() + 1;
+            var preferredIndex = barSeatOverlay != null && barSeatOverlay.parent == touristEntryLayer.parent
+                ? barSeatOverlay.GetSiblingIndex() : firstForegroundIndex;
+            touristEntryLayer.SetSiblingIndex(Mathf.Max(firstForegroundIndex, preferredIndex));
 
             return touristEntryLayer;
         }

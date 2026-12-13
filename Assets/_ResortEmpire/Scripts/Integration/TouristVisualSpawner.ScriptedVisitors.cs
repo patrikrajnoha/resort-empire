@@ -338,7 +338,12 @@ namespace ResortEmpire.Gameplay.Integration
                         continue;
                     if (!TryAssignOnshoreRepresentative(service.NeedUnitId, seated, limit)) break;
                 }
+            }
 
+            // A waiting line at an earlier building must not take the only
+            // available representative before occupied seats are reconciled.
+            foreach (var flow in snapshot.Needs)
+            {
                 foreach (var id in flow.WaitingUnitIds)
                 {
                     // Waiting units beyond the reachable queue layout are not represented.
@@ -351,14 +356,18 @@ namespace ResortEmpire.Gameplay.Integration
 
         private bool TryAssignOnshoreRepresentative(long id, LiveNeed need, int limit)
         {
-            var returning = FindReturningVisitor(need);
-            if (returning != null)
+            SortReturningVisitors(need);
+            var mapPier = islandBase.InverseTransformPoint(touristContainer.TransformPoint(GetSpawnPointPosition()));
+            foreach (var returning in returningCandidates)
             {
+                var start = returning.PathPosition;
+                var mapStart = islandBase.InverseTransformPoint(touristContainer.TransformPoint(start));
+                if (!TryFindWalkableRoute(mapStart, mapPier, routeProbe))
+                    continue;
                 if (TryRouteOnshoreRepresentative(returning, returning.PathPosition, id, need))
                     return true;
                 // Restore the walk back to the pier.
                 BeginLeaving(returning);
-                return false;
             }
 
             if (CountActiveSynchronizedRoutines() >= scriptedVisitorsArrived
@@ -411,7 +420,7 @@ namespace ResortEmpire.Gameplay.Integration
         private readonly List<TouristRoutineState> returningCandidates = new List<TouristRoutineState>();
         private readonly List<Vector2> routeProbe = new List<Vector2>();
 
-        private TouristRoutineState FindReturningVisitor(LiveNeed need)
+        private void SortReturningVisitors(LiveNeed need)
         {
             // A line is entered through its reachable front slot.
             var target = need.IsWaiting
@@ -429,19 +438,6 @@ namespace ResortEmpire.Gameplay.Integration
 
             // Prefer someone who was not just served there, then whoever is closest.
             returningCandidates.Sort((left, right) => Score(left).CompareTo(Score(right)));
-            // Only a visitor standing on the walkable island: the bar exit and similar art positions
-            // are off the map. From there, PrepareRoutine finds the building's own route (stairs,
-            // portals), and the walk back to the pier stays available if it cannot.
-            var mapPier = islandBase.InverseTransformPoint(touristContainer.TransformPoint(GetSpawnPointPosition()));
-            foreach (var guest in returningCandidates)
-            {
-                var mapStart = islandBase.InverseTransformPoint(touristContainer.TransformPoint(guest.PathPosition));
-                if (TryFindWalkableRoute(mapStart, mapPier, routeProbe))
-                    return guest;
-            }
-
-            return null;
-
             float Score(TouristRoutineState guest) => (guest.PathPosition - target).sqrMagnitude
                 + (guest.AssignedBuilding == need.Building ? 1e8f : 0f);
         }
@@ -483,18 +479,20 @@ namespace ResortEmpire.Gameplay.Integration
         /// already standing in the line steps along it, and a newcomer walks to the reachable front
         /// slot and then along the line to its place.
         /// </summary>
-        private bool PrepareQueuePlace(TouristRoutineState routine, Vector2 start, LiveNeed need, bool boarding = false)
+        private bool PrepareQueuePlace(TouristRoutineState routine, Vector2 start, LiveNeed need,
+            bool boarding = false, WaveSnapshot layout = null)
         {
             if (PrepareScriptedQueueRoute(routine, start, need.QueueSlot, boarding))
                 return true;
 
-            if (latestSnapshot == null || need.QueueRank < 0)
+            layout ??= latestSnapshot;
+            if (layout == null || need.QueueRank < 0)
                 return false;
 
             var line = new List<Vector2>();
             for (var rank = 0; rank <= Math.Max(need.QueueRank, QueueSlotsChecked - 1); rank++)
             {
-                if (!TryGetScriptedQueuePosition(latestSnapshot, need.Building, rank, out var position)) break;
+                if (!TryGetScriptedQueuePosition(layout, need.Building, rank, out var position)) break;
                 line.Add(position);
             }
             if (line.Count <= need.QueueRank)

@@ -230,6 +230,9 @@ MonoBehaviour:
       Scale: 0.93
     - Seat: {x: 0.30622008, y: 0.54066986}
       Scale: 0.67
+    - Seat: {x: 0.782, y: 0.366}
+      Scale: 0.85
+      FaceLeft: 1
   - Sprite: {fileID: 21300000, guid: 199f88c4544df4d44827740d10a0d164, type: 3}
     Waypoints:
     - {x: 0.9497608, y: 0.068580545}
@@ -250,6 +253,12 @@ MonoBehaviour:
       Scale: 0.85
     - Seat: {x: 0.3692185, y: 0.4617225}
       Scale: 0.72
+    - Seat: {x: 0.795, y: 0.326}
+      Scale: 0.84
+      FaceLeft: 1
+    - Seat: {x: 0.57, y: 0.306}
+      Scale: 0.88
+      FaceLeft: 1
   diningSeatTemplate: {fileID: 773881859184528395}
 --- !u!1 &6697906691300926590
 GameObject:

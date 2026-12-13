@@ -439,11 +439,12 @@ namespace ResortEmpire.Gameplay.Tests
         }
 
         private (TouristVisualSpawner Spawner, GuestQueueVisualizer Queues, RectTransform[] Nodes)
-            BindSceneSpawner(UnityEngine.SceneManagement.Scene scene)
+            BindSceneSpawner(UnityEngine.SceneManagement.Scene scene, bool individualVisitors = false)
         {
             var nodes = scene.GetRootGameObjects().SelectMany(root => root.GetComponentsInChildren<RectTransform>(true)).ToArray();
             var sceneSpawner = nodes.Single(node => node.name == "TouristVisuals").GetComponent<TouristVisualSpawner>();
             var sceneQueues = sceneSpawner.GetComponent<GuestQueueVisualizer>();
+            Set(sceneSpawner, "individualTouristLifecycle", individualVisitors);
             Set(sceneSpawner, "gameplayBootstrap", bootstrap);
             Set(sceneSpawner, "boatArrivalSignal", boatArrivalSignal);
             Set(sceneSpawner, "receptionEntryPoint", nodes.Single(node => node.name == "ReceptionEntrancePoint"));
@@ -455,6 +456,196 @@ namespace ResortEmpire.Gameplay.Tests
                 .Invoke(sceneSpawner, null);
 
             return (sceneSpawner, sceneQueues, nodes);
+        }
+
+        [TestCase(1, 12, 22, 1)]
+        [TestCase(2, 18, 44, 1)]
+        [TestCase(3, 24, 48, 1)]
+        [TestCase(4, 26, 56, 1)]
+        [TestCase(5, 34, 76, 2)]
+        [TestCase(6, 40, 95, 1)]
+        [TestCase(7, 42, 105, 1)]
+        [TestCase(8, 52, 135, 1)]
+        [TestCase(8, 52, 135, 3)]
+        public void IndividualVisitorsBoardOnceAndMatchPhysicalServiceInTheResortScene(
+            int waveId, int expectedTourists, int expectedNeeds, int startingBuildingLevel)
+        {
+            var scene = UnityEditor.SceneManagement.EditorSceneManager.OpenPreviewScene("Assets/_ResortEmpire/Scenes/Resort.unity");
+            try
+            {
+                var (sceneSpawner, queues, nodes) = BindSceneSpawner(scene, individualVisitors: true);
+                var config = AssetDatabase.LoadAssetAtPath<ResortEconomyConfig>(
+                    "Assets/_ResortEmpire/Data/Progression/DemoEconomy.asset").CreateRuntimeConfig();
+                config.InitialCoins = 1000;
+                var preset = ResortProgressionRuntime.CreateDebugWavePreset(config, waveId);
+                foreach (var building in preset.Buildings.Where(building => building.Level > 0))
+                    building.Level = startingBuildingLevel;
+                var save = new TestProgressionPersistence { Data = preset };
+                Assert.That(bootstrap.TryConfigureProgression(config, save), Is.True);
+                if (waveId >= 4)
+                    Assert.That(bootstrap.TryPurchaseBuilding(BuildingId.Pool).Succeeded, Is.True);
+                if (waveId >= 7)
+                    Assert.That(bootstrap.TryPurchaseBuilding(BuildingId.Bungalows).Succeeded, Is.True);
+                RenderOwnedBuildings(nodes);
+                Assert.That(bootstrap.TryStartWave().Succeeded, Is.True);
+
+                const float step = 0.1f;
+                void Frame()
+                {
+                    bootstrap.AdvanceSimulation(step);
+                    spawnerStep.Invoke(sceneSpawner, new object[] { step });
+                    visualizerStep.Invoke(queues, new object[] { step });
+                }
+
+                for (var frame = 0; frame < 60; frame++)
+                    Frame();
+                Assert.That(sceneSpawner.ActiveTouristCount, Is.Zero);
+                Assert.That(bootstrap.CurrentWaveSnapshot.ActiveServiceCount, Is.Zero);
+                boatArrivalSignal.NotifyArrived();
+
+                var identities = new HashSet<int>();
+                var boarding = new HashSet<int>();
+                var servedBuildings = new HashSet<BuildingId>();
+                var boardedTourists = new HashSet<int>();
+                var maxWaiting = 0;
+                var peakQueue = 0;
+                var exerciseRestore = waveId == 1 || waveId == 8 && startingBuildingLevel == 1;
+                var savedAndRestored = false;
+                var movedWorker = false;
+                var lastFrame = 0;
+                var mostRecentCompletion = 0;
+                var completed = 0;
+                for (; lastFrame < 9000 && bootstrap.CurrentPhase != GamePhase.WAVE_COMPLETE; lastFrame++)
+                {
+                    Frame();
+                    var routines = ((IList)Get(sceneSpawner, "touristRoutines")).Cast<object>().ToArray();
+                    var frameIds = new HashSet<int>();
+                    var leaving = 0;
+                    foreach (var routine in routines)
+                    {
+                        var id = (int)Get(routine, "TouristId");
+                        Assert.That(frameIds.Add(id), Is.True, "Each identity has at most one figure.");
+                        var phase = (TouristVisitPhase)Get(routine, "VisitPhase");
+                        if (identities.Add(id))
+                        {
+                            Assert.That(phase, Is.EqualTo(TouristVisitPhase.Disembarking));
+                            boarding.Add(id);
+                        }
+                        if ((float)Get(routine, "BoardingFadeRemaining") > 0f)
+                            boardedTourists.Add(id);
+                        if (phase == TouristVisitPhase.Departing)
+                            leaving++;
+                    }
+                    Assert.That(routines.Count(routine => (TouristVisitPhase)Get(routine, "VisitPhase")
+                        == TouristVisitPhase.Disembarking), Is.LessThanOrEqualTo(1));
+                    var wave = bootstrap.CurrentWaveSnapshot;
+                    if (wave.CompletedUnits != completed)
+                    {
+                        completed = wave.CompletedUnits;
+                        mostRecentCompletion = lastFrame;
+                    }
+                    if (wave.ArrivalsClosed && wave.Backlog > 0 && lastFrame - mostRecentCompletion > 1500)
+                        break;
+                    foreach (var service in wave.Needs)
+                    {
+                        Assert.That(sceneSpawner.GetOccupantCount(service.BuildingId), Is.EqualTo(service.ActiveServiceCount),
+                            $"Occupied seats match at {service.BuildingId} in frame {lastFrame}.");
+                        Assert.That(queues.GetVisibleGuestCount(service.BuildingId), Is.EqualTo(service.WaitingQueueLength),
+                            $"Visible line matches at {service.BuildingId} in frame {lastFrame}.");
+                        if (service.ActiveServiceCount > 0)
+                            servedBuildings.Add(service.BuildingId);
+                        if (service.BuildingId == BuildingId.BeachBar)
+                            Assert.That(sceneSpawner.VisibleBarSeatCount, Is.EqualTo(service.ActiveServiceCount));
+                        if (service.BuildingId == BuildingId.Restaurant)
+                            Assert.That(sceneSpawner.VisibleRestaurantSeatCount, Is.EqualTo(service.ActiveServiceCount));
+                        if (service.BuildingId == BuildingId.Pool)
+                        {
+                            var loungers = routines.Where(routine => (TouristVisitPhase)Get(routine, "VisitPhase") == TouristVisitPhase.InService
+                                    && (BuildingId)Get(routine, "AssignedBuilding") == BuildingId.Pool
+                                    && Flag(routine, "AtDestination"))
+                                .Select(routine => Get(routine, "PoolSeat")).ToArray();
+                            Assert.That(loungers.Count(lounger => lounger != null), Is.EqualTo(service.ActiveServiceCount));
+                            Assert.That(loungers.Distinct().Count(), Is.EqualTo(loungers.Length));
+                        }
+                        maxWaiting = System.Math.Max(maxWaiting, service.WaitingQueueLength);
+                    }
+                    if (maxWaiting > peakQueue)
+                    {
+                        peakQueue = maxWaiting;
+                        var slots = wave.Needs.SelectMany(need => queues.GetQueueSlots(need.BuildingId)).ToArray();
+                        Assert.That(slots.Distinct().Count(), Is.EqualTo(slots.Length));
+                    }
+                    if (leaving > 0)
+                        Assert.That(bootstrap.CurrentPhase, Is.EqualTo(GamePhase.WAVE_ACTIVE));
+
+                    if (waveId == 8 && startingBuildingLevel == 1 && !movedWorker && wave.WaitingQueueLength > 0)
+                    {
+                        var staffed = wave.WorkerAssignments.Select(worker => worker.BuildingId).ToArray();
+                        var destination = wave.Needs.First(need => !staffed.Contains(need.BuildingId)).BuildingId;
+                        Assert.That(bootstrap.TryReassignWorker(staffed[0], destination).Succeeded, Is.True);
+                        movedWorker = true;
+                    }
+
+                    if (exerciseRestore && !savedAndRestored && bootstrap.ActiveWaveElapsed > 35 && wave.ActiveServiceCount > 0)
+                    {
+                        var positions = routines.ToDictionary(routine => (int)Get(routine, "TouristId"),
+                            routine => (Vector2)Get(routine, "PathPosition"));
+                        if (waveId == 8)
+                        {
+                            var suspend = typeof(ResortGameplayBootstrap).GetMethod("OnApplicationPause",
+                                BindingFlags.Instance | BindingFlags.NonPublic);
+                            var time = bootstrap.SimulationTime;
+                            suspend.Invoke(bootstrap, new object[] { true });
+                            Frame();
+                            Assert.That(bootstrap.SimulationTime, Is.EqualTo(time));
+                            suspend.Invoke(bootstrap, new object[] { false });
+                            Assert.That(bootstrap.CurrentPhase, Is.EqualTo(GamePhase.WAVE_ACTIVE));
+                            Assert.That(boatArrivalSignal.HasArrived, Is.True);
+                        }
+                        Assert.That(bootstrap.TryPauseWave().Succeeded, Is.True);
+                        for (var frame = 0; frame < 15; frame++)
+                            Frame();
+                        foreach (var routine in routines)
+                            Assert.That((Vector2)Get(routine, "PathPosition"),
+                                Is.EqualTo(positions[(int)Get(routine, "TouristId")]));
+                        Assert.That(bootstrap.TrySaveProgress().Succeeded, Is.True);
+                        var path = System.IO.Path.Combine(System.IO.Path.GetTempPath(), System.Guid.NewGuid().ToString("N") + ".json");
+                        try
+                        {
+                            var disk = new JsonFileProgressionPersistence(path);
+                            disk.Save(save.Data);
+                            save.Data = disk.Load();
+                        }
+                        finally { System.IO.File.Delete(path); }
+                        Assert.That(bootstrap.TryReloadProgression(save), Is.True, bootstrap.ConfigurationDiagnostic);
+                        Assert.That(bootstrap.CurrentPhase, Is.EqualTo(GamePhase.WAVE_PAUSED));
+                        Frame();
+                        Assert.That(bootstrap.TryResumeWave().Succeeded, Is.True);
+                        savedAndRestored = true;
+                    }
+                }
+                Assert.That(bootstrap.CurrentPhase, Is.EqualTo(GamePhase.WAVE_COMPLETE),
+                    $"Wave blocked after {lastFrame} frames. Completed {bootstrap.CurrentWaveSnapshot.CompletedUnits}/{expectedNeeds}. " +
+                    string.Join(", ", ((IList)Get(sceneSpawner, "touristRoutines")).Cast<object>()
+                        .Select(r => $"{Get(r, "TouristId")} {Get(r, "VisitPhase")} {Get(r, "AssignedBuilding")} " +
+                            $"at {Get(r, "PathPosition")} with rank {Get(r, "QueueRank")}, " +
+                            $"route {Get(r, "RouteIndex")}/{((IList)Get(r, "Route")).Count}, ready {Get(r, "RouteReady")}, " +
+                            $"exiting {Get(r, "LeavingBuilding")}, settled {Get(r, "AtDestination")}")));
+                Assert.That(boarding, Has.Count.EqualTo(expectedTourists));
+                Assert.That(boardedTourists, Has.Count.EqualTo(expectedTourists));
+                Assert.That(bootstrap.CurrentWaveSnapshot.CompletionRecords, Has.Count.EqualTo(expectedNeeds));
+                Assert.That(servedBuildings, Has.Count.EqualTo(waveId < 4 ? 3 : waveId < 7 ? 4 : 5));
+                if (startingBuildingLevel == 1)
+                    Assert.That(maxWaiting, Is.Positive);
+                Assert.That(savedAndRestored, Is.EqualTo(exerciseRestore));
+                if (waveId == 8 && startingBuildingLevel == 1)
+                    Assert.That(movedWorker, Is.True);
+                Assert.That(sceneSpawner.ActiveTouristCount, Is.Zero);
+            }
+            finally
+            {
+                UnityEditor.SceneManagement.EditorSceneManager.ClosePreviewScene(scene);
+            }
         }
 
         private void RenderOwnedBuildings(RectTransform[] nodes)

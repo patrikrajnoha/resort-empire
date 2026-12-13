@@ -380,7 +380,7 @@ namespace ResortEmpire.Gameplay.Waves
                 records);
         }
 
-        private void ResetRuntime(WaveDefinition waveDefinition)
+        private void ResetRuntime(WaveDefinition waveDefinition, bool? restoreIndividualTourists = null)
         {
             definition = waveDefinition;
             incomingElapsed = 0d;
@@ -439,6 +439,7 @@ namespace ResortEmpire.Gameplay.Waves
                 }
                 scheduledEvents.Add(eventRuntime);
             }
+            ResetTourists(restoreIndividualTourists);
         }
 
         private NeedFlowRuntime EnsureFlow(NeedType needType, BuildingRuntime building)
@@ -481,6 +482,7 @@ namespace ResortEmpire.Gameplay.Waves
                     if (targetBuilding == null)
                     {
                         eventRuntime.IsFiltered = true;
+                        SkipTouristEvent(eventRuntime);
                         continue;
                     }
 
@@ -490,6 +492,9 @@ namespace ResortEmpire.Gameplay.Waves
                 }
 
                 eventRuntime.IsStarted = true;
+                if (eventRuntime.Definition.Kind == ScheduledDemandEventKind.SuddenRush)
+                    foreach (var tourist in tourists)
+                        UpdateItinerary(tourist);
             }
         }
 
@@ -502,7 +507,7 @@ namespace ResortEmpire.Gameplay.Waves
                 {
                     var arrivalOffset = BaseArrivalTime(flow);
                     flow.BaseEmitted++;
-                    EmitUnit(flow, waveStartTime + arrivalOffset);
+                    EmitUnit(flow, waveStartTime + arrivalOffset, flow.Tourists, flow.BaseEmitted - 1);
                 }
             }
         }
@@ -519,20 +524,25 @@ namespace ResortEmpire.Gameplay.Waves
                 {
                     var arrivalOffset = EventDemandTime(eventRuntime);
                     eventRuntime.Emitted++;
-                    EmitUnit(eventRuntime.Flow, waveStartTime + arrivalOffset);
+                    EmitUnit(eventRuntime.Flow, waveStartTime + arrivalOffset, eventRuntime.Tourists, eventRuntime.Emitted - 1);
                 }
             }
         }
 
-        private void EmitUnit(NeedFlowRuntime flow, double arrivalTime)
+        private void EmitUnit(NeedFlowRuntime flow, double arrivalTime, int[] assignedTourists, int index)
         {
             var unit = new NeedRuntime(nextNeedUnitId++, definition.WaveId, flow.NeedType, arrivalTime);
             flow.DemandArrived++;
-            flow.Building.Queue.Enqueue(unit);
+            if (HasIndividualTourists)
+                AddTouristNeed(assignedTourists[index], unit);
+            else
+                flow.Building.Queue.Enqueue(unit);
         }
 
         private void AdmitWaitingUnits()
         {
+            if (HasIndividualTourists)
+                return;
             foreach (var building in buildings)
             {
                 while (building.ServiceSlots.HasCapacity && building.Queue.TryDequeue(out var unit))
@@ -564,6 +574,7 @@ namespace ResortEmpire.Gameplay.Waves
                     flow.CompletedUnits++;
                     var record = completedUnit.GetCompletionRecord();
                     completionRecords.Add(record);
+                    CompleteTouristNeed(completedUnit.NeedUnitId);
                     NeedCompleted?.Invoke(record);
                 }
             }
@@ -576,6 +587,8 @@ namespace ResortEmpire.Gameplay.Waves
         private bool TryCompleteWave()
         {
             if (!arrivalsClosed || !AllDemandEmitted() || !AllScheduledEventsResolved())
+                return false;
+            if (HasIndividualTourists && boardedTourists != tourists.Length)
                 return false;
             foreach (var building in buildings)
             {
@@ -772,6 +785,7 @@ namespace ResortEmpire.Gameplay.Waves
 
         private sealed class BuildingRuntime
         {
+            public int ReservedSeats;
             public BuildingRuntime(BuildingSnapshot snapshot)
             {
                 Snapshot = snapshot;
@@ -790,6 +804,7 @@ namespace ResortEmpire.Gameplay.Waves
 
         private sealed class NeedFlowRuntime
         {
+            public int[] Tourists;
             public NeedFlowRuntime(NeedType needType, BuildingRuntime building)
             {
                 NeedType = needType;
@@ -808,6 +823,7 @@ namespace ResortEmpire.Gameplay.Waves
 
         private sealed class ScheduledEventRuntime
         {
+            public int[] Tourists;
             public ScheduledEventRuntime(ScheduledDemandEvent definition)
             {
                 Definition = definition;

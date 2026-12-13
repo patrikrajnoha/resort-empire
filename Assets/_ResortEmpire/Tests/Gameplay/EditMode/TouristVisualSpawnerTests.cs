@@ -251,6 +251,30 @@ namespace ResortEmpire.Gameplay.Tests
         }
 
         [Test]
+        public void IndividualTouristWalksThroughPortalBeforeReappearing()
+        {
+            FindPrivateMethod("SetWaveVisibility", 1).Invoke(spawner, new object[] { true });
+            var routine = ((IList)GetPrivateField(spawner, "touristRoutines"))[0];
+            var entrance = new Vector2(10f, 50f);
+            var exit = new Vector2(100f, 50f);
+            SetLastLeg(routine, entrance, entrance);
+            ((IList)GetPrivateField(routine, "Route")).Add(exit);
+            ((IList)GetPrivateField(routine, "Route")).Add(exit + Vector2.right * 20f);
+            SetPrivateField(routine, "TouristId", 1);
+            SetPrivateField(routine, "PortalEntryRouteIndex", 0);
+            SetPrivateField(routine, "PortalExitRouteIndex", 1);
+            var guest = (GameObject)GetPrivateField(routine, "Tourist");
+            var step = FindPrivateMethod("MoveAlongRoutine", 2);
+            step.Invoke(spawner, new[] { routine, (object)0.1f });
+            var position = (Vector2)GetPrivateField(routine, "PathPosition");
+            Assert.That(position.x, Is.GreaterThan(entrance.x).And.LessThan(exit.x));
+            Assert.That(guest.activeSelf, Is.False);
+            step.Invoke(spawner, new[] { routine, (object)5f });
+            Assert.That(GetPrivateField(routine, "PathPosition"), Is.EqualTo(exit));
+            Assert.That(guest.activeSelf, Is.True);
+        }
+
+        [Test]
         public void TouristUsesItsWholeWalkingStepAcrossWaypointsWithoutBobbingOffThePath()
         {
             FindPrivateMethod("SetWaveVisibility", 1).Invoke(spawner, new object[] { true });
@@ -346,6 +370,84 @@ namespace ResortEmpire.Gameplay.Tests
             Assert.That(barApproachLayer.GetSiblingIndex(), Is.LessThan(receptionVisual.GetSiblingIndex()));
             Assert.That(barGuest.activeSelf, Is.True);
             Assert.That(other.transform.parent, Is.SameAs(containerObject.transform));
+        }
+
+        [Test]
+        public void IndividualReceptionGuestUsesForegroundOnlyOnTheDoorstep()
+        {
+            containerObject.transform.SetParent(islandBaseObject.transform, false);
+            var reception = new GameObject("Reception", typeof(RectTransform)).transform;
+            reception.SetParent(islandBaseObject.transform, false);
+            SetPrivateField(spawner, "receptionNavigationObstacle", reception);
+            ((RectTransform)GetPrivateField(spawner, "receptionExitPoint")).anchoredPosition = new Vector2(190f, 20f);
+            FindPrivateMethod("SetWaveVisibility", 1).Invoke(spawner, new object[] { true });
+            var routine = ((IList)GetPrivateField(spawner, "touristRoutines"))[0];
+            var tourist = (GameObject)GetPrivateField(routine, "Tourist");
+            var move = FindPrivateMethod("MoveAlongRoutine", 2);
+            var door = receptionEntryPoint.anchoredPosition;
+            SetPrivateField(routine, "TouristId", 1);
+            SetLastLeg(routine, door + Vector2.up * 15f, door);
+            move.Invoke(spawner, new[] { routine, (object)0.05f });
+            Assert.That(tourist.transform.parent, Is.SameAs(containerObject.transform));
+            Assert.That(tourist.activeSelf, Is.True);
+
+            ((RectTransform)GetPrivateField(spawner, "receptionPoint")).anchoredPosition = door + new Vector2(20f, -100f);
+            SetLastLeg(routine, door + Vector2.up * 15f, door);
+            move.Invoke(spawner, new[] { routine, (object)0.05f });
+            Assert.That(tourist.transform.parent, Is.SameAs(containerObject.transform));
+
+            SetLastLeg(routine, door + new Vector2(11f, -55f), door + new Vector2(6f, -32f));
+            ((IList)GetPrivateField(routine, "Route")).Add(door);
+            move.Invoke(spawner, new[] { routine, (object)0.05f });
+            Assert.That((int)GetPrivateField(routine, "RouteIndex"), Is.Zero);
+            Assert.That(tourist.transform.parent.name, Is.EqualTo("TouristEntryLayer"));
+            Assert.That(tourist.activeSelf, Is.True);
+
+            SetLastLeg(routine, door + Vector2.down * 15f, door);
+            move.Invoke(spawner, new[] { routine, (object)0.05f });
+            Assert.That(tourist.transform.parent.name, Is.EqualTo("TouristEntryLayer"));
+            Assert.That(tourist.transform.parent.GetSiblingIndex(), Is.GreaterThan(reception.GetSiblingIndex()));
+            Assert.That(tourist.activeSelf, Is.True);
+            move.Invoke(spawner, new[] { routine, (object)1f });
+            Assert.That(GetPrivateField(routine, "PathPosition"), Is.EqualTo(door));
+            Assert.That(tourist.activeSelf, Is.False);
+        }
+
+        [TestCase(true)]
+        [TestCase(false)]
+        public void ReceptionPortalExitRevealsOnTheAuthoredSide(bool front)
+        {
+            containerObject.transform.SetParent(islandBaseObject.transform, false);
+            var reception = new GameObject("Reception", typeof(RectTransform)).transform;
+            reception.SetParent(islandBaseObject.transform, false);
+            SetPrivateField(spawner, "receptionNavigationObstacle", reception);
+            var frontDoor = new Vector2(190f, -45f);
+            var rearDoor = new Vector2(190f, 20f);
+            ((RectTransform)GetPrivateField(spawner, "receptionPoint")).anchoredPosition = frontDoor;
+            ((RectTransform)GetPrivateField(spawner, "receptionExitPoint")).anchoredPosition = rearDoor;
+            FindPrivateMethod("SetWaveVisibility", 1).Invoke(spawner, new object[] { true });
+            var routine = ((IList)GetPrivateField(spawner, "touristRoutines"))[0];
+            var tourist = (GameObject)GetPrivateField(routine, "Tourist");
+            var entry = front ? rearDoor : frontDoor;
+            var exit = front ? frontDoor : rearDoor;
+            SetLastLeg(routine, entry, entry);
+            var route = (IList)GetPrivateField(routine, "Route");
+            route.Add(exit);
+            route.Add(exit + (front ? Vector2.down : Vector2.up) * 70f);
+            SetPrivateField(routine, "TouristId", 1);
+            SetPrivateField(routine, "PortalEntryRouteIndex", 0);
+            SetPrivateField(routine, "PortalExitRouteIndex", 1);
+            var move = FindPrivateMethod("MoveAlongRoutine", 2);
+            move.Invoke(spawner, new[] { routine, (object)0.1f });
+            Assert.That(tourist.activeSelf, Is.False);
+            move.Invoke(spawner, new[] { routine, (object)5f });
+            Assert.That(tourist.activeSelf, Is.True);
+            Assert.That(GetPrivateField(routine, "PathPosition"), Is.EqualTo(exit));
+            Assert.That(tourist.transform.parent.name, Is.EqualTo(front ? "TouristEntryLayer" : "TouristContainer"));
+            move.Invoke(spawner, new[] { routine, (object)0.1f });
+            Assert.That(tourist.transform.parent.name, Is.EqualTo(front ? "TouristEntryLayer" : "TouristContainer"));
+            move.Invoke(spawner, new[] { routine, (object)0.8f });
+            Assert.That(tourist.transform.parent, Is.SameAs(containerObject.transform));
         }
 
         private static void SetLastLeg(object routine, Vector2 position, Vector2 door)
@@ -921,10 +1023,10 @@ namespace ResortEmpire.Gameplay.Tests
                 Assert.That(((GameObject)tourist).activeSelf, Is.False);
         }
 
-        [TestCase(1, 4)]
-        [TestCase(2, 4)]
-        [TestCase(3, 5)]
-        public void RestaurantFillsDistinctTablesAndReusesVacatedPlaces(int level, int tableCount)
+        [TestCase(1, 4, 2)]
+        [TestCase(2, 5, 1)]
+        [TestCase(3, 7, 2)]
+        public void RestaurantFillsDistinctTablesAndReusesVacatedPlaces(int level, int tableCount, int facingLeft)
         {
             const string root = "Assets/_ResortEmpire/";
             var prefab = AssetDatabase.LoadAssetAtPath<GameObject>(root + "Prefabs/Buildings/Restaurant.prefab");
@@ -953,8 +1055,8 @@ namespace ResortEmpire.Gameplay.Tests
 
             foreach (var guest in guests)
             {
-                show.Invoke(stairs, new object[] { guest });
-                show.Invoke(stairs, new object[] { guest });
+                show.Invoke(stairs, new object[] { guest, -1 });
+                show.Invoke(stairs, new object[] { guest, -1 });
             }
 
             var occupied = restaurant.GetComponentsInChildren<RestaurantDiningVisual>();
@@ -962,11 +1064,11 @@ namespace ResortEmpire.Gameplay.Tests
             Assert.That(occupied.Select(seat => seat.transform.position).Distinct().Count(), Is.EqualTo(tableCount));
             var portraits = occupied.Select(seat => (Image)GetPrivateField(seat, "portrait")).ToArray();
             Assert.That(portraits.Select(image => image.sprite), Is.EquivalentTo(sprites.Take(tableCount)));
-            Assert.That(portraits.Count(image => image.rectTransform.localScale.x < 0f), Is.EqualTo(level == 1 ? 2 : 0));
+            Assert.That(portraits.Count(image => image.rectTransform.localScale.x < 0f), Is.EqualTo(facingLeft));
             var freedSeat = occupied.Single(seat => ReferenceEquals(GetPrivateField(seat, "guest"), guests[0]));
             release.Invoke(stairs, new object[] { guests[0] });
             Assert.That(restaurant.GetComponentsInChildren<RestaurantDiningVisual>(), Has.Length.EqualTo(tableCount - 1));
-            show.Invoke(stairs, new object[] { guests[tableCount] });
+            show.Invoke(stairs, new object[] { guests[tableCount], -1 });
             Assert.That(GetPrivateField(freedSeat, "guest"), Is.SameAs(guests[tableCount]));
             Assert.That(restaurant.GetComponentsInChildren<RestaurantDiningVisual>(true), Has.Length.EqualTo(tableCount + 1));
             clear.Invoke(stairs, null);

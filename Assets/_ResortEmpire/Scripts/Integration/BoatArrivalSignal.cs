@@ -11,6 +11,9 @@ namespace ResortEmpire.Gameplay.Integration
     public sealed class BoatArrivalSignal : MonoBehaviour
     {
         public event Action Arrived;
+        public event Action<float> ManualSimulationStep;
+
+        internal void StepManually(float deltaTime) => ManualSimulationStep?.Invoke(deltaTime);
 
         public bool HasArrived { get; private set; }
 

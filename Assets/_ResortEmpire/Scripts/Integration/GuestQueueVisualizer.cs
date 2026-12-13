@@ -122,6 +122,8 @@ namespace ResortEmpire.Gameplay.Integration
         /// <summary>Waiting guests currently standing in line at <paramref name="buildingId"/>.</summary>
         public int GetVisibleGuestCount(BuildingId buildingId)
         {
+            if (touristSpawner != null && touristSpawner.UsesIndividualTourists)
+                return touristSpawner.GetIndividualQueueCount(buildingId);
             return views.TryGetValue(buildingId, out var view) ? view.Line.Count : 0;
         }
 
@@ -196,7 +198,7 @@ namespace ResortEmpire.Gameplay.Integration
                 RefreshQueues();
             }
 
-            if (model != null)
+            if (model != null && !touristSpawner.UsesIndividualTourists)
             {
                 bubbleRequests.Clear();
                 model.Advance(deltaTime, gameplay.SimulationTime, bubbles.Count, bubbleRequests);
@@ -260,6 +262,8 @@ namespace ResortEmpire.Gameplay.Integration
 
         private void HandleWaveCompleted(WaveSnapshot snapshot)
         {
+            if (touristSpawner != null && touristSpawner.UsesIndividualTourists)
+                return;
             DissatisfiedDepartureCount = 0;
             if (!showing || snapshot == null || snapshot.CompletionRecords == null || touristSpawner == null)
                 return;
@@ -394,7 +398,7 @@ namespace ResortEmpire.Gameplay.Integration
 
         internal bool TryGetScriptedQueueSlot(WaveSnapshot snapshot, BuildingId building, int index, out Vector2 position)
         {
-            if (layoutsDirty || !views.ContainsKey(building))
+            if (layoutsDirty || !views.ContainsKey(building) || layoutWaveId != snapshot.WaveId)
                 RebuildLayouts(snapshot);
 
             if (views.TryGetValue(building, out var view) && index < view.Slots.Count)
@@ -477,8 +481,10 @@ namespace ResortEmpire.Gameplay.Integration
         private void RebuildLayouts(WaveSnapshot snapshot)
         {
             layoutsDirty = false;
+            layoutWaveId = snapshot?.WaveId ?? 0;
             CollectArtShapes();
             reservedSlots.Clear();
+            var individualVisitors = touristSpawner.UsesIndividualTourists;
             foreach (var buildingId in LayoutOrder)
             {
                 if (!views.TryGetValue(buildingId, out var view))
@@ -491,7 +497,11 @@ namespace ResortEmpire.Gameplay.Integration
                 view.SpawnPoints.Clear();
                 view.Route.Clear();
                 var authored = TryGetAuthoredLine(buildingId, routeBuffer);
-                if (HasNeed(snapshot, buildingId) && (authored || touristSpawner.TryGetQueueRoute(buildingId, routeBuffer)))
+                var useLandingRoute = individualVisitors && buildingId == BuildingId.BeachBar;
+                if (authored && useLandingRoute && !touristSpawner.CanApproachAuthoredQueueHead(routeBuffer[0]))
+                    authored = false;
+                if (HasNeed(snapshot, buildingId) && (authored ||
+                    touristSpawner.TryGetQueueRoute(buildingId, routeBuffer, fromLandingRegion: useLandingRoute)))
                 {
                     view.Route.AddRange(routeBuffer);
                     var distances = new List<float>(settings.MaxVisibleGuests);
@@ -519,6 +529,73 @@ namespace ResortEmpire.Gameplay.Integration
 
                 // Guests beyond the new layout leave; the rest walk to their new places.
                 SyncLine(view, Mathf.Min(view.Line.Count, view.Slots.Count));
+            }
+            if (individualVisitors && snapshot != null)
+                ExtendIndividualQueues(snapshot);
+        }
+
+        private int layoutWaveId;
+        private readonly List<Vector2> queueCandidates = new List<Vector2>();
+        private readonly List<Vector2> queueExtension = new List<Vector2>();
+
+        private void ExtendIndividualQueues(WaveSnapshot snapshot)
+        {
+            // Reserve a position for each potential need at the building, including
+            // the maximum extra rush demand. Shared spacing keeps neighbouring
+            // buildings' queues distinct when their walkable paths meet.
+            touristSpawner.CollectWalkableQueuePositions(guestSpacing, queueCandidates);
+            queueCandidates.RemoveAll(position => !IsClearOfBuildings(position));
+            var minimumDistance = guestSpacing * 0.9f;
+            var minimumSquared = minimumDistance * minimumDistance;
+            var rush = snapshot.WaveId == 2 ? gameplayBootstrap?.ProgressionConfiguration?.RushUnits ?? 0 : 0;
+            foreach (var flow in snapshot.Needs)
+            {
+                var view = views[flow.BuildingId];
+                var slots = view.Slots;
+                var target = Mathf.Min(snapshot.VisualGuestCount, flow.DemandTotal + rush);
+                var tail = slots.Count > 0 ? slots[slots.Count - 1]
+                    : view.Route.Count > 0 ? view.Route[0] : Vector2.zero;
+                if (touristSpawner.TryGetQueueRoute(flow.BuildingId, queueExtension,
+                    fromLandingRegion: flow.BuildingId == BuildingId.BeachBar))
+                {
+                    if (slots.Count == 0)
+                        tail = queueExtension[0];
+                    var nearest = 0;
+                    for (var index = 1; index < queueExtension.Count; index++)
+                        if ((queueExtension[index] - tail).sqrMagnitude < (queueExtension[nearest] - tail).sqrMagnitude)
+                            nearest = index;
+                    queueExtension.RemoveRange(0, nearest);
+                    var before = slots.Count;
+                    GuestQueueLayout.PlaceSlots(queueExtension, target - before, 0f, guestSpacing,
+                        minimumDistance, IsClearOfBuildings, reservedSlots, slots);
+                    for (var index = before; index < slots.Count; index++)
+                        reservedSlots.Add(slots[index]);
+                    if (slots.Count > 0)
+                        tail = slots[slots.Count - 1];
+                }
+
+                while (slots.Count < target)
+                {
+                    var bestIndex = -1;
+                    var bestDistance = float.PositiveInfinity;
+                    for (var index = 0; index < queueCandidates.Count; index++)
+                    {
+                        var candidate = queueCandidates[index];
+                        var distance = (candidate - tail).sqrMagnitude;
+                        if (distance >= bestDistance || reservedSlots.Exists(slot => (slot - candidate).sqrMagnitude < minimumSquared))
+                            continue;
+                        bestIndex = index;
+                        bestDistance = distance;
+                    }
+                    if (bestIndex < 0)
+                        break;
+                    tail = queueCandidates[bestIndex];
+                    queueCandidates.RemoveAt(bestIndex);
+                    if (!touristSpawner.IsQueuePositionReachable(tail))
+                        continue;
+                    reservedSlots.Add(tail);
+                    slots.Add(tail);
+                }
             }
         }
 
@@ -862,6 +939,16 @@ namespace ResortEmpire.Gameplay.Integration
             bubble.Rect.gameObject.SetActive(true);
             bubbles.Add(bubble);
             PositionBubble(bubble);
+        }
+
+        internal void ShowTouristFeedback(GuestBubbleKind kind, RectTransform target, bool departure = false)
+        {
+            if (touristSpawner == null || touristSpawner.TouristContainer == null)
+                return;
+            EnsureLayers();
+            ShowFollowingBubble(kind, target);
+            if (departure)
+                DissatisfiedDepartureCount++;
         }
 
         private Vector2 FollowPosition(RectTransform target)

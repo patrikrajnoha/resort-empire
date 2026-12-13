@@ -745,8 +745,19 @@ namespace ResortEmpire.Gameplay.Tests
             var tablet = SceneComponent<ResortEmpire.UI.ResponsiveEdgePanel>("WaveNeedsPanel");
             Tap(TabletButton());
             yield return WaitUntil(() => tablet.IsFullyOpen, "the first QA wave tablet");
-            game.AdvanceSimulation(113d);
-            yield return WaitUntil(() => TabletShows(tablet, "COMPLETE"), "a completed need on the first attempt");
+            StopAutomaticWaveAdvance(game);
+            for (var step = 0; step < 220 && !TabletShows(tablet, "COMPLETE")
+                && (game.CurrentPhase == GamePhase.WAVE_INCOMING || game.CurrentPhase == GamePhase.WAVE_ACTIVE); step++)
+            {
+                game.AdvanceSimulation(game.CurrentWaveSnapshot.ArrivalsClosed ? 4d : 1d);
+                yield return new WaitForSecondsRealtime(0.11f);
+            }
+            var firstAttempt = game.CurrentWaveSnapshot;
+            Assert.That(TabletShows(tablet, "COMPLETE"), Is.True,
+                $"A service finishes while the wave drains. Phase {game.CurrentPhase}, " +
+                $"served {firstAttempt.CompletedUnits}/{firstAttempt.DemandTotal}, elapsed {firstAttempt.ArrivalElapsed:0.0}s. " +
+                string.Join(", ", firstAttempt.Needs.Select(n =>
+                    $"{n.BuildingId} served {n.CompletedUnits}/{n.DemandTotal}, queued {n.WaitingQueueLength}, in service {n.ActiveServiceCount}")));
             Assert.That(game.CurrentPhase, Is.EqualTo(GamePhase.WAVE_ACTIVE));
 
             Assert.That(commands.ExecuteResult("complete_wave").Succeeded, Is.True);
@@ -2083,12 +2094,10 @@ namespace ResortEmpire.Gameplay.Tests
             yield return null;
             Assert.That(GameObject.Find("Tutorial Live Tablet Hand"), Is.Null, "The demo runs once.");
 
-            // The guided transfer leaves the least busy service unstaffed. Wave 1 can
-            // finish without a line, so the walkthrough must not rely on a queue cue.
+            // The walkthrough finishes independently of the physical queue timing.
             game.AdvanceSimulation(45d);
             yield return null;
-            Assert.That(game.CurrentWaveSnapshot.Needs.All(need => need.WaitingQueueLength == 0), Is.True);
-            Assert.That(GameObject.Find("Wave Needs Hint"), Is.Null);
+            Assert.That(game.CurrentWaveSnapshot.CompletedUnits, Is.Positive);
             Assert.That(game.Tutorial, Is.EqualTo(TutorialMilestone.ReadyToStart));
             Assert.That(Time.timeScale, Is.EqualTo(1f));
 
@@ -2745,11 +2754,10 @@ namespace ResortEmpire.Gameplay.Tests
             var drinksBackground = SceneComponent<Image>("DrinksCard");
             var normalColor = drinksBackground.color;
 
-            // Keep the initial roster for this cue scenario. The fourth Drink arrives at
-            // 45 s, shortly before the unstaffed Bar finishes the first one.
+            // Keep the initial roster and wait for a tourist to reach the full Bar.
             Assert.That(game.CurrentWorkerAssignments.Any(worker => worker.BuildingId == BuildingId.BeachBar), Is.False);
-            Assert.That(game.ActiveWaveElapsed, Is.LessThan(45d));
-            game.AdvanceSimulation(45.1d - game.ActiveWaveElapsed);
+            StopAutomaticWaveAdvance(game);
+            yield return WaitForQueue(game, () => HasFullDrinksQueue(game));
             Assert.That(game.CurrentWaveSnapshot.Needs.Single(need => need.BuildingId == BuildingId.BeachBar).WaitingQueueLength,
                 Is.EqualTo(1));
             yield return WaitUntil(() => WorkerHint(panel) != null, "the real unstaffed Drinks queue to show its Worker hint");
@@ -2803,8 +2811,8 @@ namespace ResortEmpire.Gameplay.Tests
             var game = Gameplay();
             game.AdvanceSimulation(9d);
             yield return null;
-            yield return WaitForQueue(game, () => game.CurrentWaveSnapshot.Needs
-                .Any(need => need.NeedType == NeedType.Drinks && need.WaitingQueueLength > 0));
+            StopAutomaticWaveAdvance(game);
+            yield return WaitForQueue(game, () => HasFullDrinksQueue(game));
 
             var panel = SceneComponent<ResortEmpire.UI.ResponsiveEdgePanel>("WaveNeedsPanel");
             Assert.That(panel.IsOpen, Is.False);
@@ -2912,7 +2920,7 @@ namespace ResortEmpire.Gameplay.Tests
 
         private static IEnumerator WaitForQueue(ResortGameplayBootstrap game, Func<bool> cueVisible)
         {
-            for (var i = 0; i < 66 && !cueVisible(); i++)
+            for (var i = 0; i < 120 && !cueVisible(); i++)
             {
                 Assert.That(game.CurrentPhase, Is.EqualTo(GamePhase.WAVE_ACTIVE));
                 game.AdvanceSimulation(1.1);
@@ -2921,6 +2929,14 @@ namespace ResortEmpire.Gameplay.Tests
             Assert.That(cueVisible(), Is.True, "Expected a hint when guests wait at a service that needs attention.");
             Assert.That(game.CurrentWaveSnapshot.Needs.Any(need => need.WaitingQueueLength > 0), Is.True);
         }
+
+        private static bool HasFullDrinksQueue(ResortGameplayBootstrap game) =>
+            game.CurrentWaveSnapshot.Needs.Any(need => need.NeedType == NeedType.Drinks
+                && need.ActiveServiceCount == need.Capacity && need.WaitingQueueLength > 0);
+
+        private static void StopAutomaticWaveAdvance(ResortGameplayBootstrap game) =>
+            typeof(ResortGameplayBootstrap).GetField("advanceSimulation",
+                System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic).SetValue(game, false);
 
         private static IEnumerator TurnOffHints()
         {

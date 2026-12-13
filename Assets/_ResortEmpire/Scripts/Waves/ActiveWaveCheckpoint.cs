@@ -16,6 +16,7 @@ namespace ResortEmpire.Gameplay.Waves
         public WaveUnitCheckpoint[] Units;
         public ServiceBoostCheckpoint[] Boosts;
         public BuildingQueueWait[] QueueWaits;
+        public TouristCheckpoint[] Tourists;
 
         public ActiveWaveCheckpoint Copy() => new ActiveWaveCheckpoint
         {
@@ -29,7 +30,8 @@ namespace ResortEmpire.Gameplay.Waves
             ScheduledArrivals = (ScheduledArrivalCheckpoint[])ScheduledArrivals.Clone(),
             Units = (WaveUnitCheckpoint[])Units.Clone(),
             Boosts = (ServiceBoostCheckpoint[])Boosts.Clone(),
-            QueueWaits = QueueWaits == null ? null : (BuildingQueueWait[])QueueWaits.Clone()
+            QueueWaits = QueueWaits == null ? null : (BuildingQueueWait[])QueueWaits.Clone(),
+            Tourists = Tourists == null ? null : Array.ConvertAll(Tourists, tourist => tourist.Copy())
         };
     }
 
