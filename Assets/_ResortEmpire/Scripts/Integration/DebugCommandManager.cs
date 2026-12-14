@@ -29,11 +29,11 @@ namespace ResortEmpire.Gameplay.Integration
                 Report(game.TryDebugUnlockAvailableBuildings(), "Eligible buildings constructed.")), 0);
             Register("wave_status", "", "Show wave and checkpoint state.", _ =>
                 InSession(() => ResortGameplayCommandResult.Success(WaveStatus())), 0);
-            Register("next_wave", "", "Start the next QA wave after claiming any prior reward.", _ => InSession(() =>
-                Report(game.TryDebugStartNextWave(), "Next QA wave started.")), 0);
+            Register("next_wave", "", "Start the next wave after claiming any prior reward.", _ => InSession(() =>
+                Report(game.TryDebugStartNextWave(), "Next wave started.")), 0);
             Register("set_wave", "<1-8>", "Open a temporary QA preset before the selected wave.", SetWave, 1);
             Register("complete_wave", "[on_resume]", "Simulate the current wave to its result.", CompleteWave);
-            Register("wave_report", "[copy]", "Show the last QA wave result or copy it as JSON.", WaveReport);
+            Register("wave_report", "[copy]", "Show the last wave result or copy it as JSON.", WaveReport);
             Register("export_metrics", "", "Export completed-wave and service metrics as CSV.",
                 _ => GameplayMetricsExport.Export(ResortSaveLocation.Root), 0);
             Register("set_workers_max", "", "Check the current staffing limit.", _ => InSession(() =>
@@ -46,7 +46,7 @@ namespace ResortEmpire.Gameplay.Integration
                 togglePerformanceMetrics?.Invoke() ?? ResortGameplayCommandResult.Unavailable("Performance readout unavailable."), 0);
             Register("game_status", "", "Show the resort and active save slot.", _ =>
                 InSession(() => ResortGameplayCommandResult.Success(GameStatus())), 0);
-            Register("load_preset", "<name>", "Load a configured testing preset.", Preset);
+            Register("load_preset", "<wave_or_name>", "Load a built-in wave or configured named preset.", Preset);
             Register("help", "[page]", "List command syntax and descriptions.", Help);
         }
 
@@ -142,11 +142,9 @@ namespace ResortEmpire.Gameplay.Integration
 
         private ResortGameplayCommandResult ShowWaveReport(bool copy)
         {
-            if (!game.IsDebugSession)
-                return ResortGameplayCommandResult.Rejected("Select a wave to start an isolated QA session.");
             var report = game.DebugLastWaveReport;
             if (report == null)
-                return ResortGameplayCommandResult.Rejected("Finish a wave in this QA session first.");
+                return ResortGameplayCommandResult.Rejected("Finish a wave in this session first.");
             var result = report.Result;
             if (copy)
             {
@@ -194,13 +192,14 @@ namespace ResortEmpire.Gameplay.Integration
 
         private ResortGameplayCommandResult Preset(string[] args)
         {
-            if (args.Length != 2) return ResortGameplayCommandResult.Rejected("Usage: load_preset <name>");
+            if (args.Length != 2) return ResortGameplayCommandResult.Rejected("Usage: load_preset <wave_or_name>");
+            if (int.TryParse(args[1], out var wave)) return InSession(() => game.TryDebugSelectWave(wave));
             if (presets == null)
                 return ResortGameplayCommandResult.Unavailable("No named preset adapter is configured. Use set_wave <1-8>.");
             return InSession(() =>
             {
-                if (!game.IsDebugSession || game.CurrentPhase != GamePhase.AWAITING_WAVE)
-                    return ResortGameplayCommandResult.Rejected("Load named presets between waves in an isolated QA session.");
+                if (game.CurrentPhase != GamePhase.AWAITING_WAVE)
+                    return ResortGameplayCommandResult.Rejected("Load named presets while awaiting a wave.");
                 return presets.TryLoad(args[1], out var message)
                     ? ResortGameplayCommandResult.Success(message) : ResortGameplayCommandResult.Rejected(message);
             });

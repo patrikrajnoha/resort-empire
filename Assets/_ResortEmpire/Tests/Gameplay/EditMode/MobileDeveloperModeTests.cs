@@ -103,13 +103,11 @@ namespace ResortEmpire.Gameplay.Tests
                 var profiles = new[] { 1, 2, 3 }.Select(slot => SaveSlotStorage.GetSlotPath(root, slot)).ToArray();
                 var before = profiles.Select(File.ReadAllBytes).ToArray();
                 var profile = game.ProfileId;
-                foreach (var invalid in new[] { "set_wave 0", "set_wave 9", "set_wave two", "set_wave",
-                    "add_coins 7", "set_building_level Reception 3", "unlock_all", "reset_workers", "next_wave", "game_speed 3" })
+                foreach (var invalid in new[] { "set_wave 0", "set_wave 9", "set_wave two", "set_wave" })
                     Assert.That(commands.ExecuteResult(invalid).Succeeded, Is.False, invalid);
-                Assert.That(game.TryDebugAddResources(9, 0).Succeeded, Is.False);
                 Assert.That(game.ProfileId, Is.EqualTo(profile));
 
-                Run("set_wave 7");
+                Run("load_preset 7");
                 Assert.That(game.IsDebugSession, Is.True);
                 Assert.That(game.IsUsingLocalSaveSlot(root, 2), Is.False);
                 Run("add_coins 1000");
@@ -258,19 +256,21 @@ namespace ResortEmpire.Gameplay.Tests
             Assert.That(clipboard, Is.EqualTo("after preset"));
         }
 
-        [Test]
-        public void WaveReportKeepsTheLastQaResultThroughClaimAndContinue()
+        [TestCase(false)]
+        [TestCase(true)]
+        public void WaveReportKeepsTheLastResultThroughClaimAndContinue(bool qaSession)
         {
             Configure();
             Assert.That(commands.ExecuteResult("wave_report").Succeeded, Is.False);
-            Run("set_wave 2");
-            Assert.That(commands.ExecuteResult("wave_report").Succeeded, Is.False);
-            Run("next_wave");
-            Run("complete_wave");
+            if (qaSession) Run("set_wave 2");
+            Assert.That(game.IsDebugSession, Is.EqualTo(qaSession));
+            Assert.That(game.TryStartWave().Succeeded, Is.True);
+            game.AdvanceSimulation(10000d);
             var result = game.CurrentWaveResult;
+            var waveId = qaSession ? 2 : 1;
             var report = commands.ExecuteResult("wave_report");
             Assert.That(report.Succeeded, Is.True);
-            Assert.That(report.Message, Does.Contain($"Wave 2 | {result.ServedUnits} served"));
+            Assert.That(report.Message, Does.Contain($"Wave {waveId} | {result.ServedUnits} served"));
             Assert.That(report.Message, Does.Contain($"{result.Stars}/5 stars"));
             Assert.That(report.Message, Does.Contain($"{result.Rewards.Coins} Coins"));
             foreach (var wait in result.Waiting)
@@ -280,17 +280,25 @@ namespace ResortEmpire.Gameplay.Tests
             Assert.That(game.TryClaimWaveReward(result.RewardId).Succeeded, Is.True);
             Assert.That(game.TryContinueAfterResults().Succeeded, Is.True);
             Assert.That(commands.ExecuteResult("wave_report").Message, Is.EqualTo(report.Message));
+            Assert.That(game.TryStartWave().Succeeded, Is.True);
+            Assert.That(commands.ExecuteResult("wave_report").Message, Is.EqualTo(report.Message));
+            game.AdvanceSimulation(10000d);
+            Assert.That(commands.ExecuteResult("wave_report").Message, Does.Contain($"Wave {waveId + 1} |"));
+            Assert.That(game.TryClaimWaveReward(game.CurrentWaveResult.RewardId).Succeeded, Is.True);
+            Assert.That(game.TryContinueAfterResults().Succeeded, Is.True);
             Run("set_wave 2");
             Assert.That(commands.ExecuteResult("wave_report").Succeeded, Is.False);
         }
 
-        [TestCase(true)]
-        [TestCase(false)]
-        public void PendingCompletionFinishesOnlyOnResume(bool pauseActiveWave)
+        [TestCase(false, false)]
+        [TestCase(false, true)]
+        [TestCase(true, false)]
+        [TestCase(true, true)]
+        public void PendingCompletionFinishesOnlyOnResume(bool qaSession, bool pauseActiveWave)
         {
             Configure();
             Assert.That(commands.ExecuteResult("complete_wave on_resume").Succeeded, Is.False);
-            Run("set_wave 2");
+            if (qaSession) Run("set_wave 2");
             Assert.That(commands.ExecuteResult("complete_wave on_resume").Succeeded, Is.False);
             Run("next_wave");
             if (pauseActiveWave)
@@ -314,6 +322,54 @@ namespace ResortEmpire.Gameplay.Tests
             Assert.That(game.CurrentWaveResult.Claimed, Is.False);
             Assert.That(game.Resources.Coins, Is.Zero);
             Assert.That(commands.ExecuteResult("complete_wave on_resume").Succeeded, Is.False);
+        }
+
+        [Test]
+        public void NormalSaveCommandsPersistResortEditsAndCreditsDuringTheWave()
+        {
+            var disk = new TestProgressionPersistence();
+            using (var seed = new ResortProgressionRuntime(config, disk))
+                EconomyTestFixtures.FinishWaves(seed, 3);
+            Assert.That(game.TryConfigureProgression(config, disk), Is.True);
+            var profile = game.ProfileId;
+            var before = game.Resources;
+
+            Run("set_buildings_level 2");
+            Run("set_building_level Reception 3");
+            Assert.That(game.TryReassignWorker(BuildingId.Reception, BuildingId.BeachBar).Succeeded, Is.True);
+            Run("reset_workers");
+            Run("unlock_all");
+            Assert.That(disk.Data.Buildings[(int)BuildingId.Reception].Level, Is.EqualTo(3));
+            Assert.That(disk.Data.Buildings[(int)BuildingId.Restaurant].Level, Is.EqualTo(2));
+            Assert.That(disk.Data.Buildings[(int)BuildingId.Pool].Level, Is.EqualTo(1));
+            Assert.That(disk.Data.Workers.Select(worker => worker.BuildingId),
+                Is.EquivalentTo(new[] { BuildingId.Reception, BuildingId.Restaurant, BuildingId.Pool }));
+
+            Run("next_wave");
+            Run("add_coins 100");
+            Assert.That(game.CurrentPhase, Is.EqualTo(GamePhase.WAVE_INCOMING));
+            Assert.That(disk.Data.Coins, Is.EqualTo(before.Coins + 100));
+            game.AdvanceSimulation(8d);
+            Assert.That(game.TryPauseWave().Succeeded, Is.True);
+            var pausedAt = game.SimulationTime;
+            disk.FailWrites = true;
+            Assert.That(commands.ExecuteResult("add_energy 50").Succeeded, Is.False);
+            Assert.That(game.Resources.Energy, Is.EqualTo(before.Energy));
+            disk.FailWrites = false;
+            Run("add_energy 50");
+            Assert.That(disk.Data.ActiveWave.ClockTime, Is.EqualTo(pausedAt));
+
+            Assert.That(game.TryReloadProgression(disk), Is.True);
+            Assert.That(game.ProfileId, Is.EqualTo(profile));
+            Assert.That(game.IsDebugSession, Is.False);
+            Assert.That(game.CurrentPhase, Is.EqualTo(GamePhase.WAVE_PAUSED));
+            Assert.That(game.Resources.Coins, Is.EqualTo(before.Coins + 100));
+            Assert.That(game.Resources.Energy, Is.EqualTo(before.Energy + 50));
+            Assert.That(game.TryResumeWave().Succeeded, Is.True);
+            Assert.That(game.TryUseEnergyBoost(BuildingId.Reception).Succeeded, Is.True);
+            Run("complete_wave");
+            Assert.That(game.CurrentWaveResult.WaveId, Is.EqualTo(4));
+            Assert.That(game.CurrentWaveResult.Claimed, Is.False);
         }
 
         [Test]
@@ -364,6 +420,30 @@ namespace ResortEmpire.Gameplay.Tests
             Invoke("AdvanceFrame", 1f);
             Assert.That(game.SimulationTime, Is.EqualTo(1d));
             Assert.That(game.CurrentPhase, Is.EqualTo(GamePhase.WAVE_INCOMING));
+        }
+
+        [Test]
+        public void NormalSaveSpeedAppliesBeforeAndDuringAWave()
+        {
+            Configure();
+            Assert.That(game.IsDebugSession, Is.False);
+            Run("game_speed 2");
+            Assert.That(game.TryStartWave().Succeeded, Is.True);
+            Invoke("AdvanceFrame", 2f);
+            Assert.That(game.SimulationTime, Is.EqualTo(4d));
+            Assert.That(game.CurrentPhase, Is.EqualTo(GamePhase.WAVE_ACTIVE));
+
+            Assert.That(game.TryPauseWave().Succeeded, Is.True);
+            Run("game_speed 3");
+            Invoke("AdvanceFrame", 1f);
+            Assert.That(game.SimulationTime, Is.EqualTo(4d));
+            Assert.That(game.TryResumeWave().Succeeded, Is.True);
+            Invoke("AdvanceFrame", 1f);
+            Assert.That(game.SimulationTime, Is.EqualTo(7d));
+
+            Run("game_speed 1");
+            Invoke("AdvanceFrame", 1f);
+            Assert.That(game.SimulationTime, Is.EqualTo(8d));
         }
 
         [Test]
