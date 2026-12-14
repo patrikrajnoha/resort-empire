@@ -1,5 +1,9 @@
 # Resort result and staff screens
 
+This integration record includes early mockups and dated UI checks.
+See the [release documentation](../release/PrototypeRelease.md#obsah-prototype) and the
+[current tutorial](../gameplay/Tutorial.md) for the player-facing flow.
+
 Adds four editable uGUI windows to `Assets/_ResortEmpire/Scenes/Resort.unity`:
 
 - `AssignStaffRestaurantCanvas` → `AssignStaffRestaurant`

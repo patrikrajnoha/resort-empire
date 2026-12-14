@@ -39,13 +39,13 @@ Na obrazovke **Wave Complete** sa pri **Claim Rewards** môže zobraziť Rio, ak
 | Prevládalo čakanie v službe bez Workera | “[Building] had a queue without a Worker. Move a Worker there before the next wave.” |
 | Prevládalo čakanie na miesto a budova má ďalšiu úroveň | “Guests waited for seats at [Building].” V ďalších vlnách môže Rio pripomenúť, že vylepšenie pridá miesta. |
 
-Vyzdvihnutie prvej odmeny cez **Claim Rewards** uzavrie prvovlnové nápovedy. Pri vhodnom kapacitnom probléme sa po odmene otvorí štandardný panel **Upgrade Suggestion**, ktorý ukáže zmenu kapacity a cenu. Hráč môže vykonať dostupný upgrade alebo zvoliť **Later** a vrátiť sa na ostrov. Pri chýbajúcom Workerovi alebo bez vhodnej budovy na upgrade sa tento panel preskočí.
+Vyzdvihnutie prvej odmeny cez **Claim Rewards** uzavrie prvovlnové nápovedy. Na ostrove nasleduje lekcia k detailu budovy. Od druhej odmeny sa pri vhodnom kapacitnom probléme a dostupnom upgrade môže otvoriť panel **Upgrade Suggestion**, ktorý ukáže zmenu kapacity a cenu. Hráč môže vykonať upgrade alebo zvoliť **Later**.
 
 ## 4. Ostrov medzi vlnami a tlačidlo Upgrade
 
 1. **Ostrov po prvej odmene.** Summer po vyzdvihnutí odmeny plynulo priblíži budovu s ďalšou úrovňou. Povie “Double-tap a building to open its details. Upgrading buildings improves their capabilities.” Ruka predvedie dvojité ťuknutie. Hráč môže lekciu ukončiť tlačidlom **Continue** alebo si otvoriť detail.
 2. **Detail budovy.** Dvojité ťuknutie na budovu alebo jej písmenovú značku otvorí **Building Info**. Panel porovnáva súčasný a ďalší vzhľad budovy, kapacitu a cenu. Summer vysvetlí aktuálny a nasledujúci počet miest z dát vybratej budovy. Počas lekcie ruka **Tutorial Upgrade Hand** ukazuje zhora priamo na horný okraj aktívneho tlačidla **Upgrade**. Zobrazí sa pri budove v rámci prvého tipu o vylepšení alebo pri konkrétnej budove odporúčanej pre kapacitný problém. Tlačidlo musí mať dostupnú ďalšiu úroveň a hráč musí mať dosť Coins.
-3. **Po zatvorení alebo vylepšení.** Po zatvorení detailu ruka zmizne a kamera sa vráti na prehľad ostrova. Nákup je voliteľný. Po nákupe sa na ostrove odhalí nový vzhľad budovy s obláčikom dymu, ukazovateľom priebehu a krátkou animáciou zmeny mierky.
+3. **Po zatvorení alebo vylepšení.** Po zatvorení detailu ruka zmizne a kamera sa vráti na prehľad ostrova. Prvý oprávnený tutoriálový upgrade je voliteľný a bezplatný. Po upgrade sa na ostrove odhalí nový vzhľad budovy s obláčikom dymu, ukazovateľom priebehu a krátkou animáciou zmeny mierky.
 4. **Pri ďalšom kapacitnom probléme.** Po neskoršej odmene sa môže na ostrove objaviť samostatná ruka na odporúčanej budove, približne na 6 sekúnd. Vyžaduje dostupný a zaplatiteľný upgrade a ďalšiu vlnu. Otvorením odporúčaného detailu sa nápoveda presunie na tlačidlo **Upgrade**. Výsledková lekcia sa po úspešnom vylepšení v danej relácii ďalej neponúka.
 
 ## 5. Nové pozemky Pool a Bungalows
