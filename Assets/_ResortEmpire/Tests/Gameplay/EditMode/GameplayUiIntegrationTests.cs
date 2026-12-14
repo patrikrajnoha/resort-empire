@@ -10,6 +10,21 @@ namespace ResortEmpire.Gameplay.Tests
 {
     public sealed class WaveNeedsPanelSceneTests
     {
+        [TestCase(false, 0, 1, "SLOW SERVICE")]
+        [TestCase(false, 1, 1, "WAITING")]
+        [TestCase(false, 0, 0, "ON TRACK")]
+        [TestCase(true, 0, 1, "ON TRACK")]
+        public void TabletSeparatesSlowOccupiedServiceFromWaiting(bool staffed, int waiting, int occupied, string expected)
+        {
+            var panel = AssetDatabase.LoadAssetAtPath<GameObject>("Assets/_ResortEmpire/Prefabs/UI/WaveNeedsPanel.prefab");
+            var presenter = panel.GetComponent("WaveNeedsPresenter");
+            var label = presenter.GetType().GetMethod("CardStatusFor", BindingFlags.NonPublic | BindingFlags.Static);
+            var tracker = new WaveNeedStatusTracker();
+            var need = new NeedQueueObservation(NeedType.Drinks, 0, 5, waiting, occupied, 1, staffed);
+            var progress = tracker.Update(1, false, new[] { need }, 0d);
+            Assert.That(label.Invoke(null, new object[] { progress.Needs[0] }), Is.EqualTo(expected));
+        }
+
         [Test]
         public void ResortSceneS2BindsOrderedCardsHidesLiveSatisfactionAndKeepsTheIslandVisible()
         {

@@ -1085,9 +1085,7 @@ namespace ResortEmpire.Gameplay.Integration
                 if (routine.BoardingFadeRemaining > 0f)
                 {
                     routine.BoardingFadeRemaining -= deltaTime;
-                    var visibility = routine.Tourist.GetComponent<CanvasGroup>();
-                    if (visibility != null)
-                        visibility.alpha = Mathf.Clamp01(routine.BoardingFadeRemaining / BoardingFadeSeconds);
+                    ApplyBoardingFade(routine);
                     if (routine.BoardingFadeRemaining <= 0f)
                     {
                         if (routine.TouristId != 0)
@@ -1577,6 +1575,13 @@ namespace ResortEmpire.Gameplay.Integration
             EnterDestination(routine);
         }
 
+        private static void ApplyBoardingFade(TouristRoutineState routine)
+        {
+            if (!routine.Tourist.TryGetComponent<CanvasGroup>(out var visibility))
+                visibility = routine.Tourist.AddComponent<CanvasGroup>();
+            visibility.alpha = Mathf.Clamp01(routine.BoardingFadeRemaining / BoardingFadeSeconds);
+        }
+
         private void EnterDestination(TouristRoutineState routine)
         {
             routine.AtDestination = true;
@@ -1590,10 +1595,8 @@ namespace ResortEmpire.Gameplay.Integration
             if (routine.RoutineIndex == PierDestination)
             {
                 // Fade the guest while boarding before returning its visual to the pool.
-                var visibility = routine.Tourist.GetComponent<CanvasGroup>();
-                if (visibility == null)
-                    routine.Tourist.AddComponent<CanvasGroup>();
                 routine.BoardingFadeRemaining = BoardingFadeSeconds;
+                ApplyBoardingFade(routine);
                 SetPose(routine, TouristPose.Idle);
                 return;
             }

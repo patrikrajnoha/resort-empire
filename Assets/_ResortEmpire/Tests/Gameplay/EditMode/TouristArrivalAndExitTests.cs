@@ -95,6 +95,9 @@ namespace ResortEmpire.Gameplay.Tests
                 TestContext.WriteLine($"Wave {wave}: {probe}");
                 Assert.That(bootstrap.CurrentPhase, Is.EqualTo(GamePhase.WAVE_COMPLETE), $"Wave {wave} finishes.");
                 Assert.That(probe.Landed, Has.Count.EqualTo(tourists), $"Every Wave {wave} tourist leaves the boat.");
+                Assert.That(probe.LandingStarts[0], Is.LessThanOrEqualTo(Frame), "The first tourist starts at docking.");
+                Assert.That(probe.ShortestLandingGap, Is.GreaterThanOrEqualTo(2.5f));
+                Assert.That(probe.TransparentArrivals, Is.Empty, $"Wave {wave}: pooled tourists are opaque on arrival.");
                 Assert.That(probe.LandedWithoutVisit, Is.Empty,
                     $"Wave {wave}: tourists land with a released visit and do not wait at a door for it.");
                 Assert.That(probe.IdleAtPierApproach, Is.LessThanOrEqualTo(1f),
@@ -134,6 +137,12 @@ namespace ResortEmpire.Gameplay.Tests
                     var phase = (TouristVisitPhase)Get(routine, "VisitPhase");
                     var shown = tourist.activeSelf;
 
+                    if (!phases.ContainsKey(id) && phase == TouristVisitPhase.Disembarking)
+                    {
+                        probe.LandingStarts.Add(time);
+                        if (!shown || (tourist.TryGetComponent<CanvasGroup>(out var visibility) && visibility.alpha < 1f))
+                            probe.TransparentArrivals.Add(id);
+                    }
                     if (phases.TryGetValue(id, out var before) && before == TouristVisitPhase.Disembarking
                         && phase != TouristVisitPhase.Disembarking)
                     {
@@ -201,6 +210,9 @@ namespace ResortEmpire.Gameplay.Tests
         private sealed class Probe
         {
             public readonly HashSet<int> Landed = new HashSet<int>();
+            public readonly List<float> LandingStarts = new List<float>();
+            public readonly List<int> TransparentArrivals = new List<int>();
+            public float ShortestLandingGap => LandingStarts.Zip(LandingStarts.Skip(1), (a, b) => b - a).Min();
             public readonly List<int> LandedWithoutVisit = new List<int>();
             public readonly List<string> ExitsBehindReception = new List<string>();
             public readonly List<string> ExitsAwayFromDoor = new List<string>();
