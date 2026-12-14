@@ -79,10 +79,13 @@ namespace ResortEmpire.Gameplay.Waves
         public double ServiceStart;
         public double ServiceEnd;
         public double Progress;
+        public bool HasQueueExit;
+        public double QueueExit;
 
         internal static WaveUnitCheckpoint Waiting(NeedRuntime unit) => new WaveUnitCheckpoint
         {
-            Id = unit.NeedUnitId, Need = unit.NeedType, Arrival = unit.ArrivalTime
+            Id = unit.NeedUnitId, Need = unit.NeedType, Arrival = unit.ArrivalTime,
+            HasQueueExit = unit.QueueExitTime.HasValue, QueueExit = unit.QueueExitTime.GetValueOrDefault()
         };
 
         internal static WaveUnitCheckpoint InService(NeedRuntime unit, double progress)
@@ -97,7 +100,8 @@ namespace ResortEmpire.Gameplay.Waves
         internal static WaveUnitCheckpoint Completed(NeedCompletionRecord record) => new WaveUnitCheckpoint
         {
             Id = record.NeedUnitId, Need = record.NeedType, State = NeedUnitState.COMPLETED,
-            Arrival = record.ArrivalTime, ServiceStart = record.ServiceStartTime, ServiceEnd = record.ServiceCompletionTime
+            Arrival = record.ArrivalTime, ServiceStart = record.ServiceStartTime, ServiceEnd = record.ServiceCompletionTime,
+            HasQueueExit = true, QueueExit = record.QueueExitTime
         };
     }
 }

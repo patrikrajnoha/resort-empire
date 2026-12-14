@@ -267,7 +267,7 @@ namespace ResortEmpire.Gameplay.Waves
             var building = buildingsById[tourist.Current.BuildingId];
             if (!CanAdmitTourist(tourist, building))
                 return false;
-            if (!building.Queue.TryDequeue(out _))
+            if (!building.Queue.TryDequeue(out var unit) || !unit.TryEndWait(clock.CurrentTime))
                 throw new InvalidOperationException("Tourist admission requires a place in line.");
             building.ReservedSeats++;
             tourist.State.Phase = TouristVisitPhase.Admitted;

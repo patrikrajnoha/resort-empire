@@ -180,6 +180,10 @@ namespace ResortEmpire.Gameplay.Waves
                 var unit = new NeedRuntime(saved.Id, CurrentWaveId, saved.Need, saved.Arrival);
                 var registered = touristUnits.TryGetValue(saved.Id, out var owner);
                 Check(!HasIndividualTourists || registered == (saved.State != NeedUnitState.COMPLETED));
+                var admitted = registered && owner.Current && owner.Tourist.State.Phase == TouristVisitPhase.Admitted;
+                if (saved.HasQueueExit)
+                    Check((saved.State != NeedUnitState.WAITING || admitted)
+                        && saved.QueueExit <= clock.CurrentTime && unit.TryEndWait(saved.QueueExit));
                 if (registered)
                     touristByNeed.Add(saved.Id, owner.Tourist);
                 counts.TryGetValue(saved.Need, out var count);
@@ -189,8 +193,13 @@ namespace ResortEmpire.Gameplay.Waves
                     case NeedUnitState.WAITING:
                         if (!registered || owner.Current && owner.Tourist.State.Phase == TouristVisitPhase.Waiting)
                             Check(flow.Building.Queue.Enqueue(unit));
-                        if (registered && owner.Current && owner.Tourist.State.Phase == TouristVisitPhase.Admitted)
+                        if (admitted)
+                        {
+                            // Older saves did not record when a reserved visitor left the queue.
+                            if (!saved.HasQueueExit)
+                                Check(unit.TryEndWait(clock.CurrentTime));
                             flow.Building.ReservedSeats++;
+                        }
                         break;
                     case NeedUnitState.IN_SERVICE:
                         Check((!registered || owner.Current && owner.Tourist.State.Phase == TouristVisitPhase.InService)

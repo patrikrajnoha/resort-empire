@@ -29,8 +29,8 @@ gameplay count while the corresponding people are inside.
 
 Service demand, service durations, Worker utilization, boost rules and reward formulas use
 the existing configuration. Waiting for satisfaction starts on arrival at the line and ends
-when the tourist reaches the service position. Travel between destinations is excluded.
-Physical approaches and boarding can therefore change measured waits and time to results.
+when the tourist is admitted and reserves a seat. The approach to that seat delays service
+and can make the next person wait for capacity. Boarding can extend the time to results.
 
 Active-wave checkpoints store the issued itinerary, current visit, queued and reserved needs,
 progress, and the physical position and path needed to resume. Continuing from the menu
