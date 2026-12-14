@@ -215,8 +215,10 @@ namespace ResortEmpire.Gameplay.Waves
             if (scheduledTime > waveElapsed)
                 return false;
             var tourist = tourists[nextDisembarkation];
+            // Stay aboard until the first visit has released. A tourist landing earlier
+            // would walk to the door and stand there idle until the demand exists.
             if (tourist.State.Phase != TouristVisitPhase.OnBoat
-                || tourist.State.UnreleasedNeeds > 0 && !NextDestination(tourist).HasValue)
+                || tourist.State.UnreleasedNeeds > 0 && tourist.Current == null)
                 return false;
             tourist.State.Phase = TouristVisitPhase.Disembarking;
             id = tourist.State.Id;

@@ -46,6 +46,11 @@ namespace ResortEmpire.Gameplay.Tests
                 new NeedDemandDefinition(NeedType.Food, 2)
             }, visualGuestCount: 1)), Is.True);
             waves.Advance(0d);
+            Assert.That(waves.TryDisembarkTourist(true, out _), Is.False,
+                "A tourist stays aboard rather than standing at a door before the first visit releases.");
+            Assert.That(waves.CaptureSnapshot().DemandArrived, Is.Zero);
+
+            waves.Advance(6d);
             Assert.That(waves.TryDisembarkTourist(true, out var id), Is.True);
             var visits = new List<TouristVisitSnapshot>();
             waves.ReadTouristVisits(visits);
@@ -53,10 +58,7 @@ namespace ResortEmpire.Gameplay.Tests
             Assert.That(waves.TryReachIsland(id), Is.True);
             waves.ReadTouristVisits(visits);
             Assert.That(visits.Single().State.Phase, Is.EqualTo(TouristVisitPhase.Traveling));
-            Assert.That(waves.TryJoinTouristQueue(id), Is.False);
-            Assert.That(waves.CaptureSnapshot().DemandArrived, Is.Zero);
-
-            waves.Advance(6d);
+            Assert.That(visits.Single().NeedUnitId, Is.Not.Zero, "The first visit is ready on arrival.");
             Assert.That(waves.TryJoinTouristQueue(id), Is.True);
             Assert.That(waves.TryAdmitTourist(id), Is.True);
             Assert.That(waves.TrySeatTourist(id), Is.True);

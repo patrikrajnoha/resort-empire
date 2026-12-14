@@ -374,9 +374,16 @@ namespace ResortEmpire.Gameplay.Integration
         {
             var fromRestaurant = routine.RoutineIndex == 2 && routine.RestaurantStairs.Count > 0;
             var fromBar = routine.RoutineIndex == 1;
+            // Reception guests come back out of the front door and down its steps
+            // to the authored front marker before joining the shared paths.
+            var receptionDoor = routine.RoutineIndex == 0 ? GetReceptionEntryPoint() : null;
+            var fromReception = receptionDoor != null && receptionPoint != null
+                && (start - GetPointPosition(receptionDoor)).sqrMagnitude <= 4f;
             var aisle = fromRestaurant ? GetPointPosition(restaurantPoint)
                 : fromBar ? GetBarApproachPosition(start)
+                : fromReception ? GetPointPosition(receptionPoint)
                 : routine.RoutineIndex == PoolDestination ? GetPointPosition(poolEntrancePoint) : start;
+            routine.LeavingReceptionFrontDoor = fromReception;
             routine.RoutineIndex = PierDestination;
             routine.Disembarking = continueVisit;
             routine.Leaving = !continueVisit;
