@@ -238,8 +238,7 @@ namespace ResortEmpire.Gameplay.Integration
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
             if (!DebugModalState.BlocksInput && (Keyboard.current?.rKey.wasPressedThisFrame == true))
             {
-                var result = IsDebugSession ? TryDebugSelectWave(1, reset: true)
-                    : ResortGameplayCommandResult.Rejected("Open a QA wave preset before resetting.");
+                var result = TryDebugSelectWave(1, reset: true);
                 if (!result.Succeeded) Debug.LogWarning(result.Message, this);
                 return;
             }
@@ -418,7 +417,9 @@ namespace ResortEmpire.Gameplay.Integration
             debugSimulationSpeed = 1;
             debugCompleteOnResume = false;
             debugWaveStart = null;
-            DebugLastWaveReport = null;
+            DebugLastWaveReport = next.CurrentWaveResult is { } savedResult
+                ? new DebugWaveReport(null, savedResult)
+                : null;
 #endif
             progressionPersistence = persistence;
             progressionConfig = config.Copy();
@@ -625,20 +626,14 @@ namespace ResortEmpire.Gameplay.Integration
         public bool DebugTutorialEnabled { get; internal set; } = true;
 
         public ResortGameplayCommandResult TryDebugAddResources(int coins, int energy) =>
-            DebugProgressionCommand(() => progression.TryDebugAddResources(coins, energy));
+            ProgressionCommand(() => progression.TryDebugAddResources(coins, energy));
 
         internal ResortGameplayCommandResult TryDebugSetBuildingLevel(BuildingId? building, int level) =>
-            DebugProgressionCommand(() => progression.TryDebugSetBuildingLevel(building, level));
+            ProgressionCommand(() => progression.TryDebugSetBuildingLevel(building, level));
         internal ResortGameplayCommandResult TryDebugUnlockAvailableBuildings() =>
-            DebugProgressionCommand(() => progression.TryDebugUnlockAvailableBuildings());
+            ProgressionCommand(() => progression.TryDebugUnlockAvailableBuildings());
         internal ResortGameplayCommandResult TryDebugResetWorkers() =>
-            DebugProgressionCommand(() => progression.TryDebugResetWorkers());
-
-        private ResortGameplayCommandResult DebugProgressionCommand(Func<bool> command) =>
-            IsDebugSession ? ProgressionCommand(command) : DebugSessionRequired();
-
-        private static ResortGameplayCommandResult DebugSessionRequired() =>
-            ResortGameplayCommandResult.Rejected("Select a wave to start an isolated QA session.");
+            ProgressionCommand(() => progression.TryDebugResetWorkers());
 
         internal ResortGameplayCommandResult TryDebugSelectWave(int wave, bool reset = false)
         {
@@ -669,7 +664,8 @@ namespace ResortEmpire.Gameplay.Integration
 
         internal ResortGameplayCommandResult TryDebugStartNextWave()
         {
-            if (!IsDebugSession) return DebugSessionRequired();
+            if (!IsConfigured || progression == null)
+                return ResortGameplayCommandResult.Unavailable("No active gameplay session.");
             if (applicationSuspended || Time.timeScale <= 0f)
                 return ResortGameplayCommandResult.Rejected("Resume gameplay before starting the wave.");
             if (CurrentPhase == GamePhase.UPGRADE)
@@ -704,7 +700,8 @@ namespace ResortEmpire.Gameplay.Integration
 
         internal ResortGameplayCommandResult TryDebugSetSimulationSpeed(int multiplier)
         {
-            if (!IsDebugSession) return DebugSessionRequired();
+            if (!IsConfigured || progression == null)
+                return ResortGameplayCommandResult.Unavailable("No active gameplay session.");
             if (multiplier < 1 || multiplier > 3)
                 return ResortGameplayCommandResult.Rejected("Speed must be 1, 2 or 3.");
             debugSimulationSpeed = multiplier;
@@ -713,7 +710,8 @@ namespace ResortEmpire.Gameplay.Integration
 
         internal ResortGameplayCommandResult TryDebugCompleteWave(bool onResume = false)
         {
-            if (!IsDebugSession) return DebugSessionRequired();
+            if (!IsConfigured || progression == null)
+                return ResortGameplayCommandResult.Unavailable("No active gameplay session.");
             var waveRunning = CurrentPhase == GamePhase.WAVE_INCOMING || CurrentPhase == GamePhase.WAVE_ACTIVE;
             if (applicationSuspended || (!waveRunning && CurrentPhase != GamePhase.WAVE_PAUSED))
                 return ResortGameplayCommandResult.Rejected("Start or resume a wave first.");
@@ -834,7 +832,7 @@ namespace ResortEmpire.Gameplay.Integration
         private void HandleStateChanged(GamePhase previousState, GamePhase nextState)
         {
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
-            if (IsDebugSession && nextState == GamePhase.WAVE_INCOMING)
+            if (progression != null && nextState == GamePhase.WAVE_INCOMING)
                 debugWaveStart = new DebugWaveReport.StartSnapshot(CurrentWaveId, Buildings, CurrentWorkerAssignments);
 #endif
             if (nextState != GamePhase.WAVE_ACTIVE)
@@ -874,10 +872,10 @@ namespace ResortEmpire.Gameplay.Integration
         private void HandleWaveResultReady(WaveResult result)
         {
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
-            if (IsDebugSession && result != null)
+            if (result != null)
             {
                 debugCompleteOnResume = false;
-                if (!result.Claimed && debugWaveStart?.WaveId == result.WaveId)
+                if (!result.Claimed)
                 {
                     DebugLastWaveReport = new DebugWaveReport(debugWaveStart, result);
                     debugWaveStart = null;

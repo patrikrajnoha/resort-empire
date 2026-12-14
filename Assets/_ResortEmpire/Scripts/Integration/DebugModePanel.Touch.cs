@@ -144,7 +144,7 @@ namespace ResortEmpire.Gameplay.Integration
         {
             if (currentTab == null) return;
             var qa = IsQaSession;
-            var configured = gameplay != null && gameplay.IsConfigured;
+            var configured = gameplay != null && gameplay.IsConfigured && gameplay.TotalWaves > 0;
             var phase = configured ? gameplay.CurrentPhase : GamePhase.AWAITING_WAVE;
             var awaiting = configured && phase == GamePhase.AWAITING_WAVE;
             var wave = DisplayWave();
@@ -165,12 +165,12 @@ namespace ResortEmpire.Gameplay.Integration
             Label("SpeedStatus", $"{gameplay?.DebugSimulationSpeed ?? 1}×");
             foreach (var tab in Tabs) Highlight("Tab" + tab, currentTab == tab);
 
-            var queued = qa && gameplay.DebugWaveFinishQueued;
+            var queued = configured && gameplay.DebugWaveFinishQueued;
             var pausedWave = phase == GamePhase.WAVE_PAUSED ||
                 (phase == GamePhase.WAVE_INCOMING || phase == GamePhase.WAVE_ACTIVE) && Time.timeScale <= 0f;
-            Label("FinishState", queued ? "Wave finish queued" : pausedWave && qa
-                ? "Finishes when gameplay resumes." : "Pause an incoming or active QA wave to finish it.");
-            Enable("FinishOnResume", qa && pausedWave && !queued);
+            Label("FinishState", queued ? "Wave finish queued" : pausedWave
+                ? "Finishes when gameplay resumes." : "Pause an incoming or active wave to finish it.");
+            Enable("FinishOnResume", configured && pausedWave && !queued);
             Label("PresetHint", awaiting ? $"Selected wave {pendingWave}. Start the wave from the island."
                 : "Load a preset while awaiting the next wave.");
             SetVisible("PresetConfirmation", confirmingPreset);
@@ -186,11 +186,11 @@ namespace ResortEmpire.Gameplay.Integration
             {
                 Caption("Speed" + speed, $"{speed}×");
                 Highlight("Speed" + speed, speed == (gameplay?.DebugSimulationSpeed ?? 1));
-                Enable("Speed" + speed, qa);
+                Enable("Speed" + speed, configured);
             }
-            Label("SpeedHint", qa ? "Applies to wave simulation." : "Load a QA preset to change speed.");
+            Label("SpeedHint", configured ? "Applies to wave simulation in this session." : "Open a resort to change speed.");
 
-            if (currentTab == "Resort") RefreshResort(qa, awaiting);
+            if (currentTab == "Resort") RefreshResort(configured, phase);
             if (currentTab == "Results") RefreshResults();
             if (currentTab == "Diagnostics")
             {
@@ -200,12 +200,15 @@ namespace ResortEmpire.Gameplay.Integration
             }
         }
 
-        private void RefreshResort(bool qa, bool awaiting)
+        private void RefreshResort(bool configured, GamePhase phase)
         {
             var selected = gameplay?.Buildings.FirstOrDefault(b => b.BuildingId == selectedBuilding) ?? default;
-            Label("ResortHint", !qa ? "Load a QA preset on the Wave tab to edit this resort."
-                : !awaiting ? "Building and worker changes are available between waves."
-                : !selected.IsOwned ? "Select an owned building to set its level." : "Changes apply to this temporary resort.");
+            var awaiting = configured && phase == GamePhase.AWAITING_WAVE;
+            var canEdit = awaiting || configured && phase == GamePhase.UPGRADE;
+            Label("ResortHint", !configured ? "Open a resort to use these controls."
+                : !canEdit ? "Building and worker changes are available between waves."
+                : !selected.IsOwned ? "Select an owned building to set its level."
+                : IsQaSession ? "Changes apply to this temporary resort." : "Changes are saved to this resort.");
             foreach (var id in ResortBuildings)
             {
                 var state = gameplay?.Buildings.FirstOrDefault(b => b.BuildingId == id) ?? default;
@@ -219,13 +222,16 @@ namespace ResortEmpire.Gameplay.Integration
             Label("SelectedBuilding", BuildingName(selectedBuilding.ToString()));
             for (var level = 1; level <= 3; level++)
             {
-                Enable("Level" + level, qa && awaiting && selected.IsOwned);
+                Enable("Level" + level, canEdit && selected.IsOwned);
                 Highlight("Level" + level, selected.Level == level);
-                Enable("AllLevel" + level, qa && awaiting);
+                Enable("AllLevel" + level, canEdit);
             }
-            foreach (var key in new[] { "BuildEligible", "ResetWorkers" }) Enable(key, qa && awaiting);
-            foreach (var key in new[] { "QuickCoins", "QuickEnergy", "CustomCoins", "CustomEnergy", "WorkerInfo" }) Enable(key, qa);
-            amountInput.interactable = qa;
+            Enable("BuildEligible", awaiting);
+            Enable("ResetWorkers", canEdit);
+            var canAddResources = configured && phase != GamePhase.WAVE_RESOLVING;
+            foreach (var key in new[] { "QuickCoins", "QuickEnergy", "CustomCoins", "CustomEnergy" }) Enable(key, canAddResources);
+            Enable("WorkerInfo", configured);
+            amountInput.interactable = canAddResources;
             Label("ResourceBalance", $"{Coins:N0} Coins  ·  {Energy:N0} Energy");
         }
 

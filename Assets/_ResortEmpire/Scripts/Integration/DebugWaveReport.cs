@@ -21,7 +21,8 @@ namespace ResortEmpire.Gameplay.Integration
         internal DebugWaveReport(StartSnapshot start, WaveResult result)
         {
             Result = result;
-            this.start = start;
+            this.start = start?.WaveId == result.WaveId ? start : new StartSnapshot(result.WaveId,
+                Array.Empty<BuildingStateSnapshot>(), Array.Empty<WorkerAssignmentSnapshot>());
             waveId = result.WaveId;
             outcome = new Outcome
             {

@@ -128,6 +128,26 @@ namespace ResortEmpire.Gameplay.Progression
                 return Reject($"Reserve space for remaining wave rewards. Add at most {Math.Max(0, int.MaxValue - reserved.Coins - Resources.Coins)} Coins.");
             if (energy > 0 && next.Energy > int.MaxValue - reserved.Energy)
                 return Reject($"Reserve space for remaining wave rewards. Add at most {Math.Max(0, int.MaxValue - reserved.Energy - Resources.Energy)} Energy.");
+
+            var phase = State.CurrentState;
+            // The incoming phase resumes from the checkpoint immediately before wave start.
+            var save = phase == GamePhase.WAVE_INCOMING ? checkpoint.Copy() : CaptureCheckpoint();
+            save.Coins = next.Coins;
+            save.Energy = next.Energy;
+            if (IsCheckpointPhase(phase)) return Commit(save);
+
+            if (phase == GamePhase.WAVE_INCOMING)
+            {
+                if (!WriteCheckpoint(save)) return false;
+                checkpoint = save;
+            }
+            else
+            {
+                if (!IsActiveWavePhase) return Reject("Resources cannot change during this wave transition.");
+                if (!Waves.IsConfigurationStable) return Reject(Waves.ConfigurationDiagnostic);
+                if (!SaveActiveWave(save, Waves.CaptureActiveWave())) return false;
+            }
+
             resources.Apply(next);
             Publish(ResourcesChanged, next);
             return true;
@@ -586,7 +606,7 @@ namespace ResortEmpire.Gameplay.Progression
             return next;
         }
 
-        private bool Commit(ProgressionSaveData next, bool persist = true)
+        private bool Commit(ProgressionSaveData next)
         {
             ValidateSave(next, config);
             // Validate the exact post-commit Worker state before touching disk or the live provider.
@@ -594,18 +614,14 @@ namespace ResortEmpire.Gameplay.Progression
             var nextWorkers = new WorkerManager(nextBuildings, new GameState(next.Phase), Array.ConvertAll(next.Workers, w => w.BuildingId));
             var assignments = ReadWorkers(next);
             nextWorkers.RestoreAssignments(assignments);
-            if (persist && !WriteCheckpoint(next)) return false;
+            if (!WriteCheckpoint(next)) return false;
             var previousResources = Resources;
             var previousWorkers = Workers.Assignments;
             checkpoint = next;
-            if (persist)
-            {
-                pendingTutorial = null;
-                pendingTutorialTabletStarted = false;
-                pendingIslandTips = IslandTutorialTip.None;
-            }
+            pendingTutorial = null;
+            pendingTutorialTabletStarted = false;
+            pendingIslandTips = IslandTutorialTip.None;
             pendingCompletion = null;
-            if (persist) PersistenceDiagnostic = null;
             resources.Apply(new ResourceSnapshot(next.Coins, next.Energy, next.ResortValue));
             Buildings.Apply(next);
             rewards.Apply(next.Result);
@@ -653,7 +669,7 @@ namespace ResortEmpire.Gameplay.Progression
             foreach (var building in next.Buildings)
                 if (building.Level > 0 && (!id.HasValue || building.BuildingId == id.Value))
                     building.Level = level;
-            return Commit(next, persist: false);
+            return Commit(next);
         });
 
         public bool TryDebugUnlockAvailableBuildings() => Execute(() =>
@@ -669,7 +685,7 @@ namespace ResortEmpire.Gameplay.Progression
                 AddPurchasedBuilding(next, building);
                 unlocked = true;
             }
-            return unlocked ? Commit(next, persist: false) : Reject("No eligible unowned buildings. Complete the required waves first.");
+            return unlocked ? Commit(next) : Reject("No eligible unowned buildings. Complete the required waves first.");
         });
 
         public bool TryDebugResetWorkers() => Execute(() =>
@@ -687,7 +703,7 @@ namespace ResortEmpire.Gameplay.Progression
             Array.Sort(next.Workers, (left, right) => left.WorkerId.CompareTo(right.WorkerId));
             for (var i = 0; i < destinations.Count; i++)
                 next.Workers[i].BuildingId = destinations[i];
-            return Commit(next, persist: false);
+            return Commit(next);
         });
 
         public string DebugCheckpointStatus => PersistenceDiagnostic

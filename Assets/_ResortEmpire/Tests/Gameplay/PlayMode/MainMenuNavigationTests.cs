@@ -620,11 +620,25 @@ namespace ResortEmpire.Gameplay.Tests
             Assert.That(panel.IsQaSession, Is.False);
             Assert.That(game.ProfileId, Is.EqualTo(profile));
             Assert.That(File.ReadAllBytes(slot), Is.EqualTo(original));
+            Tap(SceneComponent<Button>("Speed2"));
+            Assert.That(game.DebugSimulationSpeed, Is.EqualTo(2));
+            Assert.That(Time.timeScale, Is.Zero);
+
+            Tap(SceneComponent<Button>("TabResort"));
+            yield return null;
+            var coinsBefore = game.Resources.Coins;
+            ScrollDeveloperControl("QuickCoins");
+            Tap(SceneComponent<Button>("QuickCoins"));
+            Assert.That(game.Resources.Coins, Is.EqualTo(coinsBefore + 100));
+            original = File.ReadAllBytes(slot);
+            Tap(SceneComponent<Button>("TabWave"));
+            yield return null;
 
             Tap(SceneComponent<Button>("Wave7"));
             Assert.That(panel.IsQaSession, Is.False, "Selecting a tile does not load it.");
             Tap(SceneComponent<Button>("LoadPreset"));
             Assert.That(panel.IsQaSession, Is.True);
+            Assert.That(game.DebugSimulationSpeed, Is.EqualTo(1));
             Assert.That(panel.output.text, Does.Contain("QA Wave 7"));
             Tap(panel.closeButton);
             yield return null;
