@@ -143,8 +143,7 @@ namespace ResortEmpire.Gameplay
     }
 
     /// <summary>
-    /// Immutable result for one completed need unit. Waiting ends when service starts;
-    /// service duration is intentionally excluded from WaitingDuration.
+    /// Immutable result for one completed need unit. Waiting ends when a seat is assigned.
     /// </summary>
     public readonly struct NeedCompletionRecord : IEquatable<NeedCompletionRecord>
     {
@@ -155,7 +154,8 @@ namespace ResortEmpire.Gameplay
             BuildingId buildingId,
             double arrivalTime,
             double serviceStartTime,
-            double serviceCompletionTime)
+            double serviceCompletionTime,
+            double? queueExitTime = null)
         {
             if (needUnitId <= 0)
                 throw new ArgumentOutOfRangeException(nameof(needUnitId), needUnitId, "Need-unit identifier must be positive.");
@@ -177,6 +177,9 @@ namespace ResortEmpire.Gameplay
                 throw new ArgumentException("Service cannot start before arrival.", nameof(serviceStartTime));
             if (serviceCompletionTime < serviceStartTime)
                 throw new ArgumentException("Service cannot complete before it starts.", nameof(serviceCompletionTime));
+            var waitEnd = queueExitTime ?? serviceStartTime;
+            if (!IsFiniteNonNegative(waitEnd) || waitEnd < arrivalTime || waitEnd > serviceStartTime)
+                throw new ArgumentOutOfRangeException(nameof(queueExitTime), "Queue exit must be between arrival and service start.");
 
             NeedUnitId = needUnitId;
             WaveId = waveId;
@@ -185,7 +188,7 @@ namespace ResortEmpire.Gameplay
             ArrivalTime = arrivalTime;
             ServiceStartTime = serviceStartTime;
             ServiceCompletionTime = serviceCompletionTime;
-            WaitingDuration = serviceStartTime - arrivalTime;
+            QueueExitTime = waitEnd;
         }
 
         public long NeedUnitId { get; }
@@ -195,7 +198,8 @@ namespace ResortEmpire.Gameplay
         public double ArrivalTime { get; }
         public double ServiceStartTime { get; }
         public double ServiceCompletionTime { get; }
-        public double WaitingDuration { get; }
+        public double QueueExitTime { get; }
+        public double WaitingDuration => QueueExitTime - ArrivalTime;
 
         public bool Equals(NeedCompletionRecord other)
         {
@@ -206,7 +210,7 @@ namespace ResortEmpire.Gameplay
                 && ArrivalTime.Equals(other.ArrivalTime)
                 && ServiceStartTime.Equals(other.ServiceStartTime)
                 && ServiceCompletionTime.Equals(other.ServiceCompletionTime)
-                && WaitingDuration.Equals(other.WaitingDuration);
+                && QueueExitTime.Equals(other.QueueExitTime);
         }
 
         public override bool Equals(object obj)
@@ -224,7 +228,8 @@ namespace ResortEmpire.Gameplay
                 hash = (hash * 397) ^ (int)BuildingId;
                 hash = (hash * 397) ^ ArrivalTime.GetHashCode();
                 hash = (hash * 397) ^ ServiceStartTime.GetHashCode();
-                return (hash * 397) ^ ServiceCompletionTime.GetHashCode();
+                hash = (hash * 397) ^ ServiceCompletionTime.GetHashCode();
+                return (hash * 397) ^ QueueExitTime.GetHashCode();
             }
         }
 

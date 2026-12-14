@@ -36,14 +36,26 @@ namespace ResortEmpire.Gameplay.Waves
         public NeedType NeedType { get; }
         public BuildingId BuildingId { get; }
         public double ArrivalTime { get; }
+        internal double? QueueExitTime { get; private set; }
         public double? ServiceStartTime { get; private set; }
         public double? ServiceCompletionTime { get; private set; }
         public NeedUnitState State { get; private set; }
-        public double WaitingDuration => ServiceStartTime.HasValue ? ServiceStartTime.Value - ArrivalTime : 0d;
+        public double WaitingDuration => (QueueExitTime ?? ServiceStartTime ?? ArrivalTime) - ArrivalTime;
+
+        internal bool TryEndWait(double queueExitTime)
+        {
+            if (State != NeedUnitState.WAITING || QueueExitTime.HasValue
+                || !IsFiniteNonNegative(queueExitTime) || queueExitTime < ArrivalTime)
+                return false;
+
+            QueueExitTime = queueExitTime;
+            return true;
+        }
 
         public bool TryStartService(double serviceStartTime)
         {
-            if (State != NeedUnitState.WAITING || !IsFiniteNonNegative(serviceStartTime) || serviceStartTime < ArrivalTime)
+            if (State != NeedUnitState.WAITING || !IsFiniteNonNegative(serviceStartTime)
+                || serviceStartTime < (QueueExitTime ?? ArrivalTime))
                 return false;
 
             ServiceStartTime = serviceStartTime;
@@ -76,7 +88,8 @@ namespace ResortEmpire.Gameplay.Waves
                 BuildingId,
                 ArrivalTime,
                 ServiceStartTime.Value,
-                ServiceCompletionTime.Value);
+                ServiceCompletionTime.Value,
+                QueueExitTime);
         }
 
         public NeedRuntimeSnapshot CaptureSnapshot()

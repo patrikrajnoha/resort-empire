@@ -2,8 +2,10 @@ using System.Collections.Generic;
 using System.Linq;
 using NUnit.Framework;
 using ResortEmpire.Gameplay;
+using ResortEmpire.Gameplay.Progression;
 using ResortEmpire.Gameplay.Staff;
 using ResortEmpire.Gameplay.Waves;
+using UnityEngine;
 
 namespace ResortEmpire.Gameplay.Tests
 {
@@ -111,6 +113,51 @@ namespace ResortEmpire.Gameplay.Tests
             Assert.That(waves.TryBoardTourist(second), Is.True);
             waves.Advance(0d);
             Assert.That(waves.CurrentPhase, Is.EqualTo(GamePhase.WAVE_COMPLETE));
+        }
+
+        [TestCase(0d, 12d, 100d)]
+        [TestCase(12d, 10d, 92.5d)]
+        public void TouristWaitEndsAtAdmissionAndSurvivesCheckpointReloads(
+            double queueWait, double walkToSeat, double expectedSatisfaction)
+        {
+            var wave = new WaveDefinition(1, 4d,
+                new[] { new NeedDemandDefinition(NeedType.Food, 1) }, visualGuestCount: 1);
+            var waves = PhaseTwoTestData.CreateScenario(serviceDuration: 2d).Waves;
+            waves.UseIndividualTourists = true;
+            Assert.That(waves.StartWave(wave), Is.True);
+            waves.Advance(0d);
+            Assert.That(waves.TryDisembarkTourist(true, out var tourist), Is.True);
+            Assert.That(waves.TryReachIsland(tourist), Is.True);
+            Assert.That(waves.TryJoinTouristQueue(tourist), Is.True);
+            waves.Advance(queueWait);
+            Assert.That(waves.TryAdmitTourist(tourist), Is.True);
+
+            waves.Advance(walkToSeat / 2d);
+            waves = Reload(waves);
+            waves.Advance(walkToSeat / 2d);
+            Assert.That(waves.CaptureSnapshot().ActiveServiceCount, Is.Zero);
+            Assert.That(waves.TrySeatTourist(tourist), Is.True);
+            waves = Reload(waves);
+            waves.Advance(2d);
+            waves = Reload(waves);
+
+            var record = waves.CaptureSnapshot().CompletionRecords.Single();
+            Assert.That(record.ServiceStartTime - record.ArrivalTime, Is.EqualTo(queueWait + walkToSeat));
+            Assert.That(record.WaitingDuration, Is.EqualTo(queueWait));
+            var score = new WaveRewardCalculator(EconomyTestFixtures.Config()).CalculateUnitScore(record.WaitingDuration);
+            Assert.That(score, Is.EqualTo(expectedSatisfaction));
+            var visits = new List<TouristVisitSnapshot>();
+            waves.ReadTouristVisits(visits);
+            Assert.That(visits.Single().State.LongestWait, Is.EqualTo(queueWait));
+
+            WaveManager Reload(WaveManager current)
+            {
+                var checkpoint = JsonUtility.FromJson<ActiveWaveCheckpoint>(JsonUtility.ToJson(current.CaptureActiveWave()));
+                var restored = PhaseTwoTestData.CreateScenario(serviceDuration: 2d);
+                restored.Clock.Advance(checkpoint.ClockTime);
+                restored.Waves.RestoreActiveWave(wave, checkpoint);
+                return restored.Waves;
+            }
         }
 
         [Test]
