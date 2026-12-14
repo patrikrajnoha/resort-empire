@@ -106,17 +106,21 @@ namespace ResortEmpire.Gameplay.Integration
                 return true;
 
             var moving = wave.CurrentPhase == GamePhase.WAVE_ACTIVE && gameplayBootstrap.CanAnimateTourists;
-            if (moving)
-            {
-                nextLanding -= deltaTime;
-                if (nextLanding <= 0f && wave.TryDisembarkTourist(true, out _))
-                    nextLanding = 0.4f;
-            }
             queueSnapshotRemaining -= deltaTime;
             if (queueLayoutSnapshot == null || queueSnapshotRemaining <= 0f)
             {
                 queueLayoutSnapshot = wave.CaptureSnapshot(includeCompletionRecords: false);
                 queueSnapshotRemaining = synchronizationInterval;
+            }
+            if (moving)
+            {
+                nextLanding -= deltaTime;
+                if (nextLanding <= 0f && wave.TryDisembarkTourist(true, out _))
+                {
+                    // Keep a gap when several first visits release together or the gangway was busy.
+                    var spacing = queueLayoutSnapshot.ArrivalDuration / Mathf.Max(1, queueLayoutSnapshot.VisualGuestCount - 1);
+                    nextLanding = Mathf.Max(0.4f, (float)(spacing * 0.5d));
+                }
             }
             wave.ReadTouristVisits(visits);
             foreach (var visit in visits)
@@ -607,6 +611,8 @@ namespace ResortEmpire.Gameplay.Integration
             routine.PortalExitRouteIndex = path.PortalExit;
             routine.PortalDelayRemaining = path.PortalDelay;
             routine.BoardingFadeRemaining = path.BoardingFade;
+            if (path.BoardingFade > 0f)
+                ApplyBoardingFade(routine);
             routine.LeavingBarSeat = path.BarAisle;
             routine.LeavingReceptionFrontDoor = path.LeavingReceptionFrontDoor;
             routine.AtDestination = path.AtDestination;

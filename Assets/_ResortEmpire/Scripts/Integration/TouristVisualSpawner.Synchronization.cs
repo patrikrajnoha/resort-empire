@@ -247,6 +247,8 @@ namespace ResortEmpire.Gameplay.Integration
 
         private TouristRoutineState CreateSynchronizedRoutine(GameObject visual, BuildingId buildingId, int waveId)
         {
+            if (visual.TryGetComponent<CanvasGroup>(out var visibility))
+                visibility.alpha = 1f;
             visual.transform.SetParent(touristContainer, false);
             var rectTransform = (RectTransform)visual.transform;
             rectTransform.localScale = Vector3.one * WalkingTouristScale;

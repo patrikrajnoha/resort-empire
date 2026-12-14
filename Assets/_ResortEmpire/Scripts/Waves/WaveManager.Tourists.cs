@@ -92,7 +92,7 @@ namespace ResortEmpire.Gameplay.Waves
                 Index = index;
             }
 
-            private NeedFlowRuntime Flow { get; }
+            public NeedFlowRuntime Flow { get; }
             private ScheduledEventRuntime Scheduled { get; }
             private int Index { get; }
             public bool ReleasedOrFiltered => Scheduled == null ? Index < Flow.BaseEmitted
@@ -110,6 +110,7 @@ namespace ResortEmpire.Gameplay.Waves
         }
 
         private Tourist[] tourists = Array.Empty<Tourist>();
+        private NeedFlowRuntime openingArrivalFlow;
         private int boardedTourists;
         private int nextDisembarkation;
         private readonly Dictionary<long, Tourist> touristByNeed = new Dictionary<long, Tourist>();
@@ -127,6 +128,7 @@ namespace ResortEmpire.Gameplay.Waves
             touristByNeed.Clear();
             boardedTourists = 0;
             nextDisembarkation = 0;
+            openingArrivalFlow = null;
             var enabled = restoreIndividualTourists ?? UseIndividualTourists;
             tourists = new Tourist[enabled ? definition.VisualGuestCount : 0];
             if (!HasIndividualTourists)
@@ -162,6 +164,10 @@ namespace ResortEmpire.Gameplay.Waves
                 var order = left.Time.CompareTo(right.Time);
                 return order != 0 ? order : left.Order.CompareTo(right.Order);
             });
+            // Advance just the opening visit to the start of the active wave. Keep the
+            // original ticket order so the itinerary also matches existing checkpoints.
+            if (tickets.Count > 0)
+                openingArrivalFlow = tickets[0].Visit.Flow;
             for (var index = 0; index < tickets.Count; index++)
             {
                 var ticket = tickets[index];

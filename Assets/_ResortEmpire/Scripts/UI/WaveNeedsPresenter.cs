@@ -590,8 +590,12 @@ namespace ResortEmpire.UI
             if (need.Total <= 0) return activeColor;
             if (need.Status == NeedServiceStatus.BOTTLENECK) return bottleneckColor;
             if (need.Status == NeedServiceStatus.SATISFIED) return completeColor;
-            return need.Status == NeedServiceStatus.RECOVERING || need.Waiting > 0 ? waitingColor : activeColor;
+            return need.Status == NeedServiceStatus.RECOVERING || need.Waiting > 0 || IsSlowService(need)
+                ? waitingColor : activeColor;
         }
+
+        private static bool IsSlowService(NeedStatusSnapshot need) =>
+            !need.IsStaffed && need.InService > 0 && need.Waiting == 0;
 
         private static string CardStatusFor(NeedStatusSnapshot need)
         {
@@ -601,7 +605,7 @@ namespace ResortEmpire.UI
                 case NeedServiceStatus.SATISFIED: return "COMPLETE";
                 case NeedServiceStatus.BOTTLENECK: return "BOTTLENECK";
                 case NeedServiceStatus.RECOVERING: return "RECOVERING";
-                default: return need.Waiting > 0 ? "WAITING" : "ON TRACK";
+                default: return need.Waiting > 0 ? "WAITING" : IsSlowService(need) ? "SLOW SERVICE" : "ON TRACK";
             }
         }
 

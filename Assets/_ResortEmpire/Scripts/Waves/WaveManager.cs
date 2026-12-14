@@ -663,6 +663,8 @@ namespace ResortEmpire.Gameplay.Waves
 
         private double BaseArrivalTime(NeedFlowRuntime flow)
         {
+            if (flow == openingArrivalFlow && flow.BaseEmitted == 0)
+                return 0d;
             return definition.ArrivalDuration * (flow.BaseEmitted + 1d) / flow.BaseDemandTotal;
         }
 

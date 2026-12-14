@@ -46,11 +46,8 @@ namespace ResortEmpire.Gameplay.Tests
                 new NeedDemandDefinition(NeedType.Food, 2)
             }, visualGuestCount: 1)), Is.True);
             waves.Advance(0d);
-            Assert.That(waves.TryDisembarkTourist(true, out _), Is.False,
-                "A tourist stays aboard rather than standing at a door before the first visit releases.");
-            Assert.That(waves.CaptureSnapshot().DemandArrived, Is.Zero);
-
-            waves.Advance(6d);
+            Assert.That(waves.TryDisembarkTourist(false, out _), Is.False);
+            Assert.That(waves.CaptureSnapshot().DemandArrived, Is.EqualTo(1));
             Assert.That(waves.TryDisembarkTourist(true, out var id), Is.True);
             var visits = new List<TouristVisitSnapshot>();
             waves.ReadTouristVisits(visits);
