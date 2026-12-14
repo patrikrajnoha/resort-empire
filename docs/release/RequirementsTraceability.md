@@ -54,7 +54,7 @@ Podklady k funkčnej časti tvoria [konfigurácia ekonomiky](../../Assets/_Resor
 | N09, N10, N11 | V kóde | Tablet podporuje tri až päť služieb, zobrazuje textové a vizuálne indikátory a rozlišuje obsadené miesta a chýbajúceho Workera. Čitateľnosť na zariadeniach patrí do UI akceptácie. |
 | N12, N13, N14 | V kóde | Anglické hráčske UI, jednotný štýl výsledkov a odomykania, spätná väzba s príčinou a ďalším krokom. |
 | N15, N16 | Na overenie | Cold start približne do 10 s a aspoň 30 FPS pri piatich aktívnych potrebách na referenčnom zariadení. |
-| N17 | Na overenie | Orientačný cieľ 150 MB prekročil kontrolovaný APK `5491684` (159 705 377 B). Výsledný APK treba zmerať. |
+| N17 | Čiastočne | Kandidát `4211b14` má 159 706 997 B (159,7 MB) a prekračuje orientačný cieľ 150 MB. |
 | N18 | V kóde | Presun Workera a boost sa spracujú lokálne bez čakania na server. |
 | N19, N20 | V kóde | Lokálne transakcie a checkpointy chránia potvrdený progres. Výpadok siete alebo Firebase neblokuje lokálnu hru. Na výslednom APK treba overiť aj vynútené ukončenie a návrat offline. |
 | N21, N22 | Čiastočne | Nárok na odmenu riadnej vlny je jednorazový. Nákup, upgrade a boost používajú kontrolu prostriedkov a transakčný zápis. Požiadavky na nábor a VIP platia pre MVP. |

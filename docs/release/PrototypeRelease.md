@@ -64,7 +64,18 @@ Automatické testy sa spúšťajú cez **Window → General → Test Runner** v 
 | [Overenie hernej slučky z 10. novembra](../qa/PrototypeLoopVerification.md) | Staršia revízia v Play Mode cez herné ovládanie dokončila vlny 1–2. |
 | [Regresný základ](../qa/TEST_BASELINE.md) a [vyvažovanie](../qa/GameplayMetrics.md) | Historické merania. Osem simulovaných vĺn používalo starší dopyt a odmeny, napríklad 36 požiadaviek vo vlne 1 oproti súčasným 22. Hodnotenia z týchto meraní preto neplatia pre aktuálnu konfiguráciu. |
 | [SCRUM-143](https://kamaratisbenefitmi.atlassian.net/browse/SCRUM-143) | V `eb7ea9a` skóre zahŕňalo aj chôdzu od rezervácie miesta po usadenie. Oprava `ece0029`, zlúčená do lokálneho `develop`, končí meranie pri rezervácii a ukladá tento čas do checkpointu. Cielený EditMode beh na pracovnej oprave z 14. decembra vykázal 63 úspešných testov. Samostatný automatizovaný test vyvažovania našiel zostavu s 5★ pre každú z ôsmich vĺn. |
-| Android | Lokálny bežný APK revízie `5491684` má 159 705 377 B (159,7 MB / 152,3 MiB), API 25, target API 36 a ABI ARM64. Metadáta nemajú príznak `application-debuggable`. Táto revízia prekročila orientačný cieľ N17 a predchádza revízii dokumentovanej vyššie. |
+| Android | Kandidát `ResortEmpire-Android-Release-4211b14.apk` bol úspešne zostavený cez `ResortApkBuild.Build` v Unity 6000.4.0f1. Výsledok kontroly balíka je uvedený nižšie. |
+
+### Kontrola kandidáta Android z 15. decembra 2026
+
+| Kontrola | Výsledok |
+| --- | --- |
+| Zdroj | Zostavovacia kópia bola na commite `4211b1439d4ce3752794d4a0b3c3f17546d4fd89`. Po zostavení mala lokálne zmeny v atlasoch troch dynamických fontov Rubik a v nastaveniach VS Code. |
+| Balík | `com.resortempire.game`, verzia `1.0` (version code `1`), ARM64, minimum API 25, target API 36. Príznak `application-debuggable` v manifeste chýba. |
+| Integrita a veľkosť | CRC všetkých 639 položiek archívu je v poriadku. APK má 159 706 997 B (159,7 MB / 152,3 MiB), čo prekračuje orientačný cieľ N17. |
+| Podpis | `apksigner` potvrdil platný podpis v2. APK používa certifikát `Android Debug`. Distribučný podpis tímu nebol použitý. |
+| SHA-256 | `a7b7a51bc50a2025e97e70eba8f435696ae9eb4af3b6a6b311974ed4d9676133` |
+| Kontrola na telefóne | Na Google Pixel 9 (Android 17, 2424 × 1080 na šírku) sa APK úspešne nainštaloval cez ADB ako aktualizácia. Hra sa spustila a **Continue** otvorilo existujúci progres. Hlavné menu, výsledok vlny 1, ostrov a nastavenia pauzy mali čitateľný text. **Developer Mode** nebol v nastaveniach pauzy dostupný. |
 
 ### Vyvažovanie na pracovnej oprave SCRUM-143
 
@@ -81,6 +92,6 @@ Lokálny EditMode test `QueueWaitCampaignProbe` zo 14. decembra 2026 vybral najl
 | 7 | 86,96 % | 97,12 % | 5★ | Reception | 3 / 3 / 3 / 3 / 2 |
 | 8 | 89,74 % | 100,00 % | 5★ | Bungalows | 3 / 3 / 3 / 3 / 3 |
 
-Výber najlepších zostáv ukazuje dosiahnuteľnosť v automatickom teste. S inými rozmiestneniami vyšli niektoré pokusy na 4★. Manuálny priechod vlnami 1–8, odložený nákup oboch budov, uloženie počas vlny a návrat offline, správanie UI na telefóne aj externý používateľský test zostávajú v akceptácii výsledného APK. Referenčné zariadenie a výsledky cold startu, FPS, odozvy a veľkosti treba uviesť spolu s podmienkami merania. Pri tejto kontrole nebolo cez ADB pripojené zariadenie a finálny tag nebol dostupný. [SCRUM-125](https://kamaratisbenefitmi.atlassian.net/browse/SCRUM-125)
+Výber najlepších zostáv ukazuje dosiahnuteľnosť v automatickom teste. S inými rozmiestneniami vyšli niektoré pokusy na 4★. Manuálny priechod vlnami 1–8, odložený nákup oboch budov, uloženie počas aktívnej vlny a návrat offline, ďalšie rozlíšenia a externý používateľský test zostávajú v akceptácii výsledného APK. Čas do načítania hlavného menu, FPS a odozva ostávajú nezmerané. Finálny tag zatiaľ nevznikol. [SCRUM-125](https://kamaratisbenefitmi.atlassian.net/browse/SCRUM-125)
 
 V pôvodnom PDF vyžaduje **F44/O03** meranie vrátane obsluhy, zatiaľ čo **Build IV §4.4 a AC1b** definujú skóre podľa radu. **F14** očakáva automatické otvorenie tabletu. Aktuálne sa tablet otvára manuálne. **F55** vyžaduje zmenu konfigurácie bez novej verzie, pričom ekonomika momentálne používa asset pribalený do APK. Podrobnosti vrátane ďalších odchýlok sú v [matici požiadaviek](RequirementsTraceability.md).
