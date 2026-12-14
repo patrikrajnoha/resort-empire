@@ -35,8 +35,8 @@ Disabling/reopening S2 or pausing/resuming does not recreate the notice or deman
 Backgrounding pauses the live wave and preserves the event target, emitted-unit count
 and dismissal. Spending Energy creates a saved wave snapshot that includes the rush
 state and queues. When Speed Up is used from the notice, its dismissal is saved with
-the Energy deduction. Waves that use no boosts resume from their pre-wave checkpoint
-after relaunch.
+the Energy deduction. Active waves also autosave without boosts. Relaunch restores the
+latest successful checkpoint, including rush progress and dismissal, and offers **Resume Wave**.
 
 ## Validation (2026-11-06, Unity 6000.4.0f1)
 

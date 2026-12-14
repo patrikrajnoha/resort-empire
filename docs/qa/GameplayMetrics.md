@@ -1,5 +1,9 @@
 # Gameplay metrics and wave review
 
+The balance runs below are historical. They use the earlier equal-demand configuration.
+See the [Prototype release QA record](../release/PrototypeRelease.md#overenie-a-otvorené-body)
+for the current configuration and later scoring checks.
+
 ## Export from Unity
 
 Finish a wave, then open **Pause → Settings → Developer Mode → Diagnostics → Console** and run `export_metrics`. The console reports the new folder under `Application.persistentDataPath/gameplay-metrics`. Claim the reward before exporting if you want that payment included. Run the command again for a new snapshot.

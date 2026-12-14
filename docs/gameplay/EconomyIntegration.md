@@ -3,7 +3,8 @@
 This implements the approved Prototype task (priority 1 and priority 2). The scene uses
 `GameSystems/ResortGameplayBootstrap` and its assigned `ResortGameplayDependencySource`.
 The dependency source references `Assets/_ResortEmpire/Data/Progression/DemoEconomy.asset`.
-These are **demo balancing values**, not approved release tuning.
+See the [Prototype release documentation](../release/PrototypeRelease.md) for the current
+gameplay settings and release acceptance status.
 
 ## UI integration for Jakub
 
@@ -78,14 +79,15 @@ leave the live economy unchanged. Reentrant economy commands during notification
 UI event exceptions are isolated from economic commit; bootstrap logs those exceptions.
 Config arrays are copied at runtime creation, so Inspector edits cannot alter an active wave.
 
-Save: `Application.persistentDataPath/resort-progress-v1.json`, schema version 1. A uniquely
+Save files use `save-slots/slot-N-progress-v1.json` under `Application.persistentDataPath`,
+schema version 1. The root-level `resort-progress-v1.json` is the legacy migration source. A uniquely
 named temporary file is flushed before atomic replacement. Resources, buildings, stable Worker
 IDs, progress, current result and the claim ledger are in that same file. Reward IDs combine
 the persisted profile ID and wave number. Malformed/unknown versions disable configuration
 with a diagnostic and preserve the original file; there is no silent reset or guessed migration.
 
-Before starting a wave the current Worker placement is saved. Waves that use no boosts
-resume from that pre-wave checkpoint after relaunch. A Speed Up purchase saves the
+Before starting a wave the current Worker placement is saved. Active waves autosave every
+10 simulation seconds and relaunch restores the latest successful checkpoint. A Speed Up purchase saves the
 deduction and the active wave together, including queue order, work already done in
 occupied seats, scheduled demand and each building's boost allowance. Backgrounding,
 quitting normally or explicitly saving updates that checkpoint. Relaunch resumes it
@@ -101,23 +103,23 @@ are 3 Energy, a 50% reduction and 15 seconds. The service rate is multiplied by
 `1 / (1 - reduction)` on top of Worker utilization. A building has one purchase
 per wave and keeps its existing number of seats.
 
-## Demo waves and ratings
+## Scripted waves and ratings
 
-Each of the three initial services receives 12, 15, 18, 18, 21, 24, 24, 27 base need units
-over 90 seconds. Wave 2 adds six rush units at 45–55 seconds to the currently unstaffed building.
-Pool/Bungalows create no demand before purchase. Their first owned wave uses
-`ceil(baseDemand * 0.5)`, while existing services repeat their last base demand (rush excluded).
-This also works for delayed or simultaneous purchases. Subsequent waves use the current base
-demand. Forecast reads do not consume the debut.
+The [economy asset](../../Assets/_ResortEmpire/Data/Progression/DemoEconomy.asset) sets demand
+by service for each wave. Wave 1 starts with 8 Rooms, 6 Food and 8 Drinks requests. Wave 2
+adds six rush units at 45–55 seconds to the currently unstaffed building. Pool and Bungalows
+create demand after purchase. Reading the forecast leaves the debut available.
 
-Waiting ends at seating; service time is excluded (Build IV behavior; the older F44 conflict is
-not treated as resolved). Scores are 100 through 10 seconds, decay linearly to 25 at 30 seconds,
-then remain 25. Wave satisfaction is weighted (Ocean View weight 2, other needs 1) and floored
-at 40. Star thresholds are 40/55/70/80/90. Perfect requires every need unit to be within grace.
-Coin awards are floored after multiplying all served need units, including rush, by five and
-the rating multiplier. Stored result amounts do not get recalculated when reopening the UI.
+Scores are 100 through 10 seconds, decay linearly to 25 at 30 seconds, then remain 25.
+Wave satisfaction is weighted (Ocean View weight 2, other needs 1) and floored at 40.
+Star thresholds are 40/55/70/80/90. Perfect requires every need unit to be within grace.
+The [requirements audit](../release/RequirementsTraceability.md#funkčné-požiadavky)
+documents the F44 conflict and SCRUM-143 scoring change.
+Coin awards use served needs, including rush, and the rating multiplier. A five-star Wave 1
+can receive a Coin advance to reach 200 Coins, repaid out of Wave 7. Stored result amounts
+stay fixed when reopening the UI.
 
-## Validation
+## Integration validation
 
 Run the `ResortEmpire.Gameplay.EditMode.Tests` assembly in Unity Test Runner, including
 `EconomyProgressionTests` and `EconomyUnityIntegrationTests`. The latter checks the real
@@ -130,12 +132,8 @@ presenter above. The scene's buttons now drive these commands; the bootstrap com
 Inspector context menus remain for debugging. They are Editor-only and call the same facade commands.
 Check error retry and reopen behavior. Use a test save/config to reach gates
 3/6 and test purchases/upgrades; never edit a real player's save to balance the game.
-The full loop was verified through the game's own buttons on 2026-11-10; see
-`docs/qa/PrototypeLoopVerification.md`.
-
-The provided defaults still need a gameplay balance pass, including achievable 5-star play
-without Energy. Android file replacement and full Play Mode presentation require validation
-with the Unity Editor/device; a standalone .NET test pass does not establish those results.
+The 2026-11-10 Play Mode check used the game's buttons to complete Waves 1–2. See the
+[historical loop verification](../qa/PrototypeLoopVerification.md).
 
 Implementation validation on 2026-10-28: the four Unity-free gameplay assemblies compiled
 with Roslyn and their 135 NUnit cases passed under .NET Framework (including existing wave,
@@ -166,12 +164,8 @@ Resolved on 2026-11-01 by the gameplay/UI integration task:
 - The facade exposes the next-wave forecast, and S2 bottleneck/recovering states come from
   `WaveNeedStatusTracker`. Screen navigation and UI wiring are done; see `docs/ui/ResortScreens.md`.
 
-Still open:
-
-- After its debut wave, Ocean View currently receives the same base demand as other needs
-  (27 units each in Wave 8). The gameplay reference describes lower Ocean View demand with
-  a higher satisfaction weight. A separate demand factor/table remains to be implemented.
-- S4 and S5 rank buildings by total guest waiting time, not by how long each bottleneck lasted.
+The current scripted waves give Ocean View its own demand volume. The main-queue recommendation
+uses accumulated waiting. Build IV AC6 calls for the longest-running bottleneck.
 
 Pre-commit verification on 2026-10-29 used isolated snapshots of the Git index, so later
 unstaged files could not accidentally satisfy earlier commits' dependencies. All 135 domain
