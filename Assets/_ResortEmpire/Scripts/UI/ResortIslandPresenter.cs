@@ -180,6 +180,12 @@ namespace ResortEmpire.UI
             }
         }
 
+        internal RectTransform CoinSpendTarget(BuildingId building)
+        {
+            var images = Find(building)?.Images;
+            return images != null && images.Length > 0 ? images[0]?.rectTransform : null;
+        }
+
         private void HandleTransactionCommitted(ProgressionTransaction transaction)
         {
             if ((transaction.Kind != ProgressionTransactionKind.BuildingPurchased

@@ -221,6 +221,12 @@ namespace ResortEmpire.UI
             if (introductionNext != null) introductionNext.interactable = available;
         }
 
+        internal void SetIntroductionNextVisible(bool visible)
+        {
+            if (introductionNext != null)
+                introductionNext.gameObject.SetActive(visible && onIntroductionNext != null);
+        }
+
         private float StartWavePush
         {
             get

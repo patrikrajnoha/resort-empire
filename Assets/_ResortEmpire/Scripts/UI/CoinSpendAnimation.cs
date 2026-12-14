@@ -13,10 +13,10 @@ namespace ResortEmpire.UI
 
         public static void Play(Image coinArt, RectTransform wallet, RectTransform destination)
         {
-            if (coinArt == null || coinArt.sprite == null || wallet == null || destination == null
-                || !wallet.gameObject.activeInHierarchy)
+            if (coinArt == null || coinArt.sprite == null || wallet == null || destination == null)
                 return;
 
+            // Tutorial advice can hide the wallet when a purchase commits.
             var start = ScreenPoint(wallet);
             var end = ScreenPoint(destination);
             var root = new GameObject("Coin Spend Effect", typeof(RectTransform), typeof(Canvas),
@@ -30,7 +30,7 @@ namespace ResortEmpire.UI
 
         private static Vector2 ScreenPoint(RectTransform target)
         {
-            var canvas = target.GetComponentInParent<Canvas>();
+            var canvas = target.GetComponentInParent<Canvas>(true);
             var camera = canvas == null || canvas.rootCanvas.renderMode == RenderMode.ScreenSpaceOverlay
                 ? null : canvas.rootCanvas.worldCamera;
             if (camera == null && canvas != null && canvas.rootCanvas.renderMode != RenderMode.ScreenSpaceOverlay)

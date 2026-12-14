@@ -230,6 +230,12 @@ namespace ResortEmpire.UI
                 return;
             }
 
+            if (needsPanel != null && needsPanel.IsForecast && needsPanel.IsClosing)
+            {
+                HideIntroduction();
+                return;
+            }
+
             if (UpdateIntroduction(now)) return;
             HideIntroduction();
 
@@ -349,7 +355,10 @@ namespace ResortEmpire.UI
                 else
                     StopBuildingTour();
                 if (introductionVisible && introductionStep == ForecastStep)
+                {
                     overlay.ShowTapCue(home.TabletTarget, ReducedMotion, cueName: "Tutorial Forecast Hand", fromBelow: true);
+                    overlay.SetIntroductionNextVisible(overlay.SummerAdviceEntranceFinished);
+                }
                 if (!IsLastIntroductionStep) return introductionVisible;
                 if (!introductionVisible) return true;
                 if (!startWavePromptShown)
@@ -433,6 +442,7 @@ namespace ResortEmpire.UI
             if (!CanShowIntroduction() || !introductionVisible || IsLastIntroductionStep || ExplanationsBlocked()) return;
             if (introductionStep == IntroduceBuildingsStep && buildingTourStep <= TutorialOverlayView.IntroductionBuildings.Length)
                 return;
+            if (introductionStep == ForecastStep && !overlay.SummerAdviceEntranceFinished) return;
             introductionStep++;
             introductionVisible = false;
             HideCue();
@@ -449,6 +459,7 @@ namespace ResortEmpire.UI
         {
             if (needsIntroduction && introductionStep == ForecastStep)
             {
+                HideIntroduction();
                 PlayTabletStartup();
                 introductionStep = WorkerStep;
             }

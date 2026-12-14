@@ -1077,6 +1077,7 @@ namespace ResortEmpire.Gameplay.Tests
             Assert.That(hud.blocksRaycasts, Is.True);
             Assert.That(GameObject.Find("StartWaveButton"), Is.Null);
             var forecastHand = SceneComponent<Image>("Tutorial Forecast Hand");
+            Assert.That(GameObject.Find("Summer Next Button"), Is.Null);
             Assert.That(forecastHand.raycastTarget, Is.False);
             Assert.That(ScreenRect(forecastHand.rectTransform, null).center.y,
                 Is.LessThan(ScreenRect(SceneComponent<RectTransform>("ReadyForGuestsButton"), null).center.y));
@@ -1319,6 +1320,7 @@ namespace ResortEmpire.Gameplay.Tests
                 yield return Touch(touchscreen, forecastLabel.GetComponentInParent<Button>());
                 var tablet = SceneComponent<ResortEmpire.UI.ResponsiveEdgePanel>("WaveNeedsPanel");
                 Assert.That(GameObject.Find("TabletStartup"), Is.Not.Null);
+                Assert.That(GameObject.Find("Summer Next Button"), Is.Null);
                 yield return WaitUntil(() => tablet.IsFullyOpen, "the Forecast tablet to open");
                 var openedAt = Time.unscaledTime;
                 Assert.That(TopHandler(Centre(SceneComponent<Button>("RoomsCard"))), Is.Not.EqualTo(GameObject.Find("RoomsCard")));
@@ -1757,6 +1759,7 @@ namespace ResortEmpire.Gameplay.Tests
 
             var game = Gameplay();
             Assert.That(game.TryPurchaseBuilding(BuildingId.Pool).Succeeded, Is.True);
+            Assert.That(GameObject.Find("Coin Spend Effect"), Is.Not.Null);
             Assert.That(AssertForecast(4, 56,
                 (NeedType.Rooms, 16), (NeedType.Food, 14), (NeedType.Drinks, 18), (NeedType.Relax, 8)), Is.SameAs(panel));
             StringAssert.Contains("56 NEEDS", forecastButton.GetComponentInChildren<TextMeshProUGUI>().text);
@@ -1832,7 +1835,9 @@ namespace ResortEmpire.Gameplay.Tests
             var panel = tablet.VisibleTablet;
             Canvas.ForceUpdateCanvases();
             Assert.That(TabletShows(tablet, $"WAVE {wave} FORECAST"), Is.True);
-            Assert.That(TabletShows(tablet, $"EXPECTED NEEDS  {total}"), Is.True);
+            var guests = UnityEngine.Resources.FindObjectsOfTypeAll<ResortEconomyConfig>().First()
+                .CreateRuntimeConfig().ScriptedWaves[wave - 1].Guests;
+            Assert.That(TabletShows(tablet, $"EXPECTED GUESTS  {guests}  \u2022  EXPECTED NEEDS  {total}"), Is.True);
             Assert.That(TabletShows(tablet, "Review your Workers before starting the wave."), Is.True);
             Assert.That(TabletShows(tablet, "ACTIVE WAVE"), Is.False);
             Assert.That(tablet.transform.Find("Panel/Display/Header/ProgressTrack").gameObject.activeSelf, Is.False);
@@ -2206,6 +2211,7 @@ namespace ResortEmpire.Gameplay.Tests
                 yield return Touch(input.Device, SceneComponent<Button>("UpgradeButton"));
             Assert.That(Gameplay().Resources.Coins, Is.EqualTo(70));
             Assert.That(slot.Load().TutorialUpgradeConsumed, Is.True);
+            Assert.That(GameObject.Find("Coin Spend Effect"), Is.Null);
             Assert.That(SceneComponent<TextMeshProUGUI>("Upgrade Label").text, Is.EqualTo("Not enough coins"));
         }
 
@@ -2259,6 +2265,8 @@ namespace ResortEmpire.Gameplay.Tests
             Assert.That(game.CurrentPhase, Is.EqualTo(GamePhase.AWAITING_WAVE));
             Assert.That(offer.gameObject.activeInHierarchy, Is.False);
             Assert.That(game.Resources.Coins, Is.EqualTo(afterReward - (accept ? config.UpgradeCosts[0] : 0)));
+            Assert.That(UnityEngine.Object.FindObjectsByType<Canvas>()
+                .Count(canvas => canvas.name == "Coin Spend Effect"), Is.EqualTo(accept ? 1 : 0));
             Assert.That(game.Buildings.Single(x => x.BuildingId == BuildingId.Reception).Level, Is.EqualTo(accept ? 2 : 1));
             yield return WaitUntil(() => MenuButton().IsInteractable(), "Menu after dismissing the Wave 2 offer");
             Tap(MenuButton());
@@ -2871,6 +2879,7 @@ namespace ResortEmpire.Gameplay.Tests
             Tap(offer);
             yield return null;
             var claim = SceneComponent<Button>("Claim Energy");
+            Assert.That(GameObject.Find("HotelButton"), Is.Null);
             Assert.That(claim.IsInteractable(), Is.False);
             var elapsed = game.ActiveWaveElapsed;
             game.AdvanceSimulation(5d);
@@ -2878,11 +2887,13 @@ namespace ResortEmpire.Gameplay.Tests
             Tap(SceneComponent<Button>("Cancel Video"));
             Assert.That(GameObject.Find("Energy Video Overlay"), Is.Null);
             Assert.That(game.Resources.Energy, Is.EqualTo(initial));
+            Assert.That(GameObject.Find("HotelButton"), Is.Not.Null);
 
             Tap(offer);
             yield return WaitUntil(() => claim.IsInteractable(), "the video to finish", 15f);
             Tap(claim);
             Assert.That(GameObject.Find("Energy Video Overlay"), Is.Null);
+            Assert.That(GameObject.Find("HotelButton"), Is.Not.Null);
             var expected = initial + game.OptionalEnergyReward;
             Assert.That(game.Resources.Energy, Is.EqualTo(expected));
             Assert.That(SceneComponent<TextMeshProUGUI>("EnergyText").text, Is.EqualTo(expected.ToString()));
@@ -3369,10 +3380,10 @@ namespace ResortEmpire.Gameplay.Tests
 
         private static IEnumerator TapSummerNext()
         {
-            var next = SceneComponent<Button>("Summer Next Button");
-            yield return WaitUntil(() => next.IsInteractable() && TopHandler(Centre(next)) == next.gameObject,
+            yield return WaitUntil(() => GameObject.Find("Summer Next Button")?.GetComponent<Button>() is Button next
+                && next.IsInteractable() && TopHandler(Centre(next)) == next.gameObject,
                 "Summer's Next button to receive taps");
-            Tap(next);
+            Tap(SceneComponent<Button>("Summer Next Button"));
         }
 
         private static IEnumerator WaitForGameplay()

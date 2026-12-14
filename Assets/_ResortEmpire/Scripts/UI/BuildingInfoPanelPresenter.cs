@@ -254,7 +254,6 @@ namespace ResortEmpire.UI
         {
             if (upgradePending || !CanOpen || !selectedBuilding.HasValue || !upgradeButton.IsInteractable()) return;
             var building = selectedBuilding.Value;
-            var spendsCoins = displayedCost.GetValueOrDefault() > 0;
             upgradePending = true;
             upgradeButton.interactable = false;
             var result = gameplay.TryUpgradeBuilding(building);
@@ -264,11 +263,6 @@ namespace ResortEmpire.UI
             feedbackUntil = Time.unscaledTime + 2.4f;
             if (result.Succeeded)
             {
-                if (spendsCoins && (motionSettings == null || !motionSettings.ReducedMotion))
-                {
-                    var wallet = FindAnyObjectByType<HomeIslandPresenter>()?.CoinsIconTarget;
-                    CoinSpendAnimation.Play(coinIcon, wallet, coinIcon.rectTransform);
-                }
                 feedback = "Upgraded to level " + FindBuilding(building)?.Level;
                 unlockAt = Time.unscaledTime + UpgradeCooldown;
                 if (motionSettings == null || !motionSettings.ReducedMotion)

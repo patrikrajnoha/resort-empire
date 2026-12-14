@@ -344,8 +344,8 @@ namespace ResortEmpire.UI
             HasTutorialQueueCue = false;
             TutorialWaitingService = null;
             SetText(heading, "WAVE " + forecast.WaveId + " FORECAST");
-            SetText(waveStatus, "UPCOMING");
-            SetText(guests, "EXPECTED NEEDS  " + ResortUiText.Number(forecast.DemandTotal));
+            SetText(guests, "EXPECTED GUESTS  " + ResortUiText.Number(forecast.GuestCount)
+                + "  \u2022  EXPECTED NEEDS  " + ResortUiText.Number(forecast.DemandTotal));
             SetLiveSummaryVisibility(false);
             SetFooter("Review your Workers before starting the wave.");
             if (rushNotification != null) rushNotification.gameObject.SetActive(false);
@@ -432,6 +432,7 @@ namespace ResortEmpire.UI
         private void SetLiveSummaryVisibility(bool live)
         {
             if (guestProgressFill != null) guestProgressFill.transform.parent.gameObject.SetActive(live);
+            if (waveStatus != null) waveStatus.transform.parent.gameObject.SetActive(live);
         }
 
         private void RefreshBottleneckAlert(WaveProgressSnapshot wave, bool showHints)
@@ -524,7 +525,8 @@ namespace ResortEmpire.UI
                 var canvas = GetComponentInParent<Canvas>()?.rootCanvas;
                 var ui = FindAnyObjectByType<LearningUi>(FindObjectsInactive.Include);
                 if (canvas == null || ui == null) return;
-                energyVideo = new EnergyVideoOverlay(canvas, ui, ClaimEnergyVideo, CloseEnergyVideo);
+                var home = FindAnyObjectByType<HomeIslandPresenter>(FindObjectsInactive.Include);
+                energyVideo = new EnergyVideoOverlay(canvas, ui, home, ClaimEnergyVideo, CloseEnergyVideo);
             }
 
             var result = gameplay.TryStartEnergyVideo(building, out energyVideoAttempt);
