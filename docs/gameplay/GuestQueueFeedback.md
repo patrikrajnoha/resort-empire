@@ -27,8 +27,10 @@ command. Demand, service, queue order, satisfaction and rewards are unchanged.
   toward the pier as a fallback.
 - When the queue shrinks, the front guest walks into the entrance and fades out, and the
   others step forward. New arrivals walk in at the back.
-- Guests show only while the roaming tourists are on the island. They freeze while the wave
-  is paused and are cleared when the wave ends.
+- Queue guests show while `TouristVisualSpawner` is presenting the wave: from the boat docking
+  (including a restored wave after Resume) until the results are claimed. They freeze while the
+  wave is paused. After the wave, dissatisfied guests leave with sad bubbles; see
+  `NpcSynchronization.md`.
 
 ## Bubbles
 

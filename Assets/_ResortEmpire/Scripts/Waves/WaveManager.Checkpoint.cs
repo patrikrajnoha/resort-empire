@@ -73,11 +73,15 @@ namespace ResortEmpire.Gameplay.Waves
                 if (boost.SpeedMultiplier > 0d) boosts.Add(boost);
             }
 
+            var touristCheckpoints = CaptureTouristCheckpoints(units);
             return new ActiveWaveCheckpoint
             {
-                WaveId = CurrentWaveId, ClockTime = clock.CurrentTime, WaveStartTime = waveStartTime,
+                WaveId = CurrentWaveId, UsesScriptedProgression = definition.VisualGuestCount > 0,
+                ClockTime = clock.CurrentTime, WaveStartTime = waveStartTime,
                 ArrivalElapsed = waveElapsed, NextUnitId = nextNeedUnitId, BaseArrivals = baseArrivals.ToArray(),
-                ScheduledArrivals = events.ToArray(), Units = units.ToArray(), Boosts = boosts.ToArray()
+                ScheduledArrivals = events.ToArray(), Units = units.ToArray(), Boosts = boosts.ToArray(),
+                Tourists = touristCheckpoints,
+                QueueWaits = buildings.ConvertAll(building => GetQueueWait(building.BuildingId)).ToArray()
             };
         }
 
@@ -88,9 +92,9 @@ namespace ResortEmpire.Gameplay.Waves
                 && save.WaveStartTime <= save.ClockTime && save.ArrivalElapsed >= 0d
                 && save.ArrivalElapsed <= wave.ArrivalDuration && save.NextUnitId > 0
                 && save.BaseArrivals != null && save.ScheduledArrivals != null && save.Units != null
-                && save.Boosts != null && save.Boosts.Length > 0);
+                && save.Boosts != null);
 
-            ResetRuntime(wave);
+            ResetRuntime(wave, save.Tourists != null && save.Tourists.Length > 0);
             waveStartTime = save.WaveStartTime;
             waveElapsed = save.ArrivalElapsed;
             incomingElapsed = config.IncomingDuration;
@@ -109,7 +113,19 @@ namespace ResortEmpire.Gameplay.Waves
                 Check(flow.BaseDemandTotal == 0 || restoredNeeds.Contains(flow.NeedType));
 
             RestoreScheduledArrivals(save.ScheduledArrivals);
-            RestoreUnits(save.Units);
+            var touristUnits = RestoreTouristCheckpoints(save.Tourists);
+            RestoreUnits(save.Units, touristUnits);
+            if (HasIndividualTourists)
+                FinishRestoringTourists(touristUnits);
+            var restoredWaits = new HashSet<BuildingId>();
+            foreach (var wait in save.QueueWaits ?? Array.Empty<BuildingQueueWait>())
+            {
+                Check(restoredWaits.Add(wait.Building) && buildingsById.ContainsKey(wait.Building)
+                    && double.IsFinite(wait.CapacityWait) && wait.CapacityWait >= 0d
+                    && double.IsFinite(wait.UnstaffedWait) && wait.UnstaffedWait >= 0d);
+                buildingsById[wait.Building].CapacityWait = wait.CapacityWait;
+                buildingsById[wait.Building].UnstaffedWait = wait.UnstaffedWait;
+            }
             foreach (var boost in save.Boosts)
             {
                 Check(IsValidBoost(boost) && !HasUsedServiceBoost(boost.Building));
@@ -152,7 +168,7 @@ namespace ResortEmpire.Gameplay.Waves
             }
         }
 
-        private void RestoreUnits(WaveUnitCheckpoint[] units)
+        private void RestoreUnits(WaveUnitCheckpoint[] units, Dictionary<long, (Tourist Tourist, bool Current)> touristUnits)
         {
             var ids = new HashSet<long>();
             var counts = new Dictionary<NeedType, int>();
@@ -162,15 +178,32 @@ namespace ResortEmpire.Gameplay.Waves
                     && flowsByNeed.ContainsKey(saved.Need) && saved.Arrival <= clock.CurrentTime);
                 var flow = flowsByNeed[saved.Need];
                 var unit = new NeedRuntime(saved.Id, CurrentWaveId, saved.Need, saved.Arrival);
+                var registered = touristUnits.TryGetValue(saved.Id, out var owner);
+                Check(!HasIndividualTourists || registered == (saved.State != NeedUnitState.COMPLETED));
+                var admitted = registered && owner.Current && owner.Tourist.State.Phase == TouristVisitPhase.Admitted;
+                if (saved.HasQueueExit)
+                    Check((saved.State != NeedUnitState.WAITING || admitted)
+                        && saved.QueueExit <= clock.CurrentTime && unit.TryEndWait(saved.QueueExit));
+                if (registered)
+                    touristByNeed.Add(saved.Id, owner.Tourist);
                 counts.TryGetValue(saved.Need, out var count);
                 counts[saved.Need] = count + 1;
                 switch (saved.State)
                 {
                     case NeedUnitState.WAITING:
-                        Check(flow.Building.Queue.Enqueue(unit));
+                        if (!registered || owner.Current && owner.Tourist.State.Phase == TouristVisitPhase.Waiting)
+                            Check(flow.Building.Queue.Enqueue(unit));
+                        if (admitted)
+                        {
+                            // Older saves did not record when a reserved visitor left the queue.
+                            if (!saved.HasQueueExit)
+                                Check(unit.TryEndWait(clock.CurrentTime));
+                            flow.Building.ReservedSeats++;
+                        }
                         break;
                     case NeedUnitState.IN_SERVICE:
-                        Check(saved.ServiceStart <= clock.CurrentTime
+                        Check((!registered || owner.Current && owner.Tourist.State.Phase == TouristVisitPhase.InService)
+                            && saved.ServiceStart <= clock.CurrentTime
                             && flow.Building.ServiceSlots.TryRestoreService(unit, saved.ServiceStart, saved.Progress));
                         break;
                     case NeedUnitState.COMPLETED:
@@ -183,6 +216,8 @@ namespace ResortEmpire.Gameplay.Waves
                         Check(false);
                         break;
                 }
+                if (registered)
+                    owner.Tourist.RestoringNeeds.Add(unit.NeedUnitId, unit);
             }
             foreach (var flow in flows)
             {

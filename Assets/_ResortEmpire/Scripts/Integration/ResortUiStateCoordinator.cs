@@ -8,6 +8,18 @@ using System.Collections;
 
 namespace ResortEmpire.Gameplay.Integration
 {
+    public interface IAreaUnlockSelection
+    {
+        void SelectArea(BuildingId building);
+    }
+
+    public interface IAreaRevealPresentation
+    {
+        bool IsPlotRevealPlaying { get; }
+        bool TryPlayPlotReveal(BuildingId building, System.Action onComplete);
+        void CancelPlotReveal();
+    }
+
     /// <summary>
     /// Phase-driven window navigation for the Prototype loop: S2 during a wave, S4 for an
     /// unclaimed result, S5 after claiming. S3 and S9 are player-opened modals that close
@@ -37,15 +49,27 @@ namespace ResortEmpire.Gameplay.Integration
         [SerializeField]
         private GameObject areaUnlockWindow;
 
+        [SerializeField]
+        private GameObject islandArt;
+
         private readonly HashSet<BuildingId> announcedAreas = new HashSet<BuildingId>();
+        private readonly List<CanvasGroupState> overlayUiCanvasGroups = new List<CanvasGroupState>();
         private IResortGameplayUiFacade gameplayFacade;
+        private IAreaRevealPresentation islandPresenter;
         private bool subscribed;
+        private bool overlayUiHidden;
         private int previewOverrideDepth;
+        private bool liveTabletWasOpenBeforePreview;
+        private float nextResultContinueAttempt;
 
         public bool IsPreviewOverrideActive => previewOverrideDepth > 0;
         public bool IsAreaUnlockOpen => areaUnlockWindow != null && areaUnlockWindow.activeInHierarchy;
+        public bool IsAreaRevealPlaying => islandPresenter != null && islandPresenter.IsPlotRevealPlaying;
+        public bool IsWaveForecastOpen => waveNeedsEdgePanel != null && waveNeedsEdgePanel.isActiveAndEnabled
+            && waveNeedsEdgePanel.IsForecast && (waveNeedsEdgePanel.IsOpen || waveNeedsEdgePanel.IsClosing);
+        public event System.Action WaveForecastOpened;
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
-        internal bool IsDebugHotkeyBlocked => IsPreviewOverrideActive || IsAreaUnlockOpen || IsWorkerAllocationOpen
+        internal bool IsDebugHotkeyBlocked => IsPreviewOverrideActive || IsAreaRevealPlaying || IsAreaUnlockOpen || IsWorkerAllocationOpen || IsWaveForecastOpen
             || (waveCompleteWindow != null && waveCompleteWindow.activeInHierarchy)
             || (upgradeSuggestionWindow != null && upgradeSuggestionWindow.activeInHierarchy);
 #endif
@@ -55,6 +79,7 @@ namespace ResortEmpire.Gameplay.Integration
         public BuildingId? WorkerAllocationFocus { get; private set; }
         /// <summary>True while S3 is showing; S2 stays active underneath and is visible again once S3 closes.</summary>
         public bool IsWorkerAllocationOpen => workerAllocationWindow != null && workerAllocationWindow.activeInHierarchy;
+        public bool IsUpgradeSuggestionOpen => upgradeSuggestionWindow != null && upgradeSuggestionWindow.activeInHierarchy;
         public event System.Action WorkerAllocationContextChanged;
 
         [Header("Wave Needs Collapse")]
@@ -71,12 +96,36 @@ namespace ResortEmpire.Gameplay.Integration
         private bool wasWaveVisible;
         private Coroutine slideCoroutine;
 
+        private readonly struct CanvasGroupState
+        {
+            public readonly CanvasGroup Group;
+            public readonly float Alpha;
+            public readonly bool Interactable;
+            public readonly bool BlocksRaycasts;
+
+            public CanvasGroupState(CanvasGroup group)
+            {
+                Group = group;
+                Alpha = group.alpha;
+                Interactable = group.interactable;
+                BlocksRaycasts = group.blocksRaycasts;
+            }
+        }
+
         /// <summary>
         /// Temporarily suppresses normal state-driven visibility while a presentation-only
         /// debug preview owns the visible windows.
         /// </summary>
         public void BeginPreviewOverride()
         {
+            if (previewOverrideDepth == 0)
+            {
+                if (islandPresenter != null) islandPresenter.CancelPlotReveal();
+                liveTabletWasOpenBeforePreview = waveNeedsEdgePanel != null && !waveNeedsEdgePanel.IsForecast
+                    && waveNeedsEdgePanel.IsOpen;
+                SetOverlayUiHidden(false);
+            }
+            HideForecast();
             previewOverrideDepth++;
         }
 
@@ -90,8 +139,59 @@ namespace ResortEmpire.Gameplay.Integration
 
             previewOverrideDepth--;
             if (previewOverrideDepth == 0)
+            {
                 SynchronizeImmediately();
+                if (waveNeedsEdgePanel != null && waveNeedsEdgePanel.isActiveAndEnabled && CanShowLiveTablet(CurrentPhase))
+                    waveNeedsEdgePanel.SetOpen(liveTabletWasOpenBeforePreview, true);
+            }
         }
+
+        /// <summary>Opens the forecast for a wave that can still be prepared on the island.</summary>
+        public bool OpenWaveForecast()
+        {
+            if (!CanInteractWithWaveTablet || !CanShowWaveForecast(CurrentPhase) || !gameplayFacade.NextWaveForecast.HasWave)
+                return false;
+
+            if (!waveNeedsEdgePanel.IsOpen || !IsWaveForecastOpen)
+            {
+                SetActive(waveNeedsPanel, true);
+                waveNeedsEdgePanel.SetForecastMode(true);
+                waveNeedsEdgePanel.SetOpen(true, false);
+                WaveForecastOpened?.Invoke();
+            }
+            return true;
+        }
+
+        /// <summary>Opens or closes the tablet from its HUD indicator.</summary>
+        public bool ToggleWaveTablet(RectTransform hudIndicator)
+        {
+            if (!CanInteractWithWaveTablet) return false;
+            if (CurrentPhase == GamePhase.AWAITING_WAVE)
+            {
+                if (IsWaveForecastOpen && waveNeedsEdgePanel.IsOpen)
+                    return waveNeedsEdgePanel.HandleBackNavigation();
+
+                waveNeedsEdgePanel.ReserveHudIndicator(hudIndicator);
+                return OpenWaveForecast();
+            }
+
+            if (!waveNeedsEdgePanel.isActiveAndEnabled || waveNeedsEdgePanel.IsForecast
+                || !CanShowLiveTablet(CurrentPhase)) return false;
+            waveNeedsEdgePanel.ReserveHudIndicator(hudIndicator);
+            waveNeedsEdgePanel.Toggle();
+            return true;
+        }
+
+        private bool CanInteractWithWaveTablet => waveNeedsPanel != null && waveNeedsEdgePanel != null
+            && !IsPreviewOverrideActive && !IsAreaRevealPlaying && !IsAreaUnlockOpen
+            && !IsWorkerAllocationOpen && !DebugModalState.BlocksInput;
+
+        private bool CanShowWaveForecast(GamePhase phase) =>
+            gameplayFacade != null && phase == GamePhase.AWAITING_WAVE && !gameplayBootstrap.IsAwaitingWaveResume;
+
+        private bool CanShowLiveTablet(GamePhase phase) =>
+            gameplayBootstrap?.IsAwaitingWaveResume != true && phase is
+                GamePhase.WAVE_INCOMING or GamePhase.WAVE_ACTIVE or GamePhase.WAVE_PAUSED or GamePhase.WAVE_RESOLVING;
 
         /// <summary>Opens S3 when Workers may be viewed: between waves or while a wave runs.</summary>
         public bool OpenWorkerAllocation()
@@ -99,10 +199,10 @@ namespace ResortEmpire.Gameplay.Integration
             return OpenWorkerAllocationFor(null, null);
         }
 
-        /// <summary>Opens S3 with <paramref name="buildingId"/> as the fixed move destination.</summary>
+        /// <summary>Opens S3 for an owned building, whether it is vacant or staffed.</summary>
         public bool OpenWorkerAllocation(BuildingId buildingId)
         {
-            return IsOwned(buildingId) && OpenWorkerAllocationFor(buildingId, buildingId);
+            return OpenWorkerAllocationForService(buildingId);
         }
 
         /// <summary>
@@ -161,12 +261,17 @@ namespace ResortEmpire.Gameplay.Integration
         }
 
         /// <summary>Opens S9 between waves when an eligible building is not yet owned.</summary>
-        public bool OpenAreaUnlock()
+        public bool OpenAreaUnlock(BuildingId? target = null)
         {
-            if (IsPreviewOverrideActive || areaUnlockWindow == null || CurrentPhase != GamePhase.AWAITING_WAVE
-                || !FindEligibleArea().HasValue)
+            var area = FindEligibleArea(target);
+            if (IsPreviewOverrideActive || IsAreaRevealPlaying || areaUnlockWindow == null || CurrentPhase != GamePhase.AWAITING_WAVE
+                || !area.HasValue)
                 return false;
+            if (areaUnlockWindow.TryGetComponent<IAreaUnlockSelection>(out var presenter))
+                presenter.SelectArea(area.Value);
 
+            HideForecast();
+            announcedAreas.Add(area.Value);
             areaUnlockWindow.SetActive(true);
             return true;
         }
@@ -193,6 +298,7 @@ namespace ResortEmpire.Gameplay.Integration
 
         private void OnEnable()
         {
+            if (waveNeedsEdgePanel != null) waveNeedsEdgePanel.OpenStateChanged += OnTabletOpenStateChanged;
             BindToGameplay();
             SynchronizeImmediately();
         }
@@ -203,8 +309,24 @@ namespace ResortEmpire.Gameplay.Integration
             SynchronizeImmediately();
         }
 
+        private void Update()
+        {
+            if (IsPreviewOverrideActive || gameplayBootstrap == null || CurrentPhase != GamePhase.UPGRADE || gameplayBootstrap.PendingUpgradeOffer.HasValue
+                || Time.unscaledTime < nextResultContinueAttempt) return;
+
+            // The phase event is raised inside the reward transaction. Continue after it commits.
+            SetActive(upgradeSuggestionWindow, false);
+            nextResultContinueAttempt = Time.unscaledTime + 1f;
+            var result = gameplayBootstrap.TryContinueAfterResults();
+            if (!result.Succeeded) Debug.LogWarning(result.Message, this);
+        }
+
         private void OnDisable()
         {
+            if (waveNeedsEdgePanel != null) waveNeedsEdgePanel.OpenStateChanged -= OnTabletOpenStateChanged;
+            if (islandPresenter != null) islandPresenter.CancelPlotReveal();
+            SetOverlayUiHidden(false);
+            HideForecast();
             UnbindFromGameplay();
         }
 
@@ -217,6 +339,8 @@ namespace ResortEmpire.Gameplay.Integration
         {
             if (gameplayBootstrap == null)
                 gameplayBootstrap = FindAnyObjectByType<ResortGameplayBootstrap>();
+            if (islandPresenter == null && islandArt != null)
+                islandArt.TryGetComponent(out islandPresenter);
             if (homeIslandView == null)
                 homeIslandView = FindSceneObject("GameUI/SafeArea/HomeIslandViewCanvas/HomeIslandView");
             if (waveNeedsPanel == null)
@@ -284,23 +408,15 @@ namespace ResortEmpire.Gameplay.Integration
             if (homeIslandView != null)
                 homeIslandView.SetActive(true);
 
-            bool showWavePanel = gameplayBootstrap?.IsAwaitingWaveResume != true && (
-                phase == GamePhase.WAVE_INCOMING ||
-                phase == GamePhase.WAVE_ACTIVE ||
-                phase == GamePhase.WAVE_PAUSED ||
-                phase == GamePhase.WAVE_RESOLVING);
+            ApplyTabletPhase(phase, CanShowLiveTablet(phase));
 
-            // Reset when entering a new wave.
-            if (showWavePanel && !wasWaveVisible)
-                ResetWaveNeedsCollapse();
-
-            wasWaveVisible = showWavePanel;
-
-            SetActive(waveNeedsPanel, showWavePanel);
-
-            SetActive(waveCompleteWindow, phase == GamePhase.WAVE_COMPLETE
-                && gameplayFacade != null && gameplayFacade.CurrentWaveResult != null);
-            SetActive(upgradeSuggestionWindow, phase == GamePhase.UPGRADE);
+            var showWaveComplete = phase == GamePhase.WAVE_COMPLETE
+                && gameplayFacade != null && gameplayFacade.CurrentWaveResult != null;
+            SetActive(waveCompleteWindow, showWaveComplete);
+            if (phase != GamePhase.AWAITING_WAVE && islandPresenter != null) islandPresenter.CancelPlotReveal();
+            SetOverlayUiHidden(showWaveComplete || IsAreaRevealPlaying);
+            SetActive(upgradeSuggestionWindow, phase == GamePhase.UPGRADE && gameplayBootstrap?.PendingUpgradeOffer.HasValue == true);
+            if (phase != GamePhase.UPGRADE) nextResultContinueAttempt = 0f;
             if (!AllowsWorkerAllocation(phase))
                 SetActive(workerAllocationWindow, false);
 
@@ -311,19 +427,64 @@ namespace ResortEmpire.Gameplay.Integration
             }
 
             // A newly eligible area is announced once per session; Later keeps the plot purchasable.
-            var area = FindEligibleArea();
-            if (area.HasValue && announcedAreas.Add(area.Value))
-                SetActive(areaUnlockWindow, true);
+            if (!IsAreaRevealPlaying && !IsAreaUnlockOpen && gameplayFacade != null)
+            {
+                foreach (var building in gameplayFacade.Buildings)
+                {
+                    if (!building.IsEligible || building.IsOwned || announcedAreas.Contains(building.BuildingId))
+                        continue;
+                    if (islandPresenter != null && islandPresenter.TryPlayPlotReveal(building.BuildingId, OnPlotRevealFinished))
+                        SetOverlayUiHidden(true);
+                    else
+                        OpenAreaUnlock(building.BuildingId);
+                    break;
+                }
+            }
         }
 
-        private BuildingId? FindEligibleArea()
+        private void OnPlotRevealFinished() => ApplyPhase(CurrentPhase);
+
+        private void ApplyTabletPhase(GamePhase phase, bool showLive)
+        {
+            if (waveNeedsEdgePanel != null && waveNeedsEdgePanel.IsForecast)
+            {
+                if (CanShowWaveForecast(phase) && gameplayFacade.NextWaveForecast.HasWave && IsWaveForecastOpen)
+                    return;
+                if (showLive && IsWaveForecastOpen)
+                {
+                    if (waveNeedsEdgePanel.IsOpen) waveNeedsEdgePanel.SetOpen(false, false);
+                    return;
+                }
+                HideForecast();
+            }
+
+            if (showLive && !wasWaveVisible) ResetWaveNeedsCollapse();
+            wasWaveVisible = showLive;
+            SetActive(waveNeedsPanel, showLive);
+        }
+
+        private void OnTabletOpenStateChanged(bool open)
+        {
+            if (!open && waveNeedsEdgePanel.IsForecast && !IsPreviewOverrideActive)
+                ApplyPhase(CurrentPhase);
+        }
+
+        private void HideForecast()
+        {
+            if (waveNeedsEdgePanel == null || !waveNeedsEdgePanel.IsForecast) return;
+            SetActive(waveNeedsPanel, false);
+            waveNeedsEdgePanel.SetForecastMode(false);
+        }
+
+        private BuildingId? FindEligibleArea(BuildingId? target)
         {
             if (gameplayFacade == null)
                 return null;
 
             foreach (var building in gameplayFacade.Buildings)
             {
-                if (building.IsEligible && !building.IsOwned)
+                if (building.IsEligible && !building.IsOwned
+                    && (!target.HasValue || building.BuildingId == target.Value))
                     return building.BuildingId;
             }
             return null;
@@ -341,6 +502,81 @@ namespace ResortEmpire.Gameplay.Integration
         {
             if (target != null && target.activeSelf != active)
                 target.SetActive(active);
+        }
+
+        private void SetOverlayUiHidden(bool hidden)
+        {
+            if (hidden == overlayUiHidden)
+                return;
+
+            if (hidden)
+            {
+                overlayUiCanvasGroups.Clear();
+                var scene = SceneManager.GetActiveScene();
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+                var developerCanvasHost = FindSceneObject(DebugModePanel.CanvasHostName);
+#endif
+                foreach (var root in scene.GetRootGameObjects())
+                {
+                    foreach (var canvas in root.GetComponentsInChildren<Canvas>(true))
+                    {
+                        if (canvas.renderMode == RenderMode.WorldSpace || IsWaveCompleteCanvas(canvas.transform))
+                            continue;
+
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+                        if (canvas.GetComponentInParent<DebugModePanel>(true) != null)
+                            continue;
+
+                        if (canvas.gameObject == developerCanvasHost)
+                        {
+                            // Keep the host available even when Developer Mode installs after scene setup.
+                            // Child canvases are handled independently by this loop.
+                            foreach (Transform child in canvas.transform)
+                            {
+                                if (!IsWaveCompleteCanvas(child) && !child.TryGetComponent<Canvas>(out _))
+                                    HideOverlayUi(child.gameObject);
+                            }
+                            continue;
+                        }
+#endif
+
+                        HideOverlayUi(canvas.gameObject);
+                    }
+                }
+                overlayUiHidden = true;
+                return;
+            }
+
+            foreach (var state in overlayUiCanvasGroups)
+            {
+                if (state.Group == null)
+                    continue;
+                state.Group.alpha = state.Alpha;
+                state.Group.interactable = state.Interactable;
+                state.Group.blocksRaycasts = state.BlocksRaycasts;
+            }
+            overlayUiCanvasGroups.Clear();
+            overlayUiHidden = false;
+        }
+
+        private void HideOverlayUi(GameObject target)
+        {
+            if (!target.TryGetComponent<CanvasGroup>(out var group))
+                group = target.AddComponent<CanvasGroup>();
+
+            overlayUiCanvasGroups.Add(new CanvasGroupState(group));
+            group.alpha = 0f;
+            group.interactable = false;
+            group.blocksRaycasts = false;
+        }
+
+        private bool IsWaveCompleteCanvas(Transform target)
+        {
+            if (waveCompleteWindow == null)
+                return false;
+
+            var resultCanvas = waveCompleteWindow.GetComponentInParent<Canvas>();
+            return resultCanvas != null && (target == resultCanvas.transform || target.IsChildOf(resultCanvas.transform));
         }
 
         private static GameObject FindSceneObject(string path)

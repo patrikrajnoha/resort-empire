@@ -34,7 +34,9 @@ namespace ResortEmpire.Gameplay.Waves
             int completedUnits,
             int waitingQueueLength,
             int activeServiceCount,
-            int capacity)
+            int capacity,
+            IReadOnlyList<long> waitingUnitIds,
+            IReadOnlyList<ServiceSlotSnapshot> activeUnits)
         {
             NeedType = needType;
             BuildingId = buildingId;
@@ -44,6 +46,8 @@ namespace ResortEmpire.Gameplay.Waves
             WaitingQueueLength = waitingQueueLength;
             ActiveServiceCount = activeServiceCount;
             Capacity = capacity;
+            WaitingUnitIds = waitingUnitIds;
+            ActiveUnits = activeUnits;
             Backlog = demandArrived - completedUnits;
         }
 
@@ -57,6 +61,9 @@ namespace ResortEmpire.Gameplay.Waves
         public int ActiveServiceCount { get; }
         /// <summary>Service seats of the building for this wave.</summary>
         public int Capacity { get; }
+        /// <summary>FIFO need IDs, available in snapshots requested for NPC presentation.</summary>
+        public IReadOnlyList<long> WaitingUnitIds { get; }
+        public IReadOnlyList<ServiceSlotSnapshot> ActiveUnits { get; }
         public int Backlog { get; }
     }
 
@@ -65,6 +72,9 @@ namespace ResortEmpire.Gameplay.Waves
     {
         internal WaveSnapshot(
             int waveId,
+            int visualGuestCount,
+            double arrivalDuration,
+            double arrivalElapsed,
             GamePhase lifecycle,
             bool isArrivalPhase,
             bool arrivalsClosed,
@@ -78,6 +88,9 @@ namespace ResortEmpire.Gameplay.Waves
             IReadOnlyList<NeedCompletionRecord> completionRecords)
         {
             WaveId = waveId;
+            VisualGuestCount = visualGuestCount;
+            ArrivalDuration = arrivalDuration;
+            ArrivalElapsed = arrivalElapsed;
             Lifecycle = lifecycle;
             IsArrivalPhase = isArrivalPhase;
             ArrivalsClosed = arrivalsClosed;
@@ -93,6 +106,9 @@ namespace ResortEmpire.Gameplay.Waves
         }
 
         public int WaveId { get; }
+        public int VisualGuestCount { get; }
+        public double ArrivalDuration { get; }
+        public double ArrivalElapsed { get; }
         public GamePhase Lifecycle { get; }
         public bool IsArrivalPhase { get; }
         public bool ArrivalsClosed { get; }
@@ -154,6 +170,7 @@ namespace ResortEmpire.Gameplay.Waves
         public GamePhase CurrentPhase => gameState.CurrentState;
         public double ArrivalWindowElapsed => incomingElapsed;
         public double ArrivalElapsed => waveElapsed;
+        public double ElapsedSinceWaveStart => CurrentWaveId == 0 ? 0d : clock.CurrentTime - waveStartTime;
         public bool ArrivalsClosed => arrivalsClosed;
         public bool HasConfigurationMismatch => configurationDiagnostic != null;
         public string ConfigurationDiagnostic => configurationDiagnostic;
@@ -307,7 +324,9 @@ namespace ResortEmpire.Gameplay.Waves
             }
         }
 
-        public WaveSnapshot CaptureSnapshot()
+        public WaveSnapshot CaptureSnapshot() => CaptureSnapshot(includeCompletionRecords: true);
+
+        public WaveSnapshot CaptureSnapshot(bool includeCompletionRecords, bool includeLiveUnits = false)
         {
             var needSnapshots = new List<NeedFlowSnapshot>();
             var demandTotal = 0;
@@ -333,13 +352,20 @@ namespace ResortEmpire.Gameplay.Waves
                     flow.CompletedUnits,
                     flow.Building.Queue.Count,
                     flow.Building.ServiceSlots.ActiveCount,
-                    flow.Building.ServiceSlots.Capacity));
+                    flow.Building.ServiceSlots.Capacity,
+                    includeLiveUnits ? flow.Building.Queue.WaitingUnitIds : Array.Empty<long>(),
+                    includeLiveUnits ? flow.Building.ServiceSlots.ActiveServices : Array.Empty<ServiceSlotSnapshot>()));
             }
 
             var assignments = new List<WorkerAssignmentSnapshot>(workerProvider.Assignments ?? Array.Empty<WorkerAssignmentSnapshot>());
-            var records = new List<NeedCompletionRecord>(completionRecords);
+            IReadOnlyList<NeedCompletionRecord> records = includeCompletionRecords
+                ? new ReadOnlyCollection<NeedCompletionRecord>(new List<NeedCompletionRecord>(completionRecords))
+                : Array.Empty<NeedCompletionRecord>();
             return new WaveSnapshot(
                 CurrentWaveId,
+                definition?.VisualGuestCount ?? 0,
+                definition?.ArrivalDuration ?? 0d,
+                waveElapsed,
                 gameState.CurrentState,
                 gameState.CurrentState == GamePhase.WAVE_INCOMING
                     || gameState.CurrentState == GamePhase.WAVE_ACTIVE && !arrivalsClosed,
@@ -351,10 +377,10 @@ namespace ResortEmpire.Gameplay.Waves
                 activeServiceCount,
                 new ReadOnlyCollection<NeedFlowSnapshot>(needSnapshots),
                 new ReadOnlyCollection<WorkerAssignmentSnapshot>(assignments),
-                new ReadOnlyCollection<NeedCompletionRecord>(records));
+                records);
         }
 
-        private void ResetRuntime(WaveDefinition waveDefinition)
+        private void ResetRuntime(WaveDefinition waveDefinition, bool? restoreIndividualTourists = null)
         {
             definition = waveDefinition;
             incomingElapsed = 0d;
@@ -413,6 +439,7 @@ namespace ResortEmpire.Gameplay.Waves
                 }
                 scheduledEvents.Add(eventRuntime);
             }
+            ResetTourists(restoreIndividualTourists);
         }
 
         private NeedFlowRuntime EnsureFlow(NeedType needType, BuildingRuntime building)
@@ -455,6 +482,7 @@ namespace ResortEmpire.Gameplay.Waves
                     if (targetBuilding == null)
                     {
                         eventRuntime.IsFiltered = true;
+                        SkipTouristEvent(eventRuntime);
                         continue;
                     }
 
@@ -464,6 +492,9 @@ namespace ResortEmpire.Gameplay.Waves
                 }
 
                 eventRuntime.IsStarted = true;
+                if (eventRuntime.Definition.Kind == ScheduledDemandEventKind.SuddenRush)
+                    foreach (var tourist in tourists)
+                        UpdateItinerary(tourist);
             }
         }
 
@@ -476,7 +507,7 @@ namespace ResortEmpire.Gameplay.Waves
                 {
                     var arrivalOffset = BaseArrivalTime(flow);
                     flow.BaseEmitted++;
-                    EmitUnit(flow, waveStartTime + arrivalOffset);
+                    EmitUnit(flow, waveStartTime + arrivalOffset, flow.Tourists, flow.BaseEmitted - 1);
                 }
             }
         }
@@ -493,20 +524,25 @@ namespace ResortEmpire.Gameplay.Waves
                 {
                     var arrivalOffset = EventDemandTime(eventRuntime);
                     eventRuntime.Emitted++;
-                    EmitUnit(eventRuntime.Flow, waveStartTime + arrivalOffset);
+                    EmitUnit(eventRuntime.Flow, waveStartTime + arrivalOffset, eventRuntime.Tourists, eventRuntime.Emitted - 1);
                 }
             }
         }
 
-        private void EmitUnit(NeedFlowRuntime flow, double arrivalTime)
+        private void EmitUnit(NeedFlowRuntime flow, double arrivalTime, int[] assignedTourists, int index)
         {
             var unit = new NeedRuntime(nextNeedUnitId++, definition.WaveId, flow.NeedType, arrivalTime);
             flow.DemandArrived++;
-            flow.Building.Queue.Enqueue(unit);
+            if (HasIndividualTourists)
+                AddTouristNeed(assignedTourists[index], unit);
+            else
+                flow.Building.Queue.Enqueue(unit);
         }
 
         private void AdmitWaitingUnits()
         {
+            if (HasIndividualTourists)
+                return;
             foreach (var building in buildings)
             {
                 while (building.ServiceSlots.HasCapacity && building.Queue.TryDequeue(out var unit))
@@ -521,6 +557,16 @@ namespace ResortEmpire.Gameplay.Waves
         {
             foreach (var building in buildings)
             {
+                // Waiting guests can only remain after admission when all seats are occupied.
+                // Match the live tablet: an unstaffed queue calls for a Worker first.
+                var wait = seconds * building.Queue.Count;
+                if (wait > 0d)
+                {
+                    if (workerProvider.GetAssignedWorkerCount(building.BuildingId) > 0)
+                        building.CapacityWait += wait;
+                    else
+                        building.UnstaffedWait += wait;
+                }
                 var result = building.ServiceSlots.Advance(seconds, clock.CurrentTime);
                 foreach (var completedUnit in result.CompletedUnits)
                 {
@@ -528,14 +574,21 @@ namespace ResortEmpire.Gameplay.Waves
                     flow.CompletedUnits++;
                     var record = completedUnit.GetCompletionRecord();
                     completionRecords.Add(record);
+                    CompleteTouristNeed(completedUnit.NeedUnitId);
                     NeedCompleted?.Invoke(record);
                 }
             }
         }
 
+        public BuildingQueueWait GetQueueWait(BuildingId id) => buildingsById.TryGetValue(id, out var building)
+            ? new BuildingQueueWait { Building = id, CapacityWait = building.CapacityWait, UnstaffedWait = building.UnstaffedWait }
+            : default;
+
         private bool TryCompleteWave()
         {
             if (!arrivalsClosed || !AllDemandEmitted() || !AllScheduledEventsResolved())
+                return false;
+            if (HasIndividualTourists && boardedTourists != tourists.Length)
                 return false;
             foreach (var building in buildings)
             {
@@ -610,6 +663,8 @@ namespace ResortEmpire.Gameplay.Waves
 
         private double BaseArrivalTime(NeedFlowRuntime flow)
         {
+            if (flow == openingArrivalFlow && flow.BaseEmitted == 0)
+                return 0d;
             return definition.ArrivalDuration * (flow.BaseEmitted + 1d) / flow.BaseDemandTotal;
         }
 
@@ -732,6 +787,7 @@ namespace ResortEmpire.Gameplay.Waves
 
         private sealed class BuildingRuntime
         {
+            public int ReservedSeats;
             public BuildingRuntime(BuildingSnapshot snapshot)
             {
                 Snapshot = snapshot;
@@ -744,10 +800,13 @@ namespace ResortEmpire.Gameplay.Waves
             public BuildingQueueRuntime Queue { get; }
             public ServiceSlotRuntime ServiceSlots { get; }
             public ServiceBoostCheckpoint Boost { get; set; }
+            public double CapacityWait { get; set; }
+            public double UnstaffedWait { get; set; }
         }
 
         private sealed class NeedFlowRuntime
         {
+            public int[] Tourists;
             public NeedFlowRuntime(NeedType needType, BuildingRuntime building)
             {
                 NeedType = needType;
@@ -766,6 +825,7 @@ namespace ResortEmpire.Gameplay.Waves
 
         private sealed class ScheduledEventRuntime
         {
+            public int[] Tourists;
             public ScheduledEventRuntime(ScheduledDemandEvent definition)
             {
                 Definition = definition;

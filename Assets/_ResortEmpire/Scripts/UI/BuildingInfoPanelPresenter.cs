@@ -1,3 +1,5 @@
+using System;
+using System.Collections.Generic;
 using ResortEmpire.Gameplay;
 using ResortEmpire.Gameplay.Integration;
 using ResortEmpire.Gameplay.Progression;
@@ -7,105 +9,130 @@ using UnityEngine.UI;
 
 namespace ResortEmpire.UI
 {
-    /// <summary>Reusable S1 building detail window backed by the canonical gameplay facade.</summary>
     [DisallowMultipleComponent]
     public sealed class BuildingInfoPanelPresenter : MonoBehaviour
     {
+        private const float UpgradeCooldown = 2.2f;
+        private const float CelebrationDuration = .65f;
+        private static readonly Color GainColor = new Color32(40, 107, 77, 255);
+        private static readonly Color EnabledLabel = new Color32(80, 46, 26, 255);
+        private static readonly Color DisabledLabel = new Color32(117, 91, 62, 255);
+        private static readonly Color MissingCoinsLabel = new Color32(151, 70, 47, 255);
+
         [SerializeField] private ResortGameplayBootstrap gameplay;
+        [SerializeField] private ResortIslandPresenter island;
+        [SerializeField] private ResortUiStateCoordinator navigation;
+        [SerializeField] private ResponsiveEdgePanel motionSettings;
+        [SerializeField] private BuildingInfoPanelPlacement placement;
         [SerializeField] private TextMeshProUGUI buildingName;
         [SerializeField] private TextMeshProUGUI levelText;
+        [SerializeField] private GameObject nextLevelGroup;
+        [SerializeField] private TextMeshProUGUI nextLevelText;
         [SerializeField] private TextMeshProUGUI workersText;
         [SerializeField] private TextMeshProUGUI capacityText;
-        [SerializeField] private TextMeshProUGUI nextUpgradeText;
+        [SerializeField] private GameObject capacityArrow;
+        [SerializeField] private TextMeshProUGUI nextCapacityText;
+        [SerializeField] private TextMeshProUGUI capacityGainText;
+        [SerializeField] private TextMeshProUGUI previewMessage;
         [SerializeField] private TextMeshProUGUI upgradeCostText;
         [SerializeField] private TextMeshProUGUI messageText;
-        [SerializeField] private Button upgradeButton;
-        [SerializeField] private Button closeButton;
-        [SerializeField] private TextMeshProUGUI headerLevel;
-        [SerializeField] private TextMeshProUGUI capacityPreview;
         [SerializeField] private TextMeshProUGUI upgradeButtonLabel;
+        [SerializeField] private Image preview;
+        [SerializeField] private Image coinIcon;
+        [SerializeField] private GameObject previewShadow;
+        [SerializeField] private Image crest;
+        [SerializeField] private GameObject capacityGainBadge;
+        [SerializeField] private GameObject upgradePrice;
+        [SerializeField] private Image celebration;
+        [SerializeField] private BuildingUpgradeButton upgradeButton;
+        [SerializeField] private Button workerButton;
+        [SerializeField] private Button closeButton;
 
         private BuildingId? selectedBuilding;
+        private int displayedLevel;
+        private int? displayedCost;
         private bool upgradePending;
+        private float unlockAt;
+        private float feedbackUntil;
+        private float celebratedAt = float.NegativeInfinity;
+        private string feedback;
+        private Vector2 upgradeLabelPosition;
 
-        public void Configure(
-            ResortGameplayBootstrap runtime,
-            TextMeshProUGUI nameLabel,
-            TextMeshProUGUI levelLabel,
-            TextMeshProUGUI workerLabel,
-            TextMeshProUGUI nextLabel,
-            TextMeshProUGUI costLabel,
-            TextMeshProUGUI statusLabel,
-            Button upgrade,
-            Button close)
-        {
-            if (isActiveAndEnabled) UnbindEvents();
-            gameplay = runtime;
-            buildingName = nameLabel;
-            levelText = levelLabel;
-            workersText = workerLabel;
-            nextUpgradeText = nextLabel;
-            upgradeCostText = costLabel;
-            messageText = statusLabel;
-            upgradeButton = upgrade;
-            closeButton = close;
-            AutoBindUi();
-            if (isActiveAndEnabled)
-            {
-                BindEvents();
-                Refresh();
-            }
-        }
+        internal BuildingId? SelectedBuilding => selectedBuilding;
+        internal bool IsInspectingLiveWave { get; private set; }
+        internal RectTransform UpgradeTarget => upgradeButton.IsActive() && upgradeButton.IsInteractable()
+            ? (RectTransform)upgradeButton.transform : null;
+        internal bool CanOpen => gameplay != null && !gameplay.IsAwaitingWaveResume
+            && AllowsUpgrades(gameplay.CurrentPhase);
+        private bool CanInspectLiveWave => gameplay != null && !gameplay.IsAwaitingWaveResume
+            && IsLiveWave(gameplay.CurrentPhase);
+        public event Action UpgradeSucceeded;
+        public event Action<BuildingId> Opened;
+        public event Action Closed;
+
+        internal static bool AllowsUpgrades(GamePhase phase) =>
+            phase == GamePhase.AWAITING_WAVE || phase == GamePhase.UPGRADE;
+
+        internal static bool IsLiveWave(GamePhase phase) =>
+            phase == GamePhase.WAVE_INCOMING || phase == GamePhase.WAVE_ACTIVE;
+
+        private void Awake() => upgradeLabelPosition = upgradeButtonLabel.rectTransform.anchoredPosition;
 
         private void OnEnable()
         {
-            if (!selectedBuilding.HasValue)
+            if (!selectedBuilding.HasValue || gameplay == null)
             {
                 gameObject.SetActive(false);
                 return;
             }
 
-            AutoBindUi();
-            if (gameplay == null) gameplay = FindAnyObjectByType<ResortGameplayBootstrap>();
-            BindEvents();
+            closeButton.onClick.AddListener(Close);
+            workerButton.onClick.AddListener(MoveWorker);
+            upgradeButton.onClick.AddListener(Upgrade);
+            gameplay.ResourcesChanged += HandleResourcesChanged;
+            gameplay.BuildingsChanged += HandleBuildingsChanged;
+            gameplay.StateChanged += HandleStateChanged;
+            gameplay.WorkerAssignmentChanged += HandleWorkerAssignmentChanged;
             Refresh();
-        }
-
-        private void BindEvents()
-        {
-            if (closeButton != null) closeButton.onClick.AddListener(Close);
-            if (upgradeButton != null) upgradeButton.onClick.AddListener(Upgrade);
-            if (gameplay != null)
-            {
-                gameplay.ResourcesChanged += HandleResourcesChanged;
-                gameplay.BuildingsChanged += HandleBuildingsChanged;
-                gameplay.StateChanged += HandleStateChanged;
-                gameplay.WorkerAssignmentChanged += HandleWorkerAssignmentChanged;
-            }
         }
 
         private void OnDisable()
         {
-            upgradePending = false;
-            UnbindEvents();
+            closeButton.onClick.RemoveListener(Close);
+            workerButton.onClick.RemoveListener(MoveWorker);
+            upgradeButton.onClick.RemoveListener(Upgrade);
+            if (gameplay != null)
+            {
+                gameplay.ResourcesChanged -= HandleResourcesChanged;
+                gameplay.BuildingsChanged -= HandleBuildingsChanged;
+                gameplay.StateChanged -= HandleStateChanged;
+                gameplay.WorkerAssignmentChanged -= HandleWorkerAssignmentChanged;
+            }
+            selectedBuilding = null;
+            IsInspectingLiveWave = false;
+            ResetFeedback();
+            Closed?.Invoke();
         }
 
-        private void UnbindEvents()
-        {
-            if (closeButton != null) closeButton.onClick.RemoveListener(Close);
-            if (upgradeButton != null) upgradeButton.onClick.RemoveListener(Upgrade);
-            if (gameplay == null) return;
-            gameplay.ResourcesChanged -= HandleResourcesChanged;
-            gameplay.BuildingsChanged -= HandleBuildingsChanged;
-            gameplay.StateChanged -= HandleStateChanged;
-            gameplay.WorkerAssignmentChanged -= HandleWorkerAssignmentChanged;
-        }
+        public void Open(BuildingId building) => Open(building, inspectLiveWave: false);
 
-        public void Open(BuildingId building)
+        internal void OpenForWaveInspection(BuildingId building) => Open(building, inspectLiveWave: true);
+
+        private void Open(BuildingId building, bool inspectLiveWave)
         {
+            var canInspect = inspectLiveWave && CanInspectLiveWave;
+            if ((!CanOpen && !canInspect) || FindBuilding(building)?.IsOwned != true || selectedBuilding == building)
+                return;
+
+            var switching = gameObject.activeInHierarchy;
+            IsInspectingLiveWave = canInspect;
             selectedBuilding = building;
-            if (gameObject.activeInHierarchy) Refresh();
+            ResetFeedback();
+            if (switching) Refresh();
             else gameObject.SetActive(true);
+
+            placement.Follow(building, switching, motionSettings != null && motionSettings.ReducedMotion);
+            if (isActiveAndEnabled && !IsInspectingLiveWave) Opened?.Invoke(building);
         }
 
         public void Close()
@@ -114,126 +141,147 @@ namespace ResortEmpire.UI
             gameObject.SetActive(false);
         }
 
+        internal void CancelUpgradePress() => upgradeButton.CancelPress();
+
+        private void ResetFeedback()
+        {
+            feedback = null;
+            displayedLevel = 0;
+            displayedCost = null;
+            unlockAt = 0f;
+            feedbackUntil = 0f;
+            celebratedAt = float.NegativeInfinity;
+            celebration.gameObject.SetActive(false);
+            CancelUpgradePress();
+        }
+
         private void HandleResourcesChanged(ResourceSnapshot _) => Refresh();
-        private void HandleBuildingsChanged(System.Collections.Generic.IReadOnlyList<BuildingStateSnapshot> _) => Refresh();
-        private void HandleStateChanged(GamePhase _, GamePhase __) => Refresh();
+        private void HandleBuildingsChanged(IReadOnlyList<BuildingStateSnapshot> _) => Refresh();
         private void HandleWorkerAssignmentChanged(WorkerAssignmentChange _) => Refresh();
+
+        private void HandleStateChanged(GamePhase _, GamePhase next)
+        {
+            if (IsInspectingLiveWave && !IsLiveWave(next)) Close();
+            else Refresh();
+        }
+
+        private void Update()
+        {
+            var now = Time.unscaledTime;
+            var unlock = unlockAt > 0f && now >= unlockAt;
+            var clearFeedback = feedbackUntil > 0f && now >= feedbackUntil;
+            if (unlock) unlockAt = 0f;
+            if (clearFeedback)
+            {
+                feedback = null;
+                feedbackUntil = 0f;
+            }
+            if (unlock || clearFeedback) Refresh();
+
+            if (!celebration.gameObject.activeSelf) return;
+            var progress = Mathf.Clamp01((now - celebratedAt) / CelebrationDuration);
+            celebration.rectTransform.localScale = Vector3.one * Mathf.Lerp(.65f, 1.45f, progress);
+            celebration.color = new Color(1f, 1f, 1f, Mathf.Sin(Mathf.PI * progress));
+            if (progress >= 1f) celebration.gameObject.SetActive(false);
+        }
 
         private void Refresh()
         {
-            var building = selectedBuilding.HasValue && gameplay != null ? FindBuilding(selectedBuilding.Value) : null;
-            if (!building.HasValue || !building.Value.IsOwned)
+            if (!selectedBuilding.HasValue) return;
+            var building = FindBuilding(selectedBuilding.Value);
+            if ((!CanOpen && !(IsInspectingLiveWave && CanInspectLiveWave)) || building?.IsOwned != true)
             {
-                SetText(buildingName, "Building");
-                SetText(headerLevel, string.Empty);
-                SetText(levelText, "—");
-                SetText(workersText, "—");
-                SetText(capacityText, "—");
-                SetText(nextUpgradeText, "—");
-                SetText(upgradeCostText, "—");
-                SetCapacityPreview(string.Empty);
-                SetStatus(selectedBuilding.HasValue ? "Building data unavailable" : string.Empty);
-                SetUpgradeAction("UPGRADE", false);
+                Close();
                 return;
             }
 
             var state = building.Value;
-            var hasSeparateLabels = headerLevel != null;
-            SetText(buildingName, ResortUiText.BuildingName(state.BuildingId));
-            SetText(headerLevel, "LEVEL " + state.Level);
-            SetText(levelText, (hasSeparateLabels ? "" : "Level: ") + state.Level);
-            SetText(workersText, (hasSeparateLabels ? "" : "Workers: ") +
-                AssignedWorkers(state.BuildingId) + " / " + state.WorkerSlotCount);
+            var price = IsInspectingLiveWave ? state.RegularUpgradeCost : state.UpgradeCost;
+            var isFree = !IsInspectingLiveWave && state.IsTutorialUpgradeFree;
+            if (state.Level != displayedLevel || price != displayedCost)
+                CancelUpgradePress();
+            displayedLevel = state.Level;
+            displayedCost = price;
 
-            var hasNextLevel = state.UpgradeCost.HasValue;
-            var betweenWaves = gameplay.CurrentPhase == GamePhase.AWAITING_WAVE || gameplay.CurrentPhase == GamePhase.UPGRADE;
-            var capacity = ResortUiText.Number(state.Capacity);
-            var nextCapacity = state.NextCapacity.HasValue ? ResortUiText.Number(state.NextCapacity.Value) : null;
-            var hasCapacityGain = nextCapacity != null && state.NextCapacity != state.Capacity;
-            var cost = state.UpgradeCost.GetValueOrDefault();
+            var hasNext = price.HasValue;
+            var cost = price.GetValueOrDefault();
             var missingCoins = Mathf.Max(0, cost - gameplay.Resources.Coins);
-
-            SetText(nextUpgradeText, hasNextLevel
-                ? (hasSeparateLabels ? "Level " : "Next Upgrade: Level ") + (state.Level + 1)
-                : hasSeparateLabels ? "Max level" : "Maximum Level Reached");
-            SetText(capacityText, hasSeparateLabels ? capacity :
-                "Capacity: " + capacity + (hasCapacityGain ? " to " + nextCapacity : string.Empty));
-            SetCapacityPreview(hasCapacityGain ? "Capacity " + capacity + " to " + nextCapacity : string.Empty);
-            SetText(upgradeCostText, hasNextLevel
-                ? (hasSeparateLabels ? "" : "Upgrade Cost: ") + ResortUiText.Number(cost) + " coins"
-                : hasSeparateLabels ? "—" : "Upgrade is not available");
-
-            var status = string.Empty;
-            if (hasNextLevel && !betweenWaves)
-                status = "Available between waves";
-            else if (hasNextLevel && missingCoins > 0)
-                status = "Need " + ResortUiText.Number(missingCoins) + " more coins";
-            SetStatus(status);
-            SetUpgradeAction(hasNextLevel ? "UPGRADE" : "MAX LEVEL",
-                hasNextLevel && betweenWaves && missingCoins == 0 && !upgradePending);
-        }
-
-        // Older instances and Configure callers may still rely on the original hierarchy.
-        private void AutoBindUi()
-        {
-            if (buildingName == null) buildingName = FindText("BuildingNameText");
-            if (levelText == null) levelText = FindTextUnder("Icon");
-            if (workersText == null) workersText = FindTextUnder("Icon (1)");
-            if (nextUpgradeText == null) nextUpgradeText = FindTextUnder("Icon (2)");
-            if (capacityText == null) capacityText = FindTextUnder("Icon (3)");
-            if (upgradeCostText == null) upgradeCostText = FindTextUnder("Icon (4)");
-
-            if (upgradeButton == null)
-                upgradeButton = FindComponent<Button>("Buttons/UpgradeButton");
-
-            if (closeButton == null)
+            var nextCapacity = state.NextCapacity.GetValueOrDefault(state.Capacity);
+            var capacityChange = nextCapacity - state.Capacity;
+            var showCapacityChange = capacityChange != 0;
+            buildingName.text = ResortUiText.BuildingName(state.BuildingId);
+            levelText.text = "Lv " + state.Level;
+            nextLevelGroup.SetActive(hasNext);
+            if (hasNext) nextLevelText.text = "Lv " + (state.Level + 1);
+            workersText.text = AssignedWorkers(state.BuildingId) + " / " + state.WorkerSlotCount;
+            capacityText.text = ResortUiText.Number(state.Capacity);
+            capacityArrow.SetActive(showCapacityChange);
+            nextCapacityText.gameObject.SetActive(showCapacityChange);
+            if (showCapacityChange)
             {
-                closeButton = FindComponent<Button>("CancelButton");
-                if (closeButton == null)
-                {
-                    var cancelObject = transform.Find("CancelButton");
-                    if (cancelObject != null)
-                    {
-                        closeButton = cancelObject.gameObject.AddComponent<Button>();
-                        closeButton.targetGraphic = cancelObject.GetComponent<Graphic>();
-                    }
-                }
+                nextCapacityText.text = ResortUiText.Number(nextCapacity);
+                nextCapacityText.color = capacityChange > 0 ? GainColor : capacityText.color;
             }
-        }
 
-        private TextMeshProUGUI FindText(string childPath)
-        {
-            var child = transform.Find(childPath);
-            return child == null ? null : child.GetComponent<TextMeshProUGUI>();
-        }
+            var previewLevel = hasNext ? state.Level + 1 : state.Level;
+            var artwork = island != null ? island.SpriteFor(state.BuildingId, previewLevel) : null;
+            preview.sprite = artwork;
+            preview.gameObject.SetActive(artwork != null);
+            previewShadow.SetActive(artwork != null);
+            crest.gameObject.SetActive(artwork == null);
+            capacityGainBadge.SetActive(capacityChange > 0);
+            if (capacityChange > 0) capacityGainText.text = "+" + ResortUiText.Number(capacityChange);
+            previewMessage.text = "Preview unavailable";
+            previewMessage.gameObject.SetActive(hasNext && artwork == null);
 
-        private TextMeshProUGUI FindTextUnder(string childPath)
-        {
-            var child = transform.Find(childPath);
-            return child == null ? null : child.GetComponentInChildren<TextMeshProUGUI>(true);
-        }
-
-        private T FindComponent<T>(string childPath) where T : Component
-        {
-            var child = transform.Find(childPath);
-            return child == null ? null : child.GetComponent<T>();
+            upgradeCostText.text = isFree ? "FREE" : hasNext ? ResortUiText.Number(cost) : string.Empty;
+            coinIcon.enabled = !isFree;
+            upgradePrice.SetActive(hasNext);
+            var available = !IsInspectingLiveWave && hasNext && missingCoins == 0 && !upgradePending && unlockAt <= 0f;
+            upgradeButtonLabel.text = !hasNext ? "Fully upgraded" : missingCoins > 0 && !IsInspectingLiveWave
+                ? "Not enough coins" : "Upgrade to Lv " + (state.Level + 1);
+            upgradeButtonLabel.rectTransform.anchoredPosition = hasNext ? upgradeLabelPosition : new Vector2(0f, upgradeLabelPosition.y);
+            upgradeButtonLabel.color = available ? EnabledLabel : DisabledLabel;
+            upgradeCostText.color = missingCoins > 0 && !IsInspectingLiveWave
+                ? MissingCoinsLabel : available ? EnabledLabel : DisabledLabel;
+            upgradeButton.interactable = available;
+            workerButton.interactable = IsInspectingLiveWave || gameplay.CurrentPhase == GamePhase.AWAITING_WAVE;
+            messageText.text = IsInspectingLiveWave && hasNext ? "Upgrades available between waves" : feedback ?? (missingCoins > 0
+                ? "Need " + ResortUiText.Number(missingCoins) + " more coins" : string.Empty);
         }
 
         private void Upgrade()
         {
-            if (upgradePending || !selectedBuilding.HasValue || gameplay == null ||
-                (upgradeButton != null && !upgradeButton.IsInteractable())) return;
+            if (upgradePending || !CanOpen || !selectedBuilding.HasValue || !upgradeButton.IsInteractable()) return;
+            var building = selectedBuilding.Value;
             upgradePending = true;
-            if (upgradeButton != null) upgradeButton.interactable = false;
-            var result = gameplay.TryUpgradeBuilding(selectedBuilding.Value);
+            upgradeButton.interactable = false;
+            var result = gameplay.TryUpgradeBuilding(building);
             upgradePending = false;
-            Refresh();
-            if (!result.Succeeded)
+            if (selectedBuilding != building) return;
+
+            feedbackUntil = Time.unscaledTime + 2.4f;
+            if (result.Succeeded)
             {
-                SetStatus(result.Message);
-                if (messageText == null)
-                    Debug.LogWarning("BuildingInfoPanel: upgrade failed - " + result.Message, this);
+                feedback = "Upgraded to level " + FindBuilding(building)?.Level;
+                unlockAt = Time.unscaledTime + UpgradeCooldown;
+                if (motionSettings == null || !motionSettings.ReducedMotion)
+                {
+                    celebratedAt = Time.unscaledTime;
+                    celebration.color = Color.clear;
+                    celebration.gameObject.SetActive(true);
+                }
             }
+            else feedback = result.Message;
+
+            Refresh();
+            if (result.Succeeded) UpgradeSucceeded?.Invoke();
+        }
+
+        private void MoveWorker()
+        {
+            if (selectedBuilding.HasValue && navigation != null
+                && navigation.OpenWorkerAllocationForService(selectedBuilding.Value)) Close();
         }
 
         private BuildingStateSnapshot? FindBuilding(BuildingId id)
@@ -250,30 +298,5 @@ namespace ResortEmpire.UI
                 if (assignment.BuildingId == id) count++;
             return count;
         }
-
-        private void SetCapacityPreview(string value)
-        {
-            if (capacityPreview == null) return;
-            capacityPreview.text = value;
-            capacityPreview.gameObject.SetActive(value.Length > 0);
-        }
-
-        private void SetStatus(string value)
-        {
-            if (messageText == null) return;
-            messageText.text = value;
-            if (headerLevel != null)
-                messageText.gameObject.SetActive(!string.IsNullOrEmpty(value));
-        }
-
-        private void SetUpgradeAction(string label, bool available)
-        {
-            if (upgradeButton != null) upgradeButton.interactable = available;
-            if (upgradeButtonLabel == null) return;
-            upgradeButtonLabel.text = label;
-            upgradeButtonLabel.color = available ? Color.white : new Color32(64, 52, 36, 255);
-        }
-
-        private static void SetText(TextMeshProUGUI label, string value) { if (label != null) label.text = value; }
     }
 }

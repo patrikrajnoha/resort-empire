@@ -1,3 +1,4 @@
+using UnityEngine.InputSystem;
 using System;
 using UnityEngine;
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
@@ -17,6 +18,7 @@ namespace ResortEmpire.Gameplay.Integration
 
         public static event Action<int?> Changed;
 
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
         public static void SetLevel(int level)
         {
             level = Mathf.Clamp(level, 1, 3);
@@ -35,6 +37,7 @@ namespace ResortEmpire.Gameplay.Integration
             CurrentLevel = null;
             Changed?.Invoke(null);
         }
+#endif
     }
 
     [DisallowMultipleComponent]
@@ -44,9 +47,9 @@ namespace ResortEmpire.Gameplay.Integration
         private void Update()
         {
             if (DebugModalState.BlocksInput) return;
-            var level = Input.GetKeyDown(KeyCode.F1) ? 1
-                : Input.GetKeyDown(KeyCode.F2) ? 2
-                : Input.GetKeyDown(KeyCode.F3) ? 3 : 0;
+            var level = (Keyboard.current?.f1Key.wasPressedThisFrame == true) ? 1
+                : (Keyboard.current?.f2Key.wasPressedThisFrame == true) ? 2
+                : (Keyboard.current?.f3Key.wasPressedThisFrame == true) ? 3 : 0;
             if (level == 0) return;
 
             var selected = EventSystem.current?.currentSelectedGameObject;

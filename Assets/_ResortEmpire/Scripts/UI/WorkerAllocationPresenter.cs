@@ -46,6 +46,28 @@ namespace ResortEmpire.UI
         private TextMeshProUGUI subtitle;
         private string moveFeedback;
         private SwipeDownToClose swipeDismiss;
+        public RectTransform CloseTarget { get; private set; }
+
+        public RectTransform SheetTarget => sheet;
+
+        public RectTransform MoveTarget
+        {
+            get
+            {
+                foreach (var card in cards)
+                    if (card.gameObject.activeInHierarchy && card.SelectButton.IsActive() && card.SelectButton.IsInteractable())
+                        return (RectTransform)card.SelectButton.transform;
+                return null;
+            }
+        }
+
+        internal RectTransform MoveTargetFor(BuildingId building)
+        {
+            var index = cardBuildings.IndexOf(building);
+            if (index < 0) return null;
+            var button = cards[index].SelectButton;
+            return button.IsActive() && button.IsInteractable() ? (RectTransform)button.transform : null;
+        }
 
         private void Awake()
         {
@@ -113,20 +135,26 @@ namespace ResortEmpire.UI
             Layout(cardBuildings.Count);
 
             var destination = context.Destination;
+            var focus = context.Focus;
+            var sourceName = focus.HasValue && context.IsStaffed(focus.Value)
+                ? ResortUiText.BuildingName(focus.Value)
+                : null;
             if (destination.HasValue)
-                header.text = "Move worker to " + ResortUiText.BuildingName(destination.Value);
+            {
+                var destinationName = ResortUiText.BuildingName(destination.Value);
+                header.text = sourceName != null ? $"{sourceName} to {destinationName}" : $"Move worker to {destinationName}";
+            }
             else
                 header.text = context.Target.HasValue
                     ? ResortUiText.BuildingName(context.Target.Value) + " is staffed"
                     : "All buildings staffed";
 
-            var focus = context.Focus;
             if (moveFeedback != null) subtitle.text = moveFeedback;
             else if (!destination.HasValue) subtitle.text = string.Empty;
             else if (!context.MovesAllowed) subtitle.text = "Worker moves are currently unavailable.";
-            else if (focus.HasValue && context.IsStaffed(focus.Value))
-                subtitle.text = ResortUiText.BuildingName(focus.Value) + " is already staffed. The building you choose will slow down.";
-            else subtitle.text = "Moving a worker slows service at their current building.";
+            else if (sourceName != null)
+                subtitle.text = $"Move the Worker from {sourceName} or pick another staffed building.";
+            else subtitle.text = "Pick a staffed building. Moving its Worker slows it down.";
         }
 
         private void Bind(ChefCardView card, BuildingId building, WorkerAllocationContext context)
@@ -258,7 +286,8 @@ namespace ResortEmpire.UI
             StretchAtTop(subtitle.rectTransform, sideMargin, 65f, 45f, 16f);
 
             var close = sheet.Find("CloseButton").GetComponent<Button>();
-            PlaceAtTop((RectTransform)close.transform, 1f, new Vector2(-36f, -12f), new Vector2(40f, 40f));
+            CloseTarget = (RectTransform)close.transform;
+            PlaceAtTop(CloseTarget, 1f, new Vector2(-36f, -12f), new Vector2(40f, 40f));
             SetSurface(close.image, new Color32(211, 234, 229, 255), 2f);
             var closeLabel = close.GetComponentInChildren<TextMeshProUGUI>(true);
             closeLabel.gameObject.SetActive(true);

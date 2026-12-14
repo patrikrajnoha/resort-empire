@@ -133,6 +133,40 @@ namespace ResortEmpire.Gameplay.Tests
             Assert.That(map.IsWalkable(new Vector2(250f, 0f)), Is.True);
         }
 
+        [TestCase(false)]
+        [TestCase(true)]
+        public void ReceptionWestPathGoesAroundShrubs(bool towardsDock)
+        {
+            var pathLayer = AssetDatabase.LoadAssetAtPath<Texture2D>(WalkablePathLayerPath);
+            var protectedArea = AssetDatabase.LoadAssetAtPath<Texture2D>(MapPath);
+            Assert.That(pathLayer, Is.Not.Null);
+            Assert.That(protectedArea, Is.Not.Null);
+
+            // The Reception image extends over part of the west path. The
+            // protected-area mask keeps that open ground connected to the dock.
+            var receptionFootprint = new Rect(-37.14f, -241.54f, 274.88f, 274.88f);
+            var map = new IslandNavigationMap(pathLayer, IslandBounds, true,
+                protectedArea.width, protectedArea.height, new[] { receptionFootprint }, protectedArea);
+            var shrubs = new Rect(PixelToLocal(644f, 784f), new Vector2(51f, 54f));
+            Assert.That(map.IsWalkable(PixelToLocal(680f, 748f)), Is.False);
+
+            var dock = PixelToLocal(826f, 854f);
+            var northEnd = PixelToLocal(676f, 667f);
+            var path = new List<Vector2>();
+            Assert.That(map.TryFindPath(towardsDock ? northEnd : dock, towardsDock ? dock : northEnd, path),
+                Is.True, "The path between the dock and the west side of Reception must stay connected.");
+
+            for (var index = 1; index < path.Count; index++)
+            {
+                var start = path[index - 1];
+                var end = path[index];
+                var samples = Mathf.Max(1, Mathf.CeilToInt(Vector2.Distance(start, end) / 2f));
+                for (var sample = 0; sample <= samples; sample++)
+                    Assert.That(shrubs.Contains(Vector2.Lerp(start, end, (float)sample / samples)), Is.False,
+                        "The route entered the shrubs west of Reception.");
+            }
+        }
+
         private static Vector2 PixelToLocal(float x, float y)
         {
             return new Vector2(x - 724f, 543f - y);

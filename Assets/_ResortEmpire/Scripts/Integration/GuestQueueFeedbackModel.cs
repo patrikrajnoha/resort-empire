@@ -166,6 +166,9 @@ namespace ResortEmpire.Gameplay.Integration
             return arrivals.Count == 0 ? 0d : Math.Max(0d, simulationTime - arrivals.Peek());
         }
 
+        public bool IsFrontGuestOutsidePatienceGrace(BuildingId buildingId, double simulationTime) =>
+            GetFrontWait(buildingId, simulationTime) > PatienceGrace;
+
         /// <summary>
         /// Advances bubble pacing by unpaused presentation time and appends the bubbles to show now.
         /// </summary>
@@ -203,7 +206,7 @@ namespace ResortEmpire.Gameplay.Integration
             if (queue.Arrivals.Count == 0 || queue.NegativeTimer > 0f)
                 return false;
 
-            var unhappy = GetFrontWait(buildingId, simulationTime) > PatienceGrace;
+            var unhappy = IsFrontGuestOutsidePatienceGrace(buildingId, simulationTime);
             var crowded = queue.Arrivals.Count > settings.MaxVisibleGuests;
             GuestBubbleRequest request;
             if (unhappy && crowded)
@@ -239,7 +242,7 @@ namespace ResortEmpire.Gameplay.Integration
 
             queue.PendingHappy = false;
             // A delighted guest next to a queue that is already losing satisfaction sends mixed signals.
-            if (GetFrontWait(buildingId, simulationTime) > PatienceGrace)
+            if (IsFrontGuestOutsidePatienceGrace(buildingId, simulationTime))
                 return false;
 
             output.Add(new GuestBubbleRequest(buildingId, GuestBubbleKind.Happy, GuestBubbleAnchor.Building));

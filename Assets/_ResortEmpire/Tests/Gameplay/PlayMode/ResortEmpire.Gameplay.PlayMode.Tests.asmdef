@@ -7,14 +7,20 @@
         "ResortEmpire.Gameplay",
         "ResortEmpire.Gameplay.Integration",
         "ResortEmpire.Gameplay.Progression",
-        "Unity.TextMeshPro"
+        "ResortEmpire.Gameplay.Staff",
+        "ResortEmpire.Gameplay.Waves",
+        "Unity.TextMeshPro",
+        "Unity.InputSystem"
     ],
     "includePlatforms": [],
     "excludePlatforms": [],
     "allowUnsafeCode": false,
     "overrideReferences": true,
     "precompiledReferences": [
-        "nunit.framework.dll"
+        "nunit.framework.dll",
+        "Firebase.App.dll",
+        "Firebase.Auth.dll",
+        "Firebase.Firestore.dll"
     ],
     "autoReferenced": false,
     "defineConstraints": [

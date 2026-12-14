@@ -6,6 +6,7 @@ namespace ResortEmpire.UI
     /// Keeps a screen-space UI element aligned with a world-space target as the camera moves.
     /// The marker remains a normal UI control, so its Button and visual hierarchy are preserved.
     /// </summary>
+    [DefaultExecutionOrder(50)]
     [DisallowMultipleComponent]
     [RequireComponent(typeof(RectTransform))]
     public sealed class WorldAnchoredUiMarker : MonoBehaviour
@@ -70,18 +71,28 @@ namespace ResortEmpire.UI
 
         private void RefreshPosition()
         {
+            if (TryGetAnchor(out var localPoint))
+            {
+                markerRect.localPosition = new Vector3(localPoint.x, localPoint.y, markerRect.localPosition.z);
+                SetVisible(true);
+            }
+        }
+
+        private bool TryGetAnchor(out Vector2 localPoint)
+        {
+            localPoint = default;
             ResolveReferences();
             if (worldTarget == null || worldCamera == null || targetCanvas == null || parentRect == null)
             {
                 SetVisible(false);
-                return;
+                return false;
             }
 
             var screenPoint = worldCamera.WorldToScreenPoint(worldTarget.position + worldOffset);
             if (hideWhenBehindCamera && screenPoint.z <= 0f)
             {
                 SetVisible(false);
-                return;
+                return false;
             }
 
             var eventCamera = targetCanvas.renderMode == RenderMode.ScreenSpaceOverlay
@@ -91,14 +102,12 @@ namespace ResortEmpire.UI
                     parentRect,
                     screenPoint,
                     eventCamera,
-                    out var localPoint))
+                    out localPoint))
             {
                 SetVisible(false);
-                return;
+                return false;
             }
-
-            markerRect.anchoredPosition = localPoint;
-            SetVisible(true);
+            return true;
         }
 
         private void SetVisible(bool visible)

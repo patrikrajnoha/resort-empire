@@ -98,7 +98,8 @@ namespace ResortEmpire.Gameplay.Waves
             int waveId,
             double arrivalDuration,
             IEnumerable<NeedDemandDefinition> demand,
-            IEnumerable<ScheduledDemandEvent> scheduledEvents = null)
+            IEnumerable<ScheduledDemandEvent> scheduledEvents = null,
+            int visualGuestCount = 0)
         {
             if (waveId <= 0)
                 throw new ArgumentOutOfRangeException(nameof(waveId), waveId, "Wave identifier must be positive.");
@@ -106,6 +107,8 @@ namespace ResortEmpire.Gameplay.Waves
                 throw new ArgumentOutOfRangeException(nameof(arrivalDuration), arrivalDuration, "Arrival duration must be finite and positive.");
             if (demand == null)
                 throw new ArgumentNullException(nameof(demand));
+            if (visualGuestCount < 0)
+                throw new ArgumentOutOfRangeException(nameof(visualGuestCount));
 
             var demandList = new List<NeedDemandDefinition>();
             var demandTypes = new HashSet<NeedType>();
@@ -138,12 +141,14 @@ namespace ResortEmpire.Gameplay.Waves
 
             WaveId = waveId;
             ArrivalDuration = arrivalDuration;
+            VisualGuestCount = visualGuestCount;
             Demand = new ReadOnlyCollection<NeedDemandDefinition>(demandList);
             ScheduledEvents = new ReadOnlyCollection<ScheduledDemandEvent>(eventList);
         }
 
         public int WaveId { get; }
         public double ArrivalDuration { get; }
+        public int VisualGuestCount { get; }
         public IReadOnlyList<NeedDemandDefinition> Demand { get; }
         public IReadOnlyList<ScheduledDemandEvent> ScheduledEvents { get; }
 

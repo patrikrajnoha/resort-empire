@@ -22,18 +22,20 @@ namespace ResortEmpire.Gameplay.Integration
 
         private readonly List<Puff> puffs = new List<Puff>();
 
-        internal void PlayAt(Vector3 worldPosition)
+        public void SetSprite(Sprite sprite) => puffSprite = sprite;
+
+        public void PlayAt(Vector3 worldPosition, float scale = 1f, float durationScale = 1f)
         {
             if (puffSprite == null || !isActiveAndEnabled)
                 return;
 
             Vector2 origin = transform.InverseTransformPoint(worldPosition);
-            Emit(origin + new Vector2(-4f, 0f), new Vector2(-14f, 11f), 24f, 0.36f);
-            Emit(origin + new Vector2(0f, 3f), new Vector2(1f, 18f), 32f, 0.44f);
-            Emit(origin + new Vector2(5f, -1f), new Vector2(13f, 8f), 22f, 0.32f);
+            Emit(origin + new Vector2(-4f, 0f) * scale, new Vector2(-14f, 11f) * scale, 24f * scale, 0.36f * durationScale);
+            Emit(origin + new Vector2(0f, 3f) * scale, new Vector2(1f, 18f) * scale, 32f * scale, 0.44f * durationScale);
+            Emit(origin + new Vector2(5f, -1f) * scale, new Vector2(13f, 8f) * scale, 22f * scale, 0.32f * durationScale);
         }
 
-        internal void Advance(float deltaTime)
+        public void Advance(float deltaTime)
         {
             foreach (var puff in puffs)
             {
@@ -48,7 +50,7 @@ namespace ResortEmpire.Gameplay.Integration
             }
         }
 
-        internal void Clear()
+        public void Clear()
         {
             foreach (var puff in puffs)
                 if (puff.Image != null)

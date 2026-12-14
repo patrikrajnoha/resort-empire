@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 
 namespace ResortEmpire.Gameplay.Progression
 {
@@ -11,11 +12,15 @@ namespace ResortEmpire.Gameplay.Progression
             ServedUnits = data.ServedUnits;
             TotalWait = data.TotalWait;
             MaxWait = data.MaxWait;
+            CapacityWait = data.CapacityWait;
+            UnstaffedWait = data.UnstaffedWait;
         }
         public BuildingId BuildingId { get; }
         public int ServedUnits { get; }
         public double TotalWait { get; }
         public double MaxWait { get; }
+        public double CapacityWait { get; }
+        public double UnstaffedWait { get; }
         public double AverageWait => ServedUnits == 0 ? 0 : TotalWait / ServedUnits;
     }
 
@@ -44,10 +49,30 @@ namespace ResortEmpire.Gameplay.Progression
         public bool Claimed { get; }
         public ResourceSnapshot Rewards { get; }
         public IReadOnlyList<BuildingWaitSnapshot> Waiting { get; }
+
+        public BuildingWaitSnapshot? MainQueue
+        {
+            get
+            {
+                BuildingWaitSnapshot? choice = null;
+                const double minimumGuestSeconds = 1d;
+                var longest = minimumGuestSeconds;
+                foreach (var wait in Waiting)
+                {
+                    var pressure = Math.Max(wait.CapacityWait, wait.UnstaffedWait);
+                    if (pressure <= longest) continue;
+                    choice = wait;
+                    longest = pressure;
+                }
+                return choice;
+            }
+        }
     }
 
     public sealed class WaveRewardCalculator
     {
+        internal const int CoinAdvanceRepaymentWave = 7;
+
         private readonly ProgressionConfig config;
         public WaveRewardCalculator(ProgressionConfig config) { this.config = config.Copy(); }
 
@@ -71,9 +96,10 @@ namespace ResortEmpire.Gameplay.Progression
         }
 
         public WaveResult Calculate(string rewardId, int waveId, IReadOnlyList<NeedCompletionRecord> records) =>
-            new WaveResult(CalculateData(rewardId, waveId, records));
+            new WaveResult(CalculateData(rewardId, waveId, records, 0, out _));
 
-        internal WaveResultData CalculateData(string rewardId, int waveId, IReadOnlyList<NeedCompletionRecord> records)
+        internal WaveResultData CalculateData(string rewardId, int waveId, IReadOnlyList<NeedCompletionRecord> records,
+            int pendingCoinAdvance, out int nextPendingCoinAdvance)
         {
             if (string.IsNullOrWhiteSpace(rewardId) || waveId <= 0 || records == null || records.Count == 0)
                 throw new ArgumentException("A result requires an identifier and completed demand.");
@@ -103,8 +129,19 @@ namespace ResortEmpire.Gameplay.Progression
             }
             var satisfaction = perfect ? 100 : Math.Max(config.WaveFloor, Math.Min(100, weightedScore / weightTotal));
             var stars = CalculateStars(satisfaction);
-            // Decimal avoids a binary floating-point artifact reducing an exact integer coin award by one.
-            var coins = decimal.Floor((decimal)records.Count * config.CoinsPerUnit * (decimal)config.CoinMultipliers[stars - 1]);
+            var coins = CalculateCoinAward(records.Count, config.CoinsPerUnit, config.CoinMultipliers[stars - 1]);
+            nextPendingCoinAdvance = pendingCoinAdvance;
+            if (waveId == 1 && stars == 5 && coins < config.FirstWaveFiveStarCoinTarget)
+            {
+                nextPendingCoinAdvance = config.FirstWaveFiveStarCoinTarget - (int)coins;
+                coins = config.FirstWaveFiveStarCoinTarget;
+            }
+            else if (waveId == CoinAdvanceRepaymentWave)
+            {
+                // A save may carry an advance from an earlier economy configuration.
+                coins = Math.Max(0, coins - pendingCoinAdvance);
+                nextPendingCoinAdvance = 0;
+            }
             if (coins > int.MaxValue) throw new OverflowException("Wave reward exceeds the wallet range.");
             return new WaveResultData
             {
@@ -113,6 +150,19 @@ namespace ResortEmpire.Gameplay.Progression
                 Coins = (int)coins, Energy = config.EnergyRewards[stars - 1], ResortValue = config.ResortValueRewards[stars - 1],
                 Waiting = new List<BuildingWaitData>(waits.Values).ToArray()
             };
+        }
+
+        // Decimal avoids a binary floating-point artifact reducing an exact integer coin award by one.
+        internal static decimal CalculateCoinAward(long servedUnits, int coinsPerUnit, double multiplier) =>
+            coinsPerUnit == 0 ? 0 : decimal.Floor((decimal)servedUnits * coinsPerUnit * (decimal)multiplier);
+
+        internal (long Coins, long Energy) MaximumRemainingRewards(int remainingWaves)
+        {
+            var maxCoins = (long)CalculateCoinAward(config.MaximumWaveDemand, config.CoinsPerUnit, config.CoinMultipliers.Max());
+            var extra = remainingWaves == config.BaseDemand.Length
+                ? Math.Max(0L, config.FirstWaveFiveStarCoinTarget - maxCoins)
+                : 0L;
+            return (maxCoins * remainingWaves + extra, (long)config.EnergyRewards.Max() * remainingWaves);
         }
     }
 }

@@ -16,13 +16,16 @@ namespace ResortEmpire.Gameplay.Integration
     /// <summary>Read-only summary for a single persisted progression checkpoint.</summary>
     public readonly struct SaveSlotMetadata
     {
-        public SaveSlotMetadata(int slotNumber, SaveSlotStatus status, int currentWave, DateTime lastSavedUtc, bool isActive)
+        public SaveSlotMetadata(int slotNumber, SaveSlotStatus status, int currentWave, DateTime lastSavedUtc, bool isActive,
+            int coins = 0, int resortValue = 0)
         {
             SlotNumber = slotNumber;
             Status = status;
             CurrentWave = currentWave;
             LastSavedUtc = lastSavedUtc;
             IsActive = isActive;
+            Coins = coins;
+            ResortValue = resortValue;
         }
 
         public int SlotNumber { get; }
@@ -30,6 +33,8 @@ namespace ResortEmpire.Gameplay.Integration
         public int CurrentWave { get; }
         public DateTime LastSavedUtc { get; }
         public bool IsActive { get; }
+        public int Coins { get; }
+        public int ResortValue { get; }
     }
 
     /// <summary>
@@ -43,6 +48,7 @@ namespace ResortEmpire.Gameplay.Integration
         private const string FolderName = "save-slots";
         private const string ActiveSlotFileName = "active-slot.json";
         private const string LegacyFileName = "resort-progress-v1.json";
+        private const string RetiredLegacyFileName = "legacy-slot-retired";
 
         [Serializable]
         private sealed class ActiveSlotRecord
@@ -100,15 +106,28 @@ namespace ResortEmpire.Gameplay.Integration
                 var data = new JsonFileProgressionPersistence(path).Load();
                 if (data == null) return new SaveSlotMetadata(slotNumber, SaveSlotStatus.Empty, 0, default, active);
                 ResortProgressionRuntime.ValidateSave(data, configuration);
+                if (data.ActiveWave != null)
+                {
+                    // The runtime also validates queued guests, worker assignments and timers.
+                    using (new ResortProgressionRuntime(configuration, new ReadOnlyCheckpoint(data))) { }
+                }
                 var wave = data.ActiveWave != null ? data.ActiveWave.WaveId
                     : data.Result != null ? data.Result.WaveId : data.ClaimedWaves + 1;
-                return new SaveSlotMetadata(slotNumber, SaveSlotStatus.Occupied, wave, File.GetLastWriteTimeUtc(path), active);
+                return new SaveSlotMetadata(slotNumber, SaveSlotStatus.Occupied, wave, File.GetLastWriteTimeUtc(path), active, data.Coins, data.ResortValue);
             }
             catch (Exception exception) when (exception is IOException || exception is UnauthorizedAccessException
-                || exception is ArgumentException || exception is InvalidDataException)
+                || exception is ArgumentException || exception is InvalidDataException || exception is InvalidOperationException)
             {
                 return new SaveSlotMetadata(slotNumber, SaveSlotStatus.Corrupted, 0, File.GetLastWriteTimeUtc(path), active);
             }
+        }
+
+        private sealed class ReadOnlyCheckpoint : IProgressionPersistence
+        {
+            private readonly ProgressionSaveData data;
+            public ReadOnlyCheckpoint(ProgressionSaveData data) => this.data = data;
+            public ProgressionSaveData Load() => data.Copy();
+            public void Save(ProgressionSaveData ignored) { }
         }
 
         /// <summary>Deletes only a non-active slot after the UI has obtained explicit confirmation.</summary>
@@ -118,6 +137,7 @@ namespace ResortEmpire.Gameplay.Integration
             if (GetActiveSlot(persistentDataPath) == slotNumber) return false;
             var path = GetSlotPath(persistentDataPath, slotNumber);
             if (!File.Exists(path)) return true;
+            RetireLegacySlot(persistentDataPath, slotNumber);
             File.Delete(path);
             return true;
         }
@@ -127,7 +147,11 @@ namespace ResortEmpire.Gameplay.Integration
         {
             ValidateSlotNumber(slotNumber);
             var path = GetSlotPath(persistentDataPath, slotNumber);
-            if (File.Exists(path)) File.Delete(path);
+            if (File.Exists(path))
+            {
+                RetireLegacySlot(persistentDataPath, slotNumber);
+                File.Delete(path);
+            }
             SetActiveSlot(persistentDataPath, slotNumber);
         }
 
@@ -142,7 +166,8 @@ namespace ResortEmpire.Gameplay.Integration
             if (slotNumber != 1) return;
             var destination = GetSlotPath(persistentDataPath, 1);
             var legacy = Path.Combine(persistentDataPath, LegacyFileName);
-            if (File.Exists(destination) || !File.Exists(legacy)) return;
+            if (File.Exists(destination) || !File.Exists(legacy)
+                || File.Exists(Path.Combine(GetFolderPath(persistentDataPath), RetiredLegacyFileName))) return;
 
             Directory.CreateDirectory(GetFolderPath(persistentDataPath));
             var temporary = destination + ".migration.tmp";
@@ -156,6 +181,12 @@ namespace ResortEmpire.Gameplay.Integration
             {
                 if (File.Exists(temporary)) File.Delete(temporary);
             }
+        }
+
+        private static void RetireLegacySlot(string root, int slot)
+        {
+            if (slot == 1 && File.Exists(Path.Combine(root, LegacyFileName)))
+                WriteAtomically(Path.Combine(GetFolderPath(root), RetiredLegacyFileName), "1");
         }
 
         private static string GetFolderPath(string persistentDataPath)

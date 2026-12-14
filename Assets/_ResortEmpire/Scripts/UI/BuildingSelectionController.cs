@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using ResortEmpire.Gameplay;
 using ResortEmpire.Gameplay.Integration;
+using ResortEmpire.Gameplay.UI;
 using UnityEngine;
 using UnityEngine.EventSystems;
 using UnityEngine.InputSystem;
@@ -9,7 +10,7 @@ using UnityEngine.UI;
 
 namespace ResortEmpire.UI
 {
-    /// <summary>Single-pointer S1 selection for world-space building Images.</summary>
+    /// <summary>Routes island building taps from the camera and HUD markers.</summary>
     [DisallowMultipleComponent]
     public sealed class BuildingSelectionController : MonoBehaviour
     {
@@ -26,152 +27,200 @@ namespace ResortEmpire.UI
         [SerializeField] private BuildingTarget[] targets;
 
         private readonly List<RaycastResult> raycasts = new List<RaycastResult>();
-        private BuildingTarget highlighted;
-        private bool pointerWasPressed;
-        private bool pointerGestureBlockedByUi;
+        private const float DoubleTapWindow = .3f;
+        private BuildingId? pendingBuilding;
+        private float pendingUntil;
+        private TutorialController tutorial;
+        private ResortUiStateCoordinator navigation;
+        private PauseMenuController pauseMenu;
+        private bool inspectLiveWaveBuildings;
+
+        internal IReadOnlyList<BuildingTarget> Targets => targets ?? Array.Empty<BuildingTarget>();
 
         public void Configure(ResortGameplayBootstrap runtime, BuildingInfoPanelPresenter panel, BuildingTarget[] configuredTargets)
         {
             gameplay = runtime;
             informationPanel = panel;
             targets = configuredTargets;
-            PrepareOutlines();
+            PrepareTargets();
         }
 
-        private void Awake() => PrepareOutlines();
+        private static readonly Vector2[] TutorialSamplePoints =
+        {
+            new(.5f, .5f), new(.5f, .65f), new(.4f, .55f), new(.6f, .55f),
+            new(.5f, .35f), new(.35f, .4f), new(.65f, .4f)
+        };
+
+        internal bool TryGetTutorialTarget(BuildingId building, out RectTransform rect, out Vector2 localPoint)
+        {
+            rect = null;
+            localPoint = default;
+            if (targets == null) return false;
+
+            foreach (var target in targets)
+            {
+                if (target == null || target.Building != building || target.OutlineImages == null) continue;
+                foreach (var image in target.OutlineImages)
+                {
+                    if (image == null || !image.isActiveAndEnabled) continue;
+                    var canvas = image.canvas.rootCanvas;
+                    var camera = canvas.renderMode == RenderMode.ScreenSpaceOverlay ? null : canvas.worldCamera;
+                    if (camera == null && canvas.renderMode != RenderMode.ScreenSpaceOverlay) camera = Camera.main;
+                    var imageRect = image.rectTransform;
+                    foreach (var sample in TutorialSamplePoints)
+                    {
+                        var point = imageRect.rect.min + Vector2.Scale(imageRect.rect.size, sample);
+                        var screen = RectTransformUtility.WorldToScreenPoint(camera, imageRect.TransformPoint(point));
+                        if (!Screen.safeArea.Contains(screen) || TargetAt(screen, out _) != target) continue;
+                        rect = imageRect;
+                        localPoint = point;
+                        return true;
+                    }
+                }
+            }
+            return false;
+        }
+
+        private void Awake() => PrepareTargets();
 
         private void OnEnable()
         {
             if (gameplay == null) gameplay = FindAnyObjectByType<ResortGameplayBootstrap>();
+            tutorial = gameplay == null ? null : gameplay.GetComponent<TutorialController>();
+            navigation = FindAnyObjectByType<ResortUiStateCoordinator>();
+            pauseMenu = FindAnyObjectByType<PauseMenuController>();
             if (gameplay != null) gameplay.StateChanged += HandleStateChanged;
         }
 
         private void OnDisable()
         {
             if (gameplay != null) gameplay.StateChanged -= HandleStateChanged;
-            pointerWasPressed = false;
-            pointerGestureBlockedByUi = false;
-            SetHighlighted(null);
+            CancelPendingTap();
+            if (informationPanel != null) informationPanel.Close();
         }
 
         private void HandleStateChanged(GamePhase _, GamePhase next)
         {
-            if (AllowsBuildingSelection(next)) return;
-            SetHighlighted(null);
-            informationPanel?.Close();
+            pendingBuilding = null;
+            if (BuildingInfoPanelPresenter.AllowsUpgrades(next)) return;
+            if (informationPanel != null
+                && !(informationPanel.IsInspectingLiveWave && BuildingInfoPanelPresenter.IsLiveWave(next)))
+                informationPanel.Close();
         }
 
         private void Update()
         {
-            if (ResortEmpire.Gameplay.Integration.DebugModalState.BlocksInput)
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+            if (Keyboard.current?.f8Key.wasPressedThisFrame == true)
             {
-                pointerWasPressed = false;
-                pointerGestureBlockedByUi = true;
-                SetHighlighted(null);
-                return;
+                inspectLiveWaveBuildings = !inspectLiveWaveBuildings;
+                CancelPendingTap();
+                if (!inspectLiveWaveBuildings && informationPanel != null && informationPanel.IsInspectingLiveWave)
+                    informationPanel.Close();
             }
-            if (!TryReadPointer(out var position, out var pressed)) return;
+#endif
 
-            if (!AllowsBuildingSelection(gameplay == null ? GamePhase.WAVE_ACTIVE : gameplay.CurrentPhase))
+            if (InputBlocked())
             {
-                // Never carry a gesture that started during a wave into the next
-                // between-wave state, and never interfere with Worker UI controls.
-                pointerWasPressed = pressed;
-                pointerGestureBlockedByUi = pressed;
-                SetHighlighted(null);
-                return;
-            }
-
-            if (informationPanel != null && informationPanel.gameObject.activeInHierarchy)
-            {
-                pointerWasPressed = false;
-                pointerGestureBlockedByUi = true;
-                SetHighlighted(null);
+                CancelPendingTap();
+                if (DetailIsOpen) informationPanel.Close();
                 return;
             }
 
-            // The island uses a world-space uGUI Canvas. Its GraphicRaycaster gives us
-            // the actual alpha-shaped building Images, so no rectangular physics hitboxes
-            // are needed for these multi-sprite UI visuals.
-            var target = TargetAt(position, out var pointerOverBlockingUi);
+            if (DetailIsOpen) return;
 
-            if (pressed && !pointerWasPressed)
+            var touch = Touchscreen.current?.primaryTouch;
+            var pointerHeld = touch?.press.isPressed == true || Mouse.current?.leftButton.isPressed == true;
+            if (pendingBuilding.HasValue && Time.unscaledTime > pendingUntil && !pointerHeld)
             {
-                pointerGestureBlockedByUi = pointerOverBlockingUi;
-                if (pointerGestureBlockedByUi)
-                    Debug.Log("BuildingSelection: gesture started on UI and will be ignored.", this);
+                var building = pendingBuilding.Value;
+                pendingBuilding = null;
+                if (gameplay.CurrentPhase == GamePhase.AWAITING_WAVE
+                    || BuildingInfoPanelPresenter.IsLiveWave(gameplay.CurrentPhase))
+                    navigation?.OpenWorkerAllocationForService(building);
             }
 
-            if (pointerGestureBlockedByUi)
-                target = null;
-            SetHighlighted(pointerOverBlockingUi ? null : target);
-
-            if (pressed)
-            {
-                if (!pointerWasPressed)
-                    Debug.Log("BuildingSelection: pointer pressed.", this);
-                pointerWasPressed = true;
-                return;
-            }
-
-            if (!pointerWasPressed) return;
-            SetHighlighted(null);
-            pointerWasPressed = false;
-            if (pointerGestureBlockedByUi)
-            {
-                pointerGestureBlockedByUi = false;
-                return;
-            }
-            if (target == null || !IsOwned(target.Building))
-            {
-                Debug.Log("BuildingSelection: pointer released outside a selectable building.", this);
-                return;
-            }
-
-            Debug.Log("BuildingSelection: selected " + target.Building + ".", this);
-            informationPanel?.Open(target.Building);
         }
 
-        private bool TryReadPointer(out Vector2 position, out bool pressed)
+        internal void CancelPendingTap()
         {
-            var touch = Touchscreen.current;
-            // Keep reading the touch for its release frame; otherwise Android would
-            // never deliver the selection that happens when the finger is lifted.
-            if (touch != null && (touch.primaryTouch.press.isPressed || pointerWasPressed))
-            {
-                position = touch.primaryTouch.position.ReadValue();
-                pressed = touch.primaryTouch.press.isPressed;
-                return true;
-            }
+            pendingBuilding = null;
+            if (DetailIsOpen) informationPanel.CancelUpgradePress();
+        }
 
-            var mouse = Mouse.current;
-            if (mouse != null)
+        internal bool TryTapAt(Vector2 start, Vector2 end)
+        {
+            var hit = TargetAt(end, out var endOverUi);
+            var origin = TargetAt(start, out var startOverUi);
+            if (startOverUi || endOverUi || InputBlocked()) return false;
+            if (hit != null && hit == origin) return TapBuilding(hit.Building);
+            if (hit == null && origin == null)
             {
-                position = mouse.position.ReadValue();
-                pressed = mouse.leftButton.isPressed;
-                return true;
+                CancelPendingTap();
+                if (DetailIsOpen)
+                {
+                    informationPanel.Close();
+                    return true;
+                }
             }
-
-            position = default;
-            pressed = false;
             return false;
         }
+
+        internal bool TapBuilding(BuildingId building)
+        {
+            if (!isActiveAndEnabled || gameplay == null || navigation == null || InputBlocked()
+                || gameplay.IsAwaitingWaveResume || !IsOwned(building))
+                return false;
+
+            if (DetailIsOpen && informationPanel.CanOpen)
+            {
+                pendingBuilding = null;
+                informationPanel.Open(building);
+                return true;
+            }
+
+            var phase = gameplay.CurrentPhase;
+            var liveWave = BuildingInfoPanelPresenter.IsLiveWave(phase);
+            if (!liveWave && !BuildingInfoPanelPresenter.AllowsUpgrades(phase)) return false;
+            if (informationPanel == null || tutorial != null && !tutorial.AllowsBuildingDoubleTap(building)
+                || liveWave && !inspectLiveWaveBuildings)
+                return navigation.OpenWorkerAllocationForService(building);
+
+            if (pendingBuilding == building && Time.unscaledTime <= pendingUntil)
+            {
+                pendingBuilding = null;
+                if (liveWave) informationPanel.OpenForWaveInspection(building);
+                else informationPanel.Open(building);
+                return true;
+            }
+
+            pendingBuilding = building;
+            pendingUntil = Time.unscaledTime + DoubleTapWindow;
+            return true;
+        }
+
+        private bool DetailIsOpen => informationPanel != null && informationPanel.gameObject.activeInHierarchy;
+
+        private bool InputBlocked() => DebugModalState.BlocksInput
+            || (tutorial != null && tutorial.FocusesIntroduction) || (pauseMenu != null && pauseMenu.IsPaused)
+            || (navigation != null && (navigation.IsPreviewOverrideActive || navigation.IsAreaRevealPlaying || navigation.IsAreaUnlockOpen
+                || navigation.IsWorkerAllocationOpen || navigation.IsWaveForecastOpen || navigation.IsUpgradeSuggestionOpen));
 
         private BuildingTarget TargetAt(Vector2 screenPosition, out bool pointerOverBlockingUi)
         {
             pointerOverBlockingUi = false;
-            if (EventSystem.current == null) return null;
+            if (EventSystem.current == null || targets == null) return null;
             raycasts.Clear();
             EventSystem.current.RaycastAll(new PointerEventData(EventSystem.current) { position = screenPosition }, raycasts);
             foreach (var raycast in raycasts)
             {
                 foreach (var target in targets)
-                    if (target != null && target.Root != null && raycast.gameObject.transform.IsChildOf(target.Root))
+                    if (target != null && target.Root != null && IsOwned(target.Building)
+                        && raycast.gameObject.transform.IsChildOf(target.Root))
                         return target;
 
-                // Screen-space Buttons (H/R/B and other HUD actions) must win over
-                // island selection. Background graphics on the world island Canvas are
-                // deliberately ignored so they do not mask their own building Images.
+                // HUD buttons route themselves (including the building markers).
+                // Ignore decorative world graphics so the actual building image can be hit.
                 if (IsBlockingUi(raycast.gameObject))
                 {
                     pointerOverBlockingUi = true;
@@ -184,6 +233,7 @@ namespace ResortEmpire.UI
         private bool IsBlockingUi(GameObject gameObject)
         {
             if (gameObject == null) return false;
+            if (DetailIsOpen && gameObject.transform.IsChildOf(informationPanel.transform)) return true;
             if (gameObject.transform.IsChildOf(transform)) return false;
             return gameObject.GetComponentInParent<Selectable>() != null;
         }
@@ -196,10 +246,7 @@ namespace ResortEmpire.UI
             return false;
         }
 
-        private static bool AllowsBuildingSelection(GamePhase phase) =>
-            phase == GamePhase.AWAITING_WAVE || phase == GamePhase.UPGRADE;
-
-        private void PrepareOutlines()
+        private void PrepareTargets()
         {
             if (targets == null) return;
             foreach (var target in targets)
@@ -212,33 +259,25 @@ namespace ResortEmpire.UI
                     // Keep selection limited to the visible building silhouette Image.
                     image.raycastTarget = true;
                     var outline = image.GetComponent<Outline>();
-                    if (outline == null) outline = image.gameObject.AddComponent<Outline>();
-                    outline.effectColor = Color.white;
-                    outline.effectDistance = new Vector2(2f, -2f);
-                    outline.useGraphicAlpha = true;
-                    outline.enabled = false;
+                    if (outline != null) outline.enabled = false;
                 }
             }
         }
 
-        private void SetHighlighted(BuildingTarget target)
+        internal Image IntroductionBuildingVisual(BuildingId id)
         {
-            if (ReferenceEquals(highlighted, target)) return;
-            SetOutline(highlighted, false);
-            highlighted = target;
-            SetOutline(highlighted, true);
-            Debug.Log("BuildingSelection: highlight " + (highlighted == null ? "cleared" : highlighted.Building.ToString()) + ".", this);
+            var target = FindTarget(id);
+            if (target?.OutlineImages == null) return null;
+            foreach (var image in target.OutlineImages)
+                if (image != null && image.isActiveAndEnabled && image.sprite != null) return image;
+            return null;
         }
 
-        private static void SetOutline(BuildingTarget target, bool enabled)
+        private BuildingTarget FindTarget(BuildingId? building)
         {
-            if (target == null || target.OutlineImages == null) return;
-            foreach (var image in target.OutlineImages)
-            {
-                if (image == null) continue;
-                var outline = image.GetComponent<Outline>();
-                if (outline != null) outline.enabled = enabled;
-            }
+            foreach (var target in Targets)
+                if (target != null && target.Building == building) return target;
+            return null;
         }
     }
 }

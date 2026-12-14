@@ -90,6 +90,8 @@ namespace ResortEmpire
         private bool mouseTapEligible;
         private Vector2 mouseDragStartPosition;
         private Vector2 previousMousePosition;
+        private UI.BuildingSelectionController buildingSelection;
+        private bool touchTapEligible;
         private float lastTapTime = -1f;
         private Vector2 lastTapPosition;
         private float zoomBeforeDoubleTap = -1f;
@@ -98,7 +100,22 @@ namespace ResortEmpire
         private Vector2 presentationOffset;
         private float zoomBeforeWavePresentation = -1f;
         private bool wavePresentationZoomActive;
+        private enum CameraSequence { None, Tutorial, AreaReveal }
+        private CameraSequence cameraSequence;
+        private bool cameraShotControlsCamera;
+        private Vector3 sequenceOverviewPosition;
+        private float sequenceOverviewZoom;
+        private Vector3 cameraShotFrom;
+        private Vector3 cameraShotTo;
+        private float cameraZoomFrom;
+        private float cameraZoomTo;
+        private float cameraShotAt;
+        private float cameraShotDuration;
         private bool subscribed;
+
+        internal float OrthographicZoomFraction => targetCamera != null && targetCamera.orthographic
+            ? Mathf.InverseLerp(minOrthographicSize, maxOrthographicSize, targetCamera.orthographicSize)
+            : 0f;
 
         private void Awake()
         {
@@ -149,6 +166,7 @@ namespace ResortEmpire
 
         private void OnEnable()
         {
+            buildingSelection = FindAnyObjectByType<UI.BuildingSelectionController>();
             ResetGestureState();
             mouseDragging = false;
             mouseDragStarted = false;
@@ -163,6 +181,7 @@ namespace ResortEmpire
 
         private void OnDisable()
         {
+            EndCameraSequence();
             UnbindFromGameplay();
             SetWavePresentation(false);
         }
@@ -204,7 +223,124 @@ namespace ResortEmpire
 
         private void HandleStateChanged(GamePhase previousState, GamePhase nextState)
         {
+            if (nextState != GamePhase.AWAITING_WAVE) EndCameraSequence();
             SetWavePresentation(IsWaveFocusPhase(nextState));
+        }
+
+        internal bool BeginTutorialTour()
+        {
+            return cameraSequence == CameraSequence.Tutorial || BeginCameraSequence(CameraSequence.Tutorial);
+        }
+
+        internal void FocusTutorialTour(Vector3 worldPoint, float duration)
+        {
+            if (cameraSequence != CameraSequence.Tutorial) return;
+            FocusCameraShot(worldPoint, duration, .20f);
+        }
+
+        internal bool BeginAreaReveal(Vector3 worldPoint, float duration)
+        {
+            if (!BeginCameraSequence(CameraSequence.AreaReveal)) return false;
+            FocusCameraShot(worldPoint, duration, 0f);
+            return true;
+        }
+
+        internal void ReturnFromAreaReveal(float duration)
+        {
+            if (cameraSequence == CameraSequence.AreaReveal)
+                SetCameraShot(sequenceOverviewPosition, sequenceOverviewZoom, duration);
+        }
+
+        internal void EndAreaReveal()
+        {
+            if (cameraSequence == CameraSequence.AreaReveal) EndCameraSequence();
+        }
+
+        private bool BeginCameraSequence(CameraSequence sequence)
+        {
+            if (cameraSequence != CameraSequence.None || !isActiveAndEnabled || targetCamera == null
+                || !targetCamera.orthographic || !IsViewportReady())
+                return false;
+            sequenceOverviewPosition = targetCamera.transform.position;
+            sequenceOverviewZoom = targetCamera.orthographicSize;
+            cameraSequence = sequence;
+            SetCameraShot(sequenceOverviewPosition, sequenceOverviewZoom, 0f);
+            ClearShotGesture();
+            return true;
+        }
+
+        private void FocusCameraShot(Vector3 worldPoint, float duration, float verticalOffset)
+        {
+            var zoom = Mathf.Clamp(sequenceOverviewZoom * .52f, minOrthographicSize, maxOrthographicSize);
+            var cameraTransform = targetCamera.transform;
+            var offset = worldPoint - cameraTransform.position;
+            var framed = cameraTransform.position
+                + cameraTransform.right * Vector3.Dot(offset, cameraTransform.right)
+                + cameraTransform.up * (Vector3.Dot(offset, cameraTransform.up) - zoom * verticalOffset);
+            SetCameraShot(framed, zoom, duration);
+        }
+
+        internal void ReleaseTutorialFocus()
+        {
+            if (cameraSequence != CameraSequence.Tutorial) return;
+            UpdateCameraShot();
+            targetCameraPosition = targetCamera.transform.position;
+            targetZoomValue = targetCamera.orthographicSize;
+            cameraShotControlsCamera = false;
+            ClearShotGesture();
+        }
+
+        internal void ReturnTutorialTour(float duration)
+        {
+            if (cameraSequence != CameraSequence.Tutorial) return;
+            SetCameraShot(sequenceOverviewPosition, sequenceOverviewZoom, duration);
+        }
+
+        internal void EndTutorialTour()
+        {
+            if (cameraSequence == CameraSequence.Tutorial) EndCameraSequence();
+        }
+
+        private void EndCameraSequence()
+        {
+            if (cameraSequence == CameraSequence.None) return;
+            cameraSequence = CameraSequence.None;
+            targetZoomValue = Mathf.Clamp(sequenceOverviewZoom, minOrthographicSize, maxOrthographicSize);
+            targetCameraPosition = ClampCameraPosition(sequenceOverviewPosition, targetZoomValue);
+            targetCamera.transform.position = targetCameraPosition;
+            targetCamera.orthographicSize = targetZoomValue;
+            ClearShotGesture();
+        }
+
+        private void SetCameraShot(Vector3 position, float zoom, float duration)
+        {
+            cameraShotControlsCamera = true;
+            cameraShotFrom = targetCamera.transform.position;
+            cameraZoomFrom = targetCamera.orthographicSize;
+            cameraShotTo = ClampCameraPosition(position, zoom);
+            cameraZoomTo = zoom;
+            cameraShotAt = Time.unscaledTime;
+            cameraShotDuration = duration;
+        }
+
+        private void UpdateCameraShot()
+        {
+            var elapsed = Time.unscaledTime - cameraShotAt;
+            var progress = cameraShotDuration <= 0f ? 1f : Mathf.Clamp01(elapsed / cameraShotDuration);
+            var eased = Mathf.SmoothStep(0f, 1f, progress);
+            var zoom = Mathf.Lerp(cameraZoomFrom, cameraZoomTo, eased);
+            var position = Vector3.LerpUnclamped(cameraShotFrom, cameraShotTo, eased);
+            targetCamera.orthographicSize = zoom;
+            targetCamera.transform.position = ClampCameraPosition(position, zoom);
+        }
+
+        private void ClearShotGesture()
+        {
+            ResetGestureState();
+            mouseDragging = mouseDragStarted = mouseTapEligible = false;
+            lastTapTime = -1f;
+            panVelocity = cameraPositionVelocity = Vector3.zero;
+            zoomValueVelocity = 0f;
         }
 
         private void SetWavePresentation(bool active)
@@ -290,6 +426,12 @@ namespace ResortEmpire
                 // while preserving normal manual zooming during gameplay.
                 UpdateOrthographicZoomLimit();
                 lastCameraAspect = targetCamera.aspect;
+            }
+
+            if (cameraSequence != CameraSequence.None && cameraShotControlsCamera)
+            {
+                UpdateCameraShot();
+                return;
             }
 
             bool touchWasHandled = UpdateTouchInput();
@@ -444,9 +586,6 @@ namespace ResortEmpire
             int firstPointerId = -1;
             int secondPointerId = -1;
 
-            // Unity Remote can expose phone touches through the Input System
-            // or through the legacy remote touch API, depending on the editor
-            // and Remote app version. Read both so mobile gestures are stable.
             var touchscreen = Touchscreen.current;
             if (touchscreen != null)
             {
@@ -471,6 +610,7 @@ namespace ResortEmpire
                 }
             }
 
+#if ENABLE_LEGACY_INPUT_MANAGER
             // Unity Remote 5 may populate the legacy touch API even when the
             // new Input System has a Touchscreen device but no active touches.
             if (touchCount == 0 && Input.touchCount > 0)
@@ -493,11 +633,12 @@ namespace ResortEmpire
 
                 touchCount = legacyTouchCount;
             }
+#endif
 
             if (touchCount == 0)
             {
-                if (previousTouchCount == 1 && !gestureBlocked && !singleTouchDragging)
-                    RegisterTap(previousSingleTouchPosition);
+                if (previousTouchCount == 1 && touchTapEligible && !gestureBlocked && !singleTouchDragging)
+                    RegisterTap(singleTouchStartPosition, previousSingleTouchPosition);
 
                 ResetGestureState();
                 return false;
@@ -505,6 +646,12 @@ namespace ResortEmpire
 
             if (touchCount != previousTouchCount)
             {
+                if (previousTouchCount == 0) touchTapEligible = touchCount == 1;
+                if (touchCount > 1)
+                {
+                    touchTapEligible = false;
+                    buildingSelection?.CancelPendingTap();
+                }
                 gestureBlocked = IsPointerBlocked(firstPosition, firstPointerId)
                     || (touchCount > 1 && IsPointerBlocked(secondPosition, secondPointerId));
                 previousTouchCount = touchCount;
@@ -544,6 +691,7 @@ namespace ResortEmpire
                     }
 
                     singleTouchDragging = true;
+                    buildingSelection?.CancelPendingTap();
                 }
 
                 Vector2 delta = position - previousSingleTouchPosition;
@@ -590,7 +738,7 @@ namespace ResortEmpire
             else if (!pressed)
             {
                 if (mouseDragging && mouseTapEligible && !mouseDragStarted)
-                    RegisterTap(position);
+                    RegisterTap(mouseDragStartPosition, position);
 
                 mouseDragging = false;
                 mouseDragStarted = false;
@@ -608,6 +756,7 @@ namespace ResortEmpire
                     }
 
                     mouseDragStarted = true;
+                    buildingSelection?.CancelPendingTap();
                 }
 
                 PanByScreenDelta(position - previousMousePosition);
@@ -615,6 +764,7 @@ namespace ResortEmpire
             }
 
             float scroll = mouse.scroll.ReadValue().y;
+#if ENABLE_LEGACY_INPUT_MANAGER
             if (Mathf.Abs(scroll) <= 0.001f)
             {
                 // Device Simulator and older Unity editor input backends can expose
@@ -630,8 +780,10 @@ namespace ResortEmpire
                     catch (UnityException) { /* The legacy input backend may be disabled. */ }
                 }
             }
+#endif
             if (Mathf.Abs(scroll) > 0.001f && !IsPointerBlocked(position, -1))
             {
+                buildingSelection?.CancelPendingTap();
                 float scrollSteps = Mathf.Abs(scroll) > 10f ? scroll / 120f : scroll;
                 float ratio = Mathf.Pow(1.15f, scrollSteps * mouseScrollSensitivity);
                 ZoomAroundScreenPoint(ratio, position);
@@ -818,8 +970,22 @@ namespace ResortEmpire
             FocusOnWorldPoint(worldPoint, focusedZoom);
         }
 
-        private void RegisterTap(Vector2 screenPosition)
+        private void RegisterTap(Vector2 start, Vector2 screenPosition)
         {
+            if (Vector2.Distance(start, screenPosition) > touchDragDeadzonePixels
+                || IsPointerBlocked(screenPosition, -1))
+            {
+                lastTapTime = -1f;
+                return;
+            }
+
+            if (buildingSelection == null) buildingSelection = FindAnyObjectByType<UI.BuildingSelectionController>();
+            if (buildingSelection != null && buildingSelection.TryTapAt(start, screenPosition))
+            {
+                lastTapTime = -1f;
+                return;
+            }
+
             float now = Time.unscaledTime;
             bool isDoubleTap = lastTapTime >= 0f
                 && now - lastTapTime <= doubleTapMaxDelay

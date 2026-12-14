@@ -218,6 +218,13 @@ namespace ResortEmpire.Gameplay.Integration
             this.settings.Validate();
         }
 
+        public void Reset()
+        {
+            memory.Clear();
+            waveId = 0;
+            arrivalsClosed = false;
+        }
+
         /// <summary>UI entry point. Returns null before the first wave starts.</summary>
         public WaveProgressSnapshot Capture(IResortGameplayUiFacade gameplay)
         {

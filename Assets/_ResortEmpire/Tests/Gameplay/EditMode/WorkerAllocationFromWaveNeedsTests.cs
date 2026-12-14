@@ -114,6 +114,22 @@ namespace ResortEmpire.Gameplay.Tests
             Assert.That(after.Destination, Is.EqualTo(BuildingId.Pool), "The selected Pool is now where a Worker goes.");
         }
 
+        [TestCase(BuildingId.Pool, 4, false)]
+        [TestCase(BuildingId.Pool, 4, true)]
+        [TestCase(BuildingId.Bungalows, 5, false)]
+        [TestCase(BuildingId.Bungalows, 5, true)]
+        public void OpeningOwnedStaffedAreaAllowsItsWorkerToMoveOut(BuildingId source, int ownedNeeds, bool activeWave)
+        {
+            CreateActiveWave(ownedNeeds, activeWave);
+
+            Assert.That(coordinator.OpenWorkerAllocation(source), Is.True);
+            var context = coordinator.CaptureWorkerAllocationContext();
+            Assert.That(context.Focus, Is.EqualTo(source));
+            Assert.That(context.CanMoveFrom(source), Is.True);
+            Assert.That(bootstrap.TryReassignWorker(source, context.Destination.Value).Succeeded, Is.True);
+            Assert.That(bootstrap.CurrentWorkerAssignments.Count, Is.EqualTo(ownedNeeds - 1));
+        }
+
         [Test]
         public void ContextRejectsUnownedBuildingsAndBlocksMovesOutsideActivePlay()
         {
@@ -136,13 +152,20 @@ namespace ResortEmpire.Gameplay.Tests
             Assert.That(full.Destination, Is.Null, "No vacancy, no move.");
         }
 
-        private void CreateActiveWave(int ownedNeeds)
+        private void CreateActiveWave(int ownedNeeds, bool activeWave = true)
         {
             root = new GameObject("WorkerAllocationFromWaveNeeds");
             bootstrap = root.AddComponent<ResortGameplayBootstrap>();
             var config = EconomyTestFixtures.Config(coins: 5000);
-            config.UnlockWaves = new[] { 0, 0, 0, 0, 0 };
             Assert.That(bootstrap.TryConfigureProgression(config, new TestProgressionPersistence()), Is.True);
+            var completedWaves = ownedNeeds == 5 ? 6 : ownedNeeds == 4 ? 3 : 0;
+            for (var wave = 0; wave < completedWaves; wave++)
+            {
+                Assert.That(bootstrap.TryStartWave().Succeeded, Is.True);
+                bootstrap.AdvanceSimulation(10000);
+                Assert.That(bootstrap.TryClaimWaveReward(bootstrap.CurrentWaveResult.RewardId).Succeeded, Is.True);
+                Assert.That(bootstrap.TryContinueAfterResults().Succeeded, Is.True);
+            }
             if (ownedNeeds >= 4) Assert.That(bootstrap.TryPurchaseBuilding(BuildingId.Pool).Succeeded, Is.True);
             if (ownedNeeds >= 5) Assert.That(bootstrap.TryPurchaseBuilding(BuildingId.Bungalows).Succeeded, Is.True);
 
@@ -160,10 +183,13 @@ namespace ResortEmpire.Gameplay.Tests
             typeof(ResortUiStateCoordinator).GetMethod("BindToGameplay", BindingFlags.Instance | BindingFlags.NonPublic)
                 .Invoke(coordinator, null);
 
-            Assert.That(bootstrap.TryStartWave().Succeeded, Is.True);
-            bootstrap.AdvanceSimulation(5);
-            Assert.That(bootstrap.CurrentPhase, Is.EqualTo(GamePhase.WAVE_ACTIVE));
-            Assert.That(needs.activeSelf, Is.True);
+            if (activeWave)
+            {
+                Assert.That(bootstrap.TryStartWave().Succeeded, Is.True);
+                bootstrap.AdvanceSimulation(5);
+                Assert.That(bootstrap.CurrentPhase, Is.EqualTo(GamePhase.WAVE_ACTIVE));
+                Assert.That(needs.activeSelf, Is.True);
+            }
         }
 
         private GameObject Window(string name)
