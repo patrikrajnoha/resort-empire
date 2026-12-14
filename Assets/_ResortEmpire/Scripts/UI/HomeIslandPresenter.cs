@@ -53,6 +53,7 @@ namespace ResortEmpire.UI
         private readonly Dictionary<BuildingId, BuildingIndicator> buildingIndicators = new();
         private WaveNeedsPresenter waveNeeds;
         private ResortIslandPresenter islandArt;
+        private bool buildingMarkersHidden;
 
         private enum MarkerStatus { Inactive, Normal, Full, Bottleneck, Recovering }
 
@@ -169,6 +170,7 @@ namespace ResortEmpire.UI
             BindHudHelp();
             gameplay.StateChanged += HandleStateChanged;
             gameplay.ResourcesChanged += HandleResourcesChanged;
+            gameplay.TransactionCommitted += HandleTransactionCommitted;
             gameplay.BuildingsChanged += HandleBuildingsChanged;
             gameplay.WorkerAssignmentChanged += HandleWorkerAssignmentChanged;
             gameplay.WaveResultReady += HandleWaveResultReady;
@@ -212,6 +214,7 @@ namespace ResortEmpire.UI
             hudHelpBindings.Clear();
             gameplay.StateChanged -= HandleStateChanged;
             gameplay.ResourcesChanged -= HandleResourcesChanged;
+            gameplay.TransactionCommitted -= HandleTransactionCommitted;
             gameplay.BuildingsChanged -= HandleBuildingsChanged;
             gameplay.WorkerAssignmentChanged -= HandleWorkerAssignmentChanged;
             gameplay.WaveResultReady -= HandleWaveResultReady;
@@ -232,6 +235,19 @@ namespace ResortEmpire.UI
             UpdateLiveButtonPulse();
         }
         private void HandleResourcesChanged(ResourceSnapshot resources) => Refresh();
+
+        private void HandleTransactionCommitted(ProgressionTransaction transaction)
+        {
+            if (ReduceIndicatorMotion || transaction.After.Coins >= transaction.Before.Coins
+                || !transaction.BuildingId.HasValue
+                || transaction.Kind is not (ProgressionTransactionKind.BuildingPurchased
+                    or ProgressionTransactionKind.BuildingUpgraded)) return;
+
+            var wallet = CoinsIconTarget;
+            var destination = islandArt?.CoinSpendTarget(transaction.BuildingId.Value);
+            if (wallet != null)
+                CoinSpendAnimation.Play(wallet.GetComponent<Image>(), wallet, destination);
+        }
         private void HandleBuildingsChanged(IReadOnlyList<BuildingStateSnapshot> buildings) => Refresh();
         private void HandleWorkerAssignmentChanged(WorkerAssignmentChange change)
         {
@@ -384,6 +400,15 @@ namespace ResortEmpire.UI
             }
         }
 
+        internal void SetBuildingMarkersHidden(bool hidden)
+        {
+            if (buildingMarkersHidden == hidden) return;
+            buildingMarkersHidden = hidden;
+            if (gameplay == null) return;
+            RefreshPlotMarkers(gameplay.CurrentPhase);
+            RefreshBuildingIndicators();
+        }
+
         private void RefreshPlotMarkers(GamePhase phase)
         {
             availableArea = null;
@@ -400,7 +425,7 @@ namespace ResortEmpire.UI
                             break;
                         }
                 }
-                plot.Button.gameObject.SetActive(show);
+                plot.Button.gameObject.SetActive(show && !buildingMarkersHidden);
                 if (show) availableArea ??= plot.Building;
             }
         }
@@ -548,7 +573,7 @@ namespace ResortEmpire.UI
             {
                 if (!buildingIndicators.TryGetValue(building.BuildingId, out var view)) continue;
                 var visible = building.IsOwned && !(islandArt != null && islandArt.IsUnderConstruction(building.BuildingId));
-                view.Button.gameObject.SetActive(visible);
+                view.Button.gameObject.SetActive(visible && !buildingMarkersHidden);
                 RefreshWorkerBadgeVisibility(view);
                 if (!visible)
                 {

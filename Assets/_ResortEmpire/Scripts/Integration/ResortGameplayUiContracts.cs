@@ -90,6 +90,7 @@ namespace ResortEmpire.Gameplay.Integration
         internal WaveForecast(WaveDefinition wave)
         {
             WaveId = wave.WaveId;
+            GuestCount = wave.VisualGuestCount;
             var services = new WaveForecastDemand[wave.Demand.Count];
             var total = 0;
             for (var i = 0; i < services.Length; i++)
@@ -102,6 +103,7 @@ namespace ResortEmpire.Gameplay.Integration
         }
 
         public int WaveId { get; }
+        public int GuestCount { get; }
         public int DemandTotal { get; }
         public IReadOnlyList<WaveForecastDemand> Demand => demand ?? Array.Empty<WaveForecastDemand>();
         public bool HasWave => WaveId > 0;

@@ -12,6 +12,7 @@ namespace ResortEmpire.UI
         private const float ProgressWidth = 640f;
 
         private readonly GameObject root;
+        private readonly HomeIslandPresenter home;
         private readonly TextMeshProUGUI description;
         private readonly RectTransform progress;
         private readonly TextMeshProUGUI status;
@@ -19,8 +20,10 @@ namespace ResortEmpire.UI
         private readonly TextMeshProUGUI claimLabel;
         private readonly Button cancel;
 
-        internal EnergyVideoOverlay(Canvas canvas, LearningUi ui, Action onClaim, Action onCancel)
+        internal EnergyVideoOverlay(Canvas canvas, LearningUi ui, HomeIslandPresenter home,
+            Action onClaim, Action onCancel)
         {
+            this.home = home;
             var overlay = Rect(canvas.transform, "Energy Video Overlay");
             root = overlay.gameObject;
             root.SetActive(false);
@@ -69,6 +72,7 @@ namespace ResortEmpire.UI
             claimLabel.text = "Claim +" + reward + " Energy";
             Refresh(duration, duration, null);
             root.SetActive(true);
+            if (home != null) home.SetBuildingMarkersHidden(true);
             cancel.Select();
         }
 
@@ -82,7 +86,16 @@ namespace ResortEmpire.UI
             if (status.text != text) status.text = text;
         }
 
-        internal void Hide() => root.SetActive(false);
-        internal void Destroy() => UnityEngine.Object.Destroy(root);
+        internal void Hide()
+        {
+            if (root != null) root.SetActive(false);
+            if (home != null) home.SetBuildingMarkersHidden(false);
+        }
+
+        internal void Destroy()
+        {
+            Hide();
+            UnityEngine.Object.Destroy(root);
+        }
     }
 }
