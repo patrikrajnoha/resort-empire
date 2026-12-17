@@ -1,0 +1,16 @@
+{
+    "name": "ResortEmpire.Gameplay.Vip",
+    "rootNamespace": "ResortEmpire.Gameplay.Vip",
+    "references": [
+        "ResortEmpire.Gameplay"
+    ],
+    "includePlatforms": [],
+    "excludePlatforms": [],
+    "allowUnsafeCode": false,
+    "overrideReferences": false,
+    "precompiledReferences": [],
+    "autoReferenced": true,
+    "defineConstraints": [],
+    "versionDefines": [],
+    "noEngineReferences": true
+}

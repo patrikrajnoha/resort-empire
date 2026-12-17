@@ -1,0 +1,233 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 65f9b2263fc243c4a25038f2d0dbe1c3, type: 3}
+  m_Name: PlaceholderVipGuests
+  m_EditorClassIdentifier: ResortEmpire.Gameplay.Integration::ResortEmpire.Gameplay.Integration.ResortVipConfig
+  content:
+    IsPlaceholderContent: 1
+    Guests:
+    - Type: 1
+      Id: 'vip.travel_blogger'
+      DisplayName: 'Travel Blogger'
+      Description: '[PLACEHOLDER] Writes about hidden island gems.'
+      Promise: '[PLACEHOLDER] A glowing review brings new guests.'
+      Difficulty: 1
+      ArrivalNoticeSeconds: 30
+      VisitDurationSeconds: 180
+      Requests:
+      - Id: sunset_cocktail
+        Title: 'Sunset Cocktail'
+        Description: '[PLACEHOLDER] A signature drink at golden hour.'
+        Kind: 1
+        Venue: 3
+        RequiredStaff: 03000000
+        MaterialsRequired: 0
+        RequiredDecor: []
+        ProcessingSeconds: 20
+        SatisfactionWeight: 1
+        UnpreparedQualityCap: 0.6
+      - Id: local_dinner
+        Title: 'Local Dinner'
+        Description: '[PLACEHOLDER] A dinner of local dishes.'
+        Kind: 1
+        Venue: 2
+        RequiredStaff: 02000000
+        MaterialsRequired: 1
+        RequiredDecor: []
+        ProcessingSeconds: 25
+        SatisfactionWeight: 1
+        UnpreparedQualityCap: 0.6
+      - Id: ocean_view_stay
+        Title: 'Ocean View Stay'
+        Description: '[PLACEHOLDER] A bungalow with a view to film.'
+        Kind: 1
+        Venue: 5
+        RequiredStaff: 05000000
+        MaterialsRequired: 0
+        RequiredDecor: []
+        ProcessingSeconds: 20
+        SatisfactionWeight: 1
+        UnpreparedQualityCap: 0.6
+      - Id: spa_story
+        Title: 'Spa Story'
+        Description: '[PLACEHOLDER] A relaxing spa session for the blog.'
+        Kind: 2
+        Venue: 6
+        RequiredStaff: []
+        MaterialsRequired: 1
+        RequiredDecor:
+        - spa_flower_arch
+        ProcessingSeconds: 25
+        SatisfactionWeight: 0.5
+        UnpreparedQualityCap: 0.6
+    - Type: 2
+      Id: 'vip.wedding_couple'
+      DisplayName: 'Wedding Couple'
+      Description: '[PLACEHOLDER] Celebrating their wedding on the island.'
+      Promise: '[PLACEHOLDER] A perfect day earns lasting fame.'
+      Difficulty: 3
+      ArrivalNoticeSeconds: 45
+      VisitDurationSeconds: 240
+      Requests:
+      - Id: wedding_dinner
+        Title: 'Wedding Dinner'
+        Description: '[PLACEHOLDER] A dinner for the newlyweds.'
+        Kind: 1
+        Venue: 2
+        RequiredStaff: 0200000006000000
+        MaterialsRequired: 2
+        RequiredDecor:
+        - wedding_arch
+        ProcessingSeconds: 30
+        SatisfactionWeight: 1
+        UnpreparedQualityCap: 0.5
+      - Id: honeymoon_suite
+        Title: 'Honeymoon Suite'
+        Description: '[PLACEHOLDER] A decorated bungalow for two.'
+        Kind: 1
+        Venue: 5
+        RequiredStaff: 0500000006000000
+        MaterialsRequired: 1
+        RequiredDecor: []
+        ProcessingSeconds: 25
+        SatisfactionWeight: 1
+        UnpreparedQualityCap: 0.5
+      - Id: couples_massage
+        Title: 'Couples Massage'
+        Description: '[PLACEHOLDER] A massage for two at the spa.'
+        Kind: 1
+        Venue: 6
+        RequiredStaff: []
+        MaterialsRequired: 1
+        RequiredDecor: []
+        ProcessingSeconds: 30
+        SatisfactionWeight: 1
+        UnpreparedQualityCap: 0.5
+      - Id: champagne_pool
+        Title: 'Champagne by the Pool'
+        Description: '[PLACEHOLDER] Champagne served poolside.'
+        Kind: 2
+        Venue: 4
+        RequiredStaff: 04000000
+        MaterialsRequired: 1
+        RequiredDecor: []
+        ProcessingSeconds: 20
+        SatisfactionWeight: 0.5
+        UnpreparedQualityCap: 0.5
+    - Type: 3
+      Id: 'vip.investor'
+      DisplayName: 'Investor'
+      Description: '[PLACEHOLDER] Deciding whether to back the resort.'
+      Promise: '[PLACEHOLDER] Impress them for a big payout.'
+      Difficulty: 2
+      ArrivalNoticeSeconds: 30
+      VisitDurationSeconds: 200
+      Requests:
+      - Id: priority_check_in
+        Title: 'Priority Check-in'
+        Description: '[PLACEHOLDER] Check in without any waiting.'
+        Kind: 1
+        Venue: 1
+        RequiredStaff: 01000000
+        MaterialsRequired: 0
+        RequiredDecor: []
+        ProcessingSeconds: 15
+        SatisfactionWeight: 1
+        UnpreparedQualityCap: 0.6
+      - Id: business_lunch
+        Title: 'Business Lunch'
+        Description: '[PLACEHOLDER] A quiet lunch to talk numbers.'
+        Kind: 1
+        Venue: 2
+        RequiredStaff: 02000000
+        MaterialsRequired: 1
+        RequiredDecor: []
+        ProcessingSeconds: 25
+        SatisfactionWeight: 1
+        UnpreparedQualityCap: 0.6
+      - Id: boat_tour
+        Title: 'Boat Tour'
+        Description: '[PLACEHOLDER] A private tour around the island.'
+        Kind: 1
+        Venue: 3
+        RequiredStaff: 07000000
+        MaterialsRequired: 1
+        RequiredDecor: []
+        ProcessingSeconds: 30
+        SatisfactionWeight: 1
+        UnpreparedQualityCap: 0.6
+      - Id: pool_lounge
+        Title: 'Pool Lounge'
+        Description: '[PLACEHOLDER] A private lounger by the pool.'
+        Kind: 2
+        Venue: 4
+        RequiredStaff: 04000000
+        MaterialsRequired: 0
+        RequiredDecor:
+        - pool_cabana
+        ProcessingSeconds: 20
+        SatisfactionWeight: 0.5
+        UnpreparedQualityCap: 0.6
+    - Type: 4
+      Id: 'vip.influencer'
+      DisplayName: 'Influencer'
+      Description: '[PLACEHOLDER] Sharing every moment with millions.'
+      Promise: '[PLACEHOLDER] Viral posts boost your reputation.'
+      Difficulty: 2
+      ArrivalNoticeSeconds: 30
+      VisitDurationSeconds: 200
+      Requests:
+      - Id: pool_shoot
+        Title: 'Pool Photo Shoot'
+        Description: '[PLACEHOLDER] A photo shoot at the pool.'
+        Kind: 1
+        Venue: 4
+        RequiredStaff: 04000000
+        MaterialsRequired: 0
+        RequiredDecor:
+        - pool_floaties
+        ProcessingSeconds: 20
+        SatisfactionWeight: 1
+        UnpreparedQualityCap: 0.6
+      - Id: spa_reel
+        Title: 'Spa Reel'
+        Description: '[PLACEHOLDER] A spa treatment filmed for a reel.'
+        Kind: 1
+        Venue: 6
+        RequiredStaff: []
+        MaterialsRequired: 2
+        RequiredDecor: []
+        ProcessingSeconds: 30
+        SatisfactionWeight: 1
+        UnpreparedQualityCap: 0.6
+      - Id: signature_drink
+        Title: 'Signature Drink'
+        Description: '[PLACEHOLDER] A colourful drink for the camera.'
+        Kind: 1
+        Venue: 3
+        RequiredStaff: 03000000
+        MaterialsRequired: 1
+        RequiredDecor: []
+        ProcessingSeconds: 20
+        SatisfactionWeight: 1
+        UnpreparedQualityCap: 0.6
+      - Id: captains_cruise
+        Title: 'Captain''s Cruise'
+        Description: '[PLACEHOLDER] A sunset cruise with the Captain.'
+        Kind: 2
+        Venue: 3
+        RequiredStaff: 07000000
+        MaterialsRequired: 1
+        RequiredDecor: []
+        ProcessingSeconds: 25
+        SatisfactionWeight: 0.5
+        UnpreparedQualityCap: 0.6
