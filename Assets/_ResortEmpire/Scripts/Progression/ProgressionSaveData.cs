@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using ResortEmpire.Gameplay.Vip;
 using ResortEmpire.Gameplay.Waves;
 
 namespace ResortEmpire.Gameplay.Progression
@@ -26,6 +27,8 @@ namespace ResortEmpire.Gameplay.Progression
         public bool TutorialWorkerPracticed;
         public bool TutorialUpgradeConsumed;
         public IslandTutorialTip SeenIslandTutorialTips;
+        /// <summary>Optional VIP visit lifecycle. Older saves load it as a fresh, empty VIP state.</summary>
+        public VipVisitSaveData Vip;
 
         public ProgressionSaveData Copy()
         {
@@ -35,6 +38,7 @@ namespace ResortEmpire.Gameplay.Progression
             copy.ClaimedRewardIds = new List<string>(ClaimedRewardIds);
             copy.Result = Result?.Copy();
             copy.ActiveWave = ActiveWave?.Copy();
+            copy.Vip = Vip?.Copy();
             return copy;
         }
     }

@@ -15,7 +15,7 @@ namespace ResortEmpire.Gameplay.Integration
     /// Without an injected dependency source it remains safely unconfigured.
     /// </summary>
     [DisallowMultipleComponent]
-    public sealed class ResortGameplayBootstrap : MonoBehaviour, IResortGameplayUiFacade, ISuddenRushUiFacade
+    public sealed partial class ResortGameplayBootstrap : MonoBehaviour, IResortGameplayUiFacade, ISuddenRushUiFacade
     {
         private const double ActiveWaveAutosaveInterval = 10d;
         private const double ActiveWaveAutosaveRetryInterval = 1d;
@@ -215,6 +215,7 @@ namespace ResortEmpire.Gameplay.Integration
                 return;
             }
 
+            ReadVipDependencies(dependencySourceBehaviour as IResortVipDependencySource);
             var productionSource = dependencySourceBehaviour as IResortProgressionDependencySource;
             if (productionSource != null)
             {
@@ -250,6 +251,7 @@ namespace ResortEmpire.Gameplay.Integration
                     progression.AdvanceEnergyVideo(Time.unscaledDeltaTime);
                 return;
             }
+            AdvanceVipVisit(Time.deltaTime);
             RunPeriodicAutosave();
             AdvanceFrame(Time.deltaTime);
         }
@@ -400,7 +402,7 @@ namespace ResortEmpire.Gameplay.Integration
             if (!ClaimRuntimeOwnership() || IsConfigured) return false;
             try
             {
-                var next = new ResortProgressionRuntime(config, persistence);
+                var next = new ResortProgressionRuntime(config, persistence, vipContent, vipRules);
                 BindProgression(config, persistence, next);
                 return true;
             }
@@ -443,6 +445,8 @@ namespace ResortEmpire.Gameplay.Integration
             progression.BuildingsChanged += HandleBuildingsChanged;
             progression.WaveResultReady += HandleWaveResultReady;
             progression.WorkerAssignmentChanged += HandleWorkerAssignmentChanged;
+            progression.VipVisitChanged += HandleVipVisitChanged;
+            progression.VipVisitCompleted += HandleVipVisitCompleted;
             var debugSession = false;
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
             debugSession = IsDebugSession;
@@ -657,7 +661,7 @@ namespace ResortEmpire.Gameplay.Integration
             var config = progressionConfig;
             var preset = ResortProgressionRuntime.CreateDebugWavePreset(config, wave);
             var persistence = new DebugSessionPersistence(preset);
-            var next = new ResortProgressionRuntime(config, persistence);
+            var next = new ResortProgressionRuntime(config, persistence, vipContent, vipRules);
             DisposeRuntimeSubscriptions();
             BindProgression(config, persistence, next);
             debugPresetWave = wave;
@@ -817,6 +821,8 @@ namespace ResortEmpire.Gameplay.Integration
                 progression.WaveResultReady -= HandleWaveResultReady;
                 progression.TransactionCommitted -= HandleTransactionCommitted;
                 progression.WorkerAssignmentChanged -= HandleWorkerAssignmentChanged;
+                progression.VipVisitChanged -= HandleVipVisitChanged;
+                progression.VipVisitCompleted -= HandleVipVisitCompleted;
                 progression.Dispose();
                 progression = null;
             }

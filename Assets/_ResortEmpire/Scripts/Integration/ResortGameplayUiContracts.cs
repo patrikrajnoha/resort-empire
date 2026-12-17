@@ -26,6 +26,13 @@ namespace ResortEmpire.Gameplay.Integration
         IProgressionPersistence CreatePersistence();
     }
 
+    /// <summary>Optional VIP content. Without it, VIP visits are disabled and any saved VIP state is kept unchanged.</summary>
+    public interface IResortVipDependencySource
+    {
+        /// <summary>Null when no VIP configuration is assigned.</summary>
+        ResortVipConfig VipConfiguration { get; }
+    }
+
     /// <summary>Supplies scripted waves without making the UI own wave data.</summary>
     public interface IWaveDefinitionProvider
     {

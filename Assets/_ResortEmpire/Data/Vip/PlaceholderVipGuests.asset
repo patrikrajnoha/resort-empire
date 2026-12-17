@@ -231,3 +231,9 @@ MonoBehaviour:
         ProcessingSeconds: 25
         SatisfactionWeight: 0.5
         UnpreparedQualityCap: 0.6
+  visitRules:
+    FirstOfferAfterWave: 3
+    WavesBetweenVisits: 1
+    PostponeWaves: 1
+    OfferExpiresAfterWaves: 2
+    GuestOrder: 01000000020000000300000004000000
