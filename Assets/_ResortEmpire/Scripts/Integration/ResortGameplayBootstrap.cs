@@ -604,6 +604,8 @@ namespace ResortEmpire.Gameplay.Integration
 
         public ResortGameplayCommandResult TryClaimWaveReward(string rewardId) =>
             ProgressionCommand(() => progression.TryClaimWaveReward(rewardId));
+        public ResortGameplayCommandResult TryClaimVipReward(string profileId, Guid visitId, bool succeeded) =>
+            ProgressionCommand(() => progression.TryClaimVipReward(profileId, visitId, succeeded));
         public ResortGameplayCommandResult TryContinueAfterResults() => ProgressionCommand(() => progression.TryContinueAfterResults());
         public BuildingStateSnapshot? PendingUpgradeOffer => progression?.PendingUpgradeOffer;
         public ResortGameplayCommandResult TryAcceptUpgradeOffer() => ProgressionCommand(() => progression.TryAcceptUpgradeOffer());

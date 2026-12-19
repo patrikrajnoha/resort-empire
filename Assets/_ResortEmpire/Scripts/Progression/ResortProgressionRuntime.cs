@@ -215,6 +215,24 @@ namespace ResortEmpire.Gameplay.Progression
             return true;
         });
 
+        /// <summary>Claims the configured award for a confirmed VIP outcome using its persistent visit ID.</summary>
+        public bool TryClaimVipReward(string profileId, Guid visitId, bool succeeded) => Execute(() =>
+        {
+            if (profileId != ProfileId || visitId == Guid.Empty || !succeeded)
+                return Reject("A successful VIP visit on this profile is required.");
+            if (config.SuccessfulVipReputationReward == 0) return Reject("No VIP Reputation reward is configured.");
+            if (State.CurrentState != GamePhase.AWAITING_WAVE && State.CurrentState != GamePhase.UPGRADE)
+                return Reject("Claim VIP rewards between waves.");
+
+            var before = Resources;
+            var next = CaptureCheckpoint();
+            if (!WaveRewardService.TryPrepareReward(next, VipRewardPrefix(profileId) + visitId.ToString("N"),
+                before, 0, 0, 0, config.SuccessfulVipReputationReward, out var error)) return Reject(error);
+            if (!Commit(next)) return false;
+            PublishTransaction(ProgressionTransactionKind.VipRewardClaimed, 0, null, before);
+            return true;
+        });
+
         private void PrepareUpgradeOffer(ProgressionSaveData next)
         {
             if (next.ClaimedWaves < 2) return;
@@ -763,6 +781,7 @@ namespace ResortEmpire.Gameplay.Progression
         private static WorkerAssignmentSnapshot[] ReadWorkers(ProgressionSaveData state) =>
             Array.ConvertAll(state.Workers, w => new WorkerAssignmentSnapshot(w.WorkerId, w.BuildingId));
         internal static string RewardId(string profileId, int waveId) => profileId + ":wave:" + waveId;
+        private static string VipRewardPrefix(string profileId) => profileId + ":vip:";
         private static bool ValidId(BuildingId id) => (int)id >= 0 && (int)id < 5;
         private static bool IsCheckpointPhase(GamePhase phase) => phase == GamePhase.AWAITING_WAVE || phase == GamePhase.WAVE_COMPLETE || phase == GamePhase.UPGRADE;
 
@@ -793,9 +812,7 @@ namespace ResortEmpire.Gameplay.Progression
                     && data.ActiveWave.WaveId == data.ClaimedWaves + 1
                     && data.ActiveWave.WaveId <= config.BaseDemand.Length, "Active wave does not match saved progress.");
             Check(data.Buildings != null && data.Buildings.Length == 5 && data.Workers != null, "Missing buildings or Workers.");
-            Check(data.ClaimedRewardIds != null && data.ClaimedRewardIds.Count == data.ClaimedWaves, "Invalid reward ledger.");
-            for (var i = 0; i < data.ClaimedWaves; i++)
-                Check(data.ClaimedRewardIds[i] == RewardId(data.ProfileId, i + 1), "Reward ledger does not match progression.");
+            ValidateRewardLedger(data);
             var completed = data.ClaimedWaves + (data.Result != null && !data.Result.Claimed ? 1 : 0);
             Check(data.PendingFirstWaveCoinAdvance >= 0 && (data.PendingFirstWaveCoinAdvance == 0
                 || completed >= 1 && completed < WaveRewardCalculator.CoinAdvanceRepaymentWave),
@@ -847,6 +864,28 @@ namespace ResortEmpire.Gameplay.Progression
                 }
                 Check(served == r.ServedUnits, "Result totals disagree.");
             }
+        }
+
+        private static void ValidateRewardLedger(ProgressionSaveData data)
+        {
+            Check(data.ClaimedRewardIds != null, "Missing reward ledger.");
+            var wave = 0;
+            var visits = new HashSet<Guid>();
+            var vipPrefix = VipRewardPrefix(data.ProfileId);
+            foreach (var id in data.ClaimedRewardIds)
+            {
+                if (id?.StartsWith(vipPrefix, StringComparison.Ordinal) == true)
+                {
+                    Check(Guid.TryParseExact(id.Substring(vipPrefix.Length), "N", out var visit) && visit != Guid.Empty
+                        && id == vipPrefix + visit.ToString("N") && visits.Add(visit), "Invalid or duplicate VIP reward ID.");
+                }
+                else
+                {
+                    wave++;
+                    Check(id == RewardId(data.ProfileId, wave), "Reward ledger does not match progression.");
+                }
+            }
+            Check(wave == data.ClaimedWaves, "Reward ledger does not match progression.");
         }
 
         private static void Check(bool condition, string message)
