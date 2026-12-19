@@ -167,6 +167,16 @@ namespace ResortEmpire.Gameplay.Progression
             Publish(ResourcesChanged, next);
             return true;
         });
+
+        public bool TryDebugAddReputation(int amount) => Execute(() =>
+        {
+            if (State.CurrentState != GamePhase.AWAITING_WAVE) return Reject("Grant test Reputation between waves.");
+            if (amount <= 0) return Reject("Enter a positive integer amount.");
+            if (amount > int.MaxValue - Resources.Reputation) return Reject("Reputation limit exceeded.");
+            var next = CaptureCheckpoint();
+            next.Reputation += amount;
+            return Commit(next);
+        });
 #endif
 
         public WaveDefinition GetNextWave() => GetNextWave(true);

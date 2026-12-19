@@ -627,11 +627,18 @@ namespace ResortEmpire.Gameplay.Integration
         public int DebugSimulationSpeed => debugSimulationSpeed;
         internal bool DebugWaveFinishQueued => debugCompleteOnResume;
         internal bool DebugPresetWouldReplace(int wave) =>
-            IsDebugSession && (debugPresetWave != wave || CompletedWaves != wave - 1);
+            progressionPersistence is DebugSessionPersistence session
+                && (session.ReputationConfig != null || debugPresetWave != wave || CompletedWaves != wave - 1);
         public bool DebugTutorialEnabled { get; internal set; } = true;
 
         public ResortGameplayCommandResult TryDebugAddResources(int coins, int energy) =>
             ProgressionCommand(() => progression.TryDebugAddResources(coins, energy));
+
+        internal ResortGameplayCommandResult TryDebugAddReputation(int amount) =>
+            IsDebugSession ? ProgressionCommand(() => progression.TryDebugAddReputation(amount)) : DebugSessionRequired();
+
+        private static ResortGameplayCommandResult DebugSessionRequired() =>
+            ResortGameplayCommandResult.Rejected("Select a wave to start an isolated QA session.");
 
         internal ResortGameplayCommandResult TryDebugSetBuildingLevel(BuildingId? building, int level) =>
             ProgressionCommand(() => progression.TryDebugSetBuildingLevel(building, level));
@@ -640,24 +647,40 @@ namespace ResortEmpire.Gameplay.Integration
         internal ResortGameplayCommandResult TryDebugResetWorkers() =>
             ProgressionCommand(() => progression.TryDebugResetWorkers());
 
-        internal ResortGameplayCommandResult TryDebugSelectWave(int wave, bool reset = false)
+        internal ResortGameplayCommandResult TryDebugSelectWave(int wave, bool reset = false, int? reputationThreshold = null)
         {
             if (!IsConfigured || progression == null)
                 return ResortGameplayCommandResult.Unavailable("No active gameplay session.");
             if (wave < 1 || wave > TotalWaves)
                 return ResortGameplayCommandResult.Rejected($"Wave must be between 1 and {TotalWaves}.");
+            if (reputationThreshold <= 0)
+                return ResortGameplayCommandResult.Rejected("Enter a positive integer threshold.");
             if (CurrentPhase != GamePhase.AWAITING_WAVE || applicationSuspended
                 || GameSessionNavigator.IsTransitioning || DebugModalState.SaveSlotsOpen)
                 return ResortGameplayCommandResult.Rejected("Select a wave while awaiting the next wave. Close Save Manager first.");
             if (!IsDebugSession && progression.HasUnsavedProgress)
                 return ResortGameplayCommandResult.Rejected("Save the current resort before starting a QA session.");
-            if (!reset && IsDebugSession && !DebugPresetWouldReplace(wave))
+            if (!reset && !reputationThreshold.HasValue && IsDebugSession && !DebugPresetWouldReplace(wave))
                 return ResortGameplayCommandResult.Success($"QA Wave {wave} is already selected.");
 
             var config = progressionConfig;
-            var preset = ResortProgressionRuntime.CreateDebugWavePreset(config, wave);
-            var persistence = new DebugSessionPersistence(preset);
-            var next = new ResortProgressionRuntime(config, persistence);
+            ProgressionConfig reputationConfig = null;
+            if (reputationThreshold.HasValue)
+            {
+                reputationConfig = config.Copy();
+                reputationConfig.InitialReputation = 0;
+                reputationConfig.ReputationMilestones = new[]
+                {
+                    new ReputationMilestone { Id = "qa_pool", Label = "QA Pool", Threshold = reputationThreshold.Value }
+                };
+                reputationConfig.BuildingReputationGates = new string[config.UnlockWaves.Length];
+                reputationConfig.BuildingReputationGates[(int)BuildingId.Pool] = "qa_pool";
+                reputationConfig.UpgradeReputationGates = null;
+            }
+            var effectiveConfig = reputationConfig ?? config;
+            var preset = ResortProgressionRuntime.CreateDebugWavePreset(effectiveConfig, wave);
+            var persistence = new DebugSessionPersistence(preset, reputationConfig);
+            var next = new ResortProgressionRuntime(effectiveConfig, persistence);
             DisposeRuntimeSubscriptions();
             BindProgression(config, persistence, next);
             debugPresetWave = wave;
@@ -665,6 +688,40 @@ namespace ResortEmpire.Gameplay.Integration
             Notify(BuildingsChanged, Buildings);
             return ResortGameplayCommandResult.Success(
                 $"QA Wave {wave} is ready. This temporary resort starts with the default buildings, Workers and balances. Skipped rewards were not paid.");
+        }
+
+        internal ResortGameplayCommandResult TryDebugReloadReputation()
+        {
+            if (!(progressionPersistence is DebugSessionPersistence session)) return DebugSessionRequired();
+            if (CurrentPhase != GamePhase.AWAITING_WAVE || progression.HasUnsavedProgress
+                || GameSessionNavigator.IsTransitioning || DebugModalState.SaveSlotsOpen)
+                return ResortGameplayCommandResult.Rejected("Save QA progress and close Save Manager before reloading between waves.");
+
+            var path = Path.Combine(Application.temporaryCachePath, $"resort-qa-reputation-{Guid.NewGuid():N}.json");
+            try
+            {
+                var disk = new JsonFileProgressionPersistence(path);
+                disk.Save(session.Load());
+                var restored = new DebugSessionPersistence(disk.Load(), session.ReputationConfig);
+                var next = new ResortProgressionRuntime(session.ReputationConfig ?? progressionConfig, restored);
+                var wave = debugPresetWave;
+                DisposeRuntimeSubscriptions();
+                BindProgression(progressionConfig, restored, next);
+                debugPresetWave = wave;
+                Notify(ResourcesChanged, Resources);
+                Notify(BuildingsChanged, Buildings);
+                return ResortGameplayCommandResult.Success($"Restored QA checkpoint from disk. Reputation: {Resources.Reputation}.");
+            }
+            catch (Exception exception) when (IsConfigurationFailure(exception))
+            {
+                return ResortGameplayCommandResult.Unavailable("Could not reload the QA checkpoint: " + exception.Message);
+            }
+            finally
+            {
+                try { File.Delete(path); }
+                catch (IOException) { }
+                catch (UnauthorizedAccessException) { }
+            }
         }
 
         internal ResortGameplayCommandResult TryDebugStartNextWave()
@@ -685,7 +742,12 @@ namespace ResortEmpire.Gameplay.Integration
         {
             private ProgressionSaveData checkpoint;
 
-            public DebugSessionPersistence(ProgressionSaveData preset) => Save(preset);
+            public DebugSessionPersistence(ProgressionSaveData preset, ProgressionConfig reputationConfig = null)
+            {
+                ReputationConfig = reputationConfig;
+                Save(preset);
+            }
+            public ProgressionConfig ReputationConfig { get; }
             public ProgressionSaveData Load() => checkpoint.Copy();
             public void Save(ProgressionSaveData data) => checkpoint = data.Copy();
         }
