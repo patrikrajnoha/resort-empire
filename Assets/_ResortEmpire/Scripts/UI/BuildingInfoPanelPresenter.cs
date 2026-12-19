@@ -237,17 +237,21 @@ namespace ResortEmpire.UI
             upgradeCostText.text = isFree ? "FREE" : hasNext ? ResortUiText.Number(cost) : string.Empty;
             coinIcon.enabled = !isFree;
             upgradePrice.SetActive(hasNext);
-            var available = !IsInspectingLiveWave && hasNext && missingCoins == 0 && !upgradePending && unlockAt <= 0f;
-            upgradeButtonLabel.text = !hasNext ? "Fully upgraded" : missingCoins > 0 && !IsInspectingLiveWave
-                ? "Not enough coins" : "Upgrade to Lv " + (state.Level + 1);
+            var available = !IsInspectingLiveWave && state.IsUpgradeEligible && missingCoins == 0 && !upgradePending && unlockAt <= 0f;
+            if (!hasNext) upgradeButtonLabel.text = "Fully upgraded";
+            else if (!state.IsUpgradeEligible) upgradeButtonLabel.text = "Reputation locked";
+            else if (missingCoins > 0 && !IsInspectingLiveWave) upgradeButtonLabel.text = "Not enough coins";
+            else upgradeButtonLabel.text = "Upgrade to Lv " + (state.Level + 1);
             upgradeButtonLabel.rectTransform.anchoredPosition = hasNext ? upgradeLabelPosition : new Vector2(0f, upgradeLabelPosition.y);
             upgradeButtonLabel.color = available ? EnabledLabel : DisabledLabel;
             upgradeCostText.color = missingCoins > 0 && !IsInspectingLiveWave
                 ? MissingCoinsLabel : available ? EnabledLabel : DisabledLabel;
             upgradeButton.interactable = available;
             workerButton.interactable = IsInspectingLiveWave || gameplay.CurrentPhase == GamePhase.AWAITING_WAVE;
-            messageText.text = IsInspectingLiveWave && hasNext ? "Upgrades available between waves" : feedback ?? (missingCoins > 0
-                ? "Need " + ResortUiText.Number(missingCoins) + " more coins" : string.Empty);
+            if (IsInspectingLiveWave && hasNext) messageText.text = "Upgrades available between waves";
+            else if (hasNext && !state.IsUpgradeEligible)
+                messageText.text = "Requires " + ResortUiText.Number(state.UpgradeReputationRequired) + " Reputation";
+            else messageText.text = feedback ?? (missingCoins > 0 ? "Need " + ResortUiText.Number(missingCoins) + " more coins" : string.Empty);
         }
 
         private void Upgrade()
