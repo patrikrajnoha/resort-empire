@@ -93,6 +93,9 @@ namespace ResortEmpire.Gameplay.Integration
         public IReadOnlyList<WorkerAssignmentSnapshot> CurrentWorkerAssignments =>
             workerManager == null ? EmptyWorkerAssignments : workerManager.Assignments;
         public ResourceSnapshot Resources => progression == null ? default : progression.Resources;
+        public ReputationMilestone? NextReputationMilestone => progression?.NextReputationMilestone;
+        public bool HasReachedReputationMilestone(string milestoneId) =>
+            progression?.HasReachedReputationMilestone(milestoneId) == true;
         public IReadOnlyList<BuildingStateSnapshot> Buildings => progression == null
             ? Array.Empty<BuildingStateSnapshot>() : progression.Buildings.States;
         public WaveResult CurrentWaveResult => progression?.CurrentWaveResult;

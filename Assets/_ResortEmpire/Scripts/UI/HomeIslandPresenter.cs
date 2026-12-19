@@ -287,7 +287,11 @@ namespace ResortEmpire.UI
             var resources = gameplay.Resources;
             SetText(coinsText, ResortUiText.Number(resources.Coins));
             SetText(energyText, ResortUiText.Number(resources.Energy));
-            SetText(resortValueText, "Resort Value: " + ResortUiText.Number(resources.ResortValue));
+            var reputation = ResortUiText.Number(resources.Reputation);
+            var milestone = gameplay.NextReputationMilestone;
+            if (milestone.HasValue) reputation += " / " + ResortUiText.Number(milestone.Value.Threshold);
+            SetText(resortValueText, "Resort Value: " + ResortUiText.Number(resources.ResortValue)
+                + "\n<size=85%>Reputation: " + reputation + "</size>");
 
             var phase = gameplay.CurrentPhase;
             var forecast = gameplay.NextWaveForecast;
@@ -308,9 +312,18 @@ namespace ResortEmpire.UI
         {
             BindHudHelp(coinsText?.transform.parent as RectTransform, () => "Coins pay for building upgrades and new areas.");
             BindHudHelp(energyText?.transform.parent as RectTransform, () => "Spend Energy to briefly speed up one building during a wave.");
-            BindHudHelp(resortValueText?.transform.parent as RectTransform, () => "Resort Value measures your progress. It grows when you claim wave rewards.");
+            BindHudHelp(resortValueText?.transform.parent as RectTransform, ExplainProgression);
             BindHudHelp(TabletTarget, ExplainWaveStatus, () => navigation != null && navigation.ToggleWaveTablet(TabletTarget));
             BindHudHelp(vipEntry?.transform as RectTransform, () => "VIP visits are planned for a later version.");
+        }
+
+        private string ExplainProgression()
+        {
+            const string explanation = "Resort Value measures resort progress. Reputation unlocks content eligibility.";
+            var milestone = gameplay.NextReputationMilestone;
+            if (!milestone.HasValue) return explanation;
+            var label = string.IsNullOrWhiteSpace(milestone.Value.Label) ? milestone.Value.Id : milestone.Value.Label;
+            return explanation + "\nNext milestone: " + label + " at " + ResortUiText.Number(milestone.Value.Threshold) + " Reputation.";
         }
 
         private void BindHudHelp(RectTransform target, Func<string> explanation, Func<bool> openWindow = null)

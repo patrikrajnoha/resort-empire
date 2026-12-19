@@ -80,6 +80,20 @@ namespace ResortEmpire.Gameplay.Progression
         public WaveManager Waves { get; }
         public BuildingManager Buildings { get; }
         public ResourceSnapshot Resources => resources.Resources;
+        public ReputationMilestone? NextReputationMilestone
+        {
+            get
+            {
+                if (config.ReputationMilestones != null)
+                    foreach (var milestone in config.ReputationMilestones)
+                        if (milestone.Threshold > Resources.Reputation) return milestone;
+                return null;
+            }
+        }
+
+        public bool HasReachedReputationMilestone(string milestoneId) =>
+            config.FindMilestone(milestoneId) is ReputationMilestone milestone && Resources.Reputation >= milestone.Threshold;
+
         public WaveResult CurrentWaveResult => rewards.CurrentResult;
         public BuildingStateSnapshot? PendingUpgradeOffer
         {

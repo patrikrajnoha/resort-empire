@@ -1011,7 +1011,8 @@ namespace ResortEmpire.Gameplay.Tests
             Assert.That(game.Resources, Is.EqualTo(expected));
             Assert.That(SceneComponent<TextMeshProUGUI>("CoinsText").text, Is.EqualTo(expected.Coins.ToString()));
             Assert.That(SceneComponent<TextMeshProUGUI>("EnergyText").text, Is.EqualTo(expected.Energy.ToString()));
-            Assert.That(SceneComponent<TextMeshProUGUI>("ResortValueText").text, Is.EqualTo("Resort Value: " + expected.ResortValue));
+            Assert.That(SceneComponent<TextMeshProUGUI>("ResortValueText").text,
+                Does.StartWith("Resort Value: " + expected.ResortValue + "\n").And.Contain("Reputation: " + expected.Reputation));
             var save = SaveSlotStorage.CreateActivePersistence(root).Load();
             Assert.That(save.ClaimedRewardIds, Is.EqualTo(new[] { result.RewardId }));
             Assert.That(new ResourceSnapshot(save.Coins, save.Energy, save.ResortValue), Is.EqualTo(expected));
@@ -1167,7 +1168,7 @@ namespace ResortEmpire.Gameplay.Tests
             {
                 ("CoinsText", "Coins pay for building upgrades and new areas."),
                 ("EnergyText", "Spend Energy to briefly speed up one building during a wave."),
-                ("ResortValueText", "Resort Value measures your progress. It grows when you claim wave rewards.")
+                ("ResortValueText", "Resort Value measures resort progress. Reputation unlocks content eligibility.")
             })
             {
                 var button = SceneComponent<TextMeshProUGUI>(resourceLabel).GetComponentInParent<Button>();
