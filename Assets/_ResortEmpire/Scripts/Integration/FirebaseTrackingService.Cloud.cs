@@ -245,7 +245,7 @@ namespace ResortEmpire.Gameplay.Integration
 
             var file = SaveSlotStorage.GetSlotPath(Path.GetDirectoryName(path), state.RestoreSlot);
             string payload;
-            try { payload = File.ReadAllText(file, Encoding.UTF8); }
+            try { payload = AtomicCheckpointFile.ReadText(file); }
             catch (FileNotFoundException) { payload = null; }
             catch (DirectoryNotFoundException) { payload = null; }
             FinishRestoreIntent(payload != null && CloudPayloadChecksum(payload) == state.RestoreHash);
@@ -324,11 +324,14 @@ namespace ResortEmpire.Gameplay.Integration
                     throw new InvalidOperationException("Active gameplay contains unsaved progress.");
                 var existed = File.Exists(slotPath);
                 if (active && !existed) throw new InvalidOperationException("The running gameplay save is missing; restore cancelled.");
+                if (!existed && SaveSlotStorage.GetSnapshotPath(root, slot) != slotPath)
+                    throw new InvalidOperationException("Load the local legacy save once before restoring this slot.");
                 if (existed)
                 {
-                    var local = new JsonFileProgressionPersistence(slotPath).Load();
+                    var localPayload = AtomicCheckpointFile.ReadText(slotPath);
+                    var local = JsonFileProgressionPersistence.Deserialize(localPayload);
                     if (local == null || !IsExistingRestoreLineageSafe(local.ProfileId, profile,
-                        CloudPayloadChecksum(File.ReadAllText(slotPath, Encoding.UTF8)), state.CloudHashes[slot - 1],
+                        CloudPayloadChecksum(localPayload), state.CloudHashes[slot - 1],
                         state.CloudAcknowledged[slot - 1], state.CloudRevisions[slot - 1], revision, parentRevision))
                         throw new InvalidOperationException("Local profile or revision relationship is uncertain; restore blocked.");
                 }
@@ -348,10 +351,11 @@ namespace ResortEmpire.Gameplay.Integration
                     || (!fromMenu && !game.IsUsingLocalSaveSlot(root, activeSlot))
                     || (active && game.HasUnsavedProgressForCloudRestore())
                     || File.Exists(slotPath) != existed
-                    || (existed && CloudPayloadChecksum(File.ReadAllText(slotPath, Encoding.UTF8)) != state.CloudHashes[slot - 1]))
+                    || (!existed && SaveSlotStorage.GetSnapshotPath(root, slot) != slotPath)
+                    || (existed && CloudPayloadChecksum(AtomicCheckpointFile.ReadText(slotPath)) != state.CloudHashes[slot - 1]))
                     throw new InvalidOperationException("Local state changed during confirmation; restore cancelled.");
                 var backup = existed ? slotPath + ".cloud-backup-" + Guid.NewGuid().ToString("N") : null;
-                if (backup != null) File.Copy(slotPath, backup);
+                if (backup != null) AtomicCheckpointFile.WriteBytes(backup, AtomicCheckpointFile.ReadBytes(slotPath), overwrite: false);
                 // Persist the intended revision before replacement so a restart can distinguish a restored save from a local edit.
                 state.RestoreSlot = slot;
                 state.RestoreHash = CloudPayloadChecksum(JsonUtility.ToJson(data, true));
@@ -360,9 +364,7 @@ namespace ResortEmpire.Gameplay.Integration
                 new JsonFileProgressionPersistence(slotPath).Save(data);
                 if (active && !game.TryReloadProgression(SaveSlotStorage.CreatePersistence(root, slot)))
                 {
-                    var rollback = slotPath + ".rollback-" + Guid.NewGuid().ToString("N");
-                    try { File.Copy(backup, rollback); File.Replace(rollback, slotPath, null); }
-                    finally { if (File.Exists(rollback)) File.Delete(rollback); }
+                    AtomicCheckpointFile.WriteBytes(slotPath, AtomicCheckpointFile.ReadBytes(backup));
                     game.TryReloadProgression(SaveSlotStorage.CreatePersistence(root, slot));
                     throw new InvalidOperationException("The downloaded save could not be loaded; the original local save was restored.");
                 }
