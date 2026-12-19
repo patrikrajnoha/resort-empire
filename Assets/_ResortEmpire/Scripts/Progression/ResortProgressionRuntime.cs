@@ -32,8 +32,12 @@ namespace ResortEmpire.Gameplay.Progression
         {
             this.config = (config ?? throw new ArgumentNullException(nameof(config))).Copy();
             this.persistence = persistence ?? throw new ArgumentNullException(nameof(persistence));
-            checkpoint = persistence.Load() ?? CreateNewGame(this.config);
+            var loaded = persistence.Load();
+            checkpoint = loaded ?? CreateNewGame(this.config);
             ValidateSave(checkpoint, this.config);
+            var savedOffer = checkpoint.Result?.OfferedUpgradeLevel;
+            var savedTutorial = checkpoint.Tutorial;
+            var savedPractice = checkpoint.TutorialWorkerPracticed;
             // Closing the game with the optional offer open has the same effect as Later.
             if (checkpoint.Result != null) checkpoint.Result.OfferedUpgradeLevel = 0;
             if (!Enum.IsDefined(typeof(TutorialMilestone), checkpoint.Tutorial))
@@ -68,8 +72,15 @@ namespace ResortEmpire.Gameplay.Progression
                 activeDefinition = GetNextWave(checkpoint.ActiveWave.UsesScriptedProgression);
                 Waves.RestoreActiveWave(activeDefinition, checkpoint.ActiveWave);
             }
-            // Persist the profile ID before a wave can produce a stable reward ID.
-            persistence.Save(checkpoint.Copy());
+            // Validate and restore the whole checkpoint before publishing a migration or a repaired profile.
+            if (loaded == null || checkpoint.Version == ProgressionSaveData.LegacyVersion
+                || savedOffer != checkpoint.Result?.OfferedUpgradeLevel || savedTutorial != checkpoint.Tutorial
+                || savedPractice != checkpoint.TutorialWorkerPracticed
+                || persistence is ILegacyProgressionSource source && source.LoadedFromLegacyLocation)
+            {
+                checkpoint.Version = ProgressionSaveData.CurrentVersion;
+                persistence.Save(checkpoint.Copy());
+            }
             rewards.Apply(checkpoint.Result);
             Waves.WaveCompleted += HandleWaveCompleted;
         }
@@ -826,10 +837,13 @@ namespace ResortEmpire.Gameplay.Progression
 
         public static void ValidateSave(ProgressionSaveData data, ProgressionConfig config)
         {
-            if (data == null || data.Version != 1) throw new InvalidDataException("Unsupported or missing save version.");
+            if (data == null || (data.Version != ProgressionSaveData.LegacyVersion
+                && data.Version != ProgressionSaveData.CurrentVersion))
+                throw new InvalidDataException("Unsupported or missing save version.");
             Guid profile;
             Check(Guid.TryParseExact(data.ProfileId, "N", out profile), "Invalid profile ID.");
             Check(data.Coins >= 0 && data.Energy >= 0 && data.ResortValue >= 0 && data.Reputation >= 0, "Negative saved resources.");
+            Check(data.Materials >= 0 && data.Gems >= 0, "Negative saved MVP resources.");
             Check(data.ClaimedWaves >= 0 && data.ClaimedWaves <= config.BaseDemand.Length && IsCheckpointPhase(data.Phase), "Invalid saved progress.");
             if (data.ActiveWave != null)
                 Check(data.Phase == GamePhase.AWAITING_WAVE && data.Result == null

@@ -192,10 +192,10 @@ namespace ResortEmpire.Gameplay.Integration
             {
               try
               {
-                var savePath = SaveSlotStorage.GetSlotPath(ResortSaveLocation.Root, slot);
+                var savePath = SaveSlotStorage.GetSnapshotPath(ResortSaveLocation.Root, slot);
                 var index = slot - 1;
                 string json;
-                try { json = File.ReadAllText(savePath, Encoding.UTF8); }
+                try { json = AtomicCheckpointFile.ReadText(savePath); }
                 catch (FileNotFoundException) { json = null; }
                 catch (DirectoryNotFoundException) { json = null; }
                 var deleted = json == null;
@@ -203,8 +203,8 @@ namespace ResortEmpire.Gameplay.Integration
                 var hash = "deleted";
                 if (!deleted)
                 {
-                    var data = JsonUtility.FromJson<ProgressionSaveData>(json);
-                    if (data == null || data.Version != 1 || string.IsNullOrEmpty(data.ProfileId)
+                    var data = JsonFileProgressionPersistence.Deserialize(json);
+                    if (string.IsNullOrEmpty(data.ProfileId)
                         || data.Buildings == null || data.Workers == null || data.ClaimedRewardIds == null) continue;
                     hash = CloudPayloadChecksum(ProgressFingerprintJson(data));
                 }

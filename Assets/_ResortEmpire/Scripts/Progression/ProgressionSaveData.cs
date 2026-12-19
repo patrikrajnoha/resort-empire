@@ -8,10 +8,14 @@ namespace ResortEmpire.Gameplay.Progression
     [Serializable]
     public sealed class ProgressionSaveData
     {
-        public int Version = 1;
+        public const int LegacyVersion = 1;
+        public const int CurrentVersion = 2;
+        public int Version = CurrentVersion;
         public string ProfileId;
         public int Coins;
         public int Energy;
+        public int Materials;
+        public int Gems;
         public int ResortValue;
         public int Reputation;
         public int ClaimedWaves;
@@ -102,5 +106,11 @@ namespace ResortEmpire.Gameplay.Progression
         ProgressionSaveData Load();
         /// <summary>Atomically replaces the checkpoint or throws without replacing it.</summary>
         void Save(ProgressionSaveData data);
+    }
+
+    /// <summary>A checkpoint read from the pre-slot location must be published even at the current schema version.</summary>
+    public interface ILegacyProgressionSource
+    {
+        bool LoadedFromLegacyLocation { get; }
     }
 }

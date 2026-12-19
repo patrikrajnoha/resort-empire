@@ -181,7 +181,8 @@ namespace ResortEmpire.Gameplay.Tests
                 EconomyTestFixtures.Complete(original);
                 profile = original.ProfileId;
             }
-            var legacy = Regex.Replace(File.ReadAllText(path), @"""Reputation""\s*:\s*\d+\s*,", "");
+            var legacy = Regex.Replace(File.ReadAllText(path), @"""(?:Reputation|Materials|Gems)""\s*:\s*\d+\s*,", "");
+            legacy = Regex.Replace(legacy, @"(""Version""\s*:\s*)2", "${1}1");
             File.WriteAllText(path, legacy);
             var cloud = FirebaseTrackingService.ValidateCloudPayload(legacy, FirebaseTrackingService.CloudPayloadChecksum(legacy), profile, config);
             Assert.That(cloud.Reputation, Is.Zero);
