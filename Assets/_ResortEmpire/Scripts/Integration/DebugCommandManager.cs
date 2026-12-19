@@ -23,6 +23,15 @@ namespace ResortEmpire.Gameplay.Integration
             this.copyToClipboard = copyToClipboard;
             Register("add_coins", "<amount>", "Add Coins.", a => Add(a, true));
             Register("add_energy", "<amount>", "Add Energy.", a => Add(a, false));
+            Register("reputation_status", "", "Show Reputation, its next milestone and area eligibility.", _ =>
+                InSession(() => ResortGameplayCommandResult.Success(ReputationStatus())), 0);
+            Register("reputation_preset", "<pool_threshold>", "Open a QA checkpoint with a test Pool milestone.", a =>
+                RunReputationAmount(a[1], amount => game.TryDebugSelectWave(game.ProgressionConfiguration.UnlockWaves[(int)BuildingId.Pool] + 1,
+                    reputationThreshold: amount)), 1);
+            Register("add_reputation", "<amount>", "Grant and save test Reputation in the QA session.", a =>
+                RunReputationAmount(a[1], amount => Report(game.TryDebugAddReputation(amount), ReputationStatus())), 1);
+            Register("reputation_reload", "", "Reload the QA checkpoint through local disk persistence.", _ =>
+                InSession(() => game.TryDebugReloadReputation()), 0);
             Register("set_buildings_level", "<1-3>", "Set all owned building levels.", a => SetLevel(a, false));
             Register("set_building_level", "<building_id> <1-3>", "Set one owned building level.", a => SetLevel(a, true));
             Register("unlock_all", "", "Construct currently eligible buildings.", a => InSession(() =>
@@ -85,6 +94,22 @@ namespace ResortEmpire.Gameplay.Integration
         {
             return game == null || !game.IsConfigured || game.TotalWaves == 0
                 ? ResortGameplayCommandResult.Unavailable("No active gameplay session.") : run();
+        }
+
+        private ResortGameplayCommandResult RunReputationAmount(string input, Func<int, ResortGameplayCommandResult> run) =>
+            int.TryParse(input, out var amount) && amount > 0
+                ? InSession(() => run(amount)) : ResortGameplayCommandResult.Rejected("Enter a positive integer amount.");
+
+        private string ReputationStatus()
+        {
+            var next = game.NextReputationMilestone;
+            var milestone = next.HasValue
+                ? $"{(string.IsNullOrWhiteSpace(next.Value.Label) ? next.Value.Id : next.Value.Label)} ({game.Resources.Reputation}/{next.Value.Threshold})"
+                : "None remaining";
+            var areas = game.Buildings.Where(b => b.BuildingId == BuildingId.Pool || b.BuildingId == BuildingId.Bungalows)
+                .Select(b => $"{b.BuildingId}: {(b.IsOwned ? "owned" : b.IsEligible ? "eligible" : "locked")}"
+                    + $" (wave {b.UnlockWave}, Reputation {b.PurchaseReputationRequired})");
+            return $"Reputation: {game.Resources.Reputation}\nNext milestone: {milestone}\n{string.Join("\n", areas)}";
         }
 
         private static ResortGameplayCommandResult Report(ResortGameplayCommandResult result, string success) =>
@@ -174,7 +199,7 @@ namespace ResortEmpire.Gameplay.Integration
             var owned = string.Join(", ", game.Buildings.Where(b => b.IsOwned).Select(b => $"{b.BuildingId} Lv{b.Level}"));
             var workers = string.Join(", ", game.CurrentWorkerAssignments.Select(w => $"#{w.WorkerId}: {w.BuildingId}"));
             var session = game.IsDebugSession ? "Temporary QA session" : $"Slot: {game.DebugActiveSlot?.ToString() ?? "Unavailable"}";
-            return $"Coins: {game.Resources.Coins} | Energy: {game.Resources.Energy} | {session} | {game.DebugSimulationSpeed}x"
+            return $"Coins: {game.Resources.Coins} | Energy: {game.Resources.Energy} | Reputation: {game.Resources.Reputation} | {session} | {game.DebugSimulationSpeed}x"
                 + $"\n{WaveStatus()}\nBuildings: {owned}\nWorkers: {workers}";
         }
 

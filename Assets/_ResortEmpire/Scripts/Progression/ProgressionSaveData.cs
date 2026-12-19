@@ -13,6 +13,7 @@ namespace ResortEmpire.Gameplay.Progression
         public int Coins;
         public int Energy;
         public int ResortValue;
+        public int Reputation;
         public int ClaimedWaves;
         public int PendingFirstWaveCoinAdvance;
         public GamePhase Phase;
@@ -71,6 +72,7 @@ namespace ResortEmpire.Gameplay.Progression
         public int Coins;
         public int Energy;
         public int ResortValue;
+        public int Reputation;
         public BuildingId OfferedBuilding;
         public int OfferedUpgradeLevel; // 0 = no automatic offer
         public BuildingWaitData[] Waiting;

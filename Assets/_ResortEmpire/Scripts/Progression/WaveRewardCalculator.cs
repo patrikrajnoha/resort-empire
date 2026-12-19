@@ -35,7 +35,7 @@ namespace ResortEmpire.Gameplay.Progression
             Stars = data.Stars;
             Perfect = data.Perfect;
             Claimed = data.Claimed;
-            Rewards = new ResourceSnapshot(data.Coins, data.Energy, data.ResortValue);
+            Rewards = new ResourceSnapshot(data.Coins, data.Energy, data.ResortValue, data.Reputation);
             var waits = new List<BuildingWaitSnapshot>();
             foreach (var wait in data.Waiting) waits.Add(new BuildingWaitSnapshot(wait));
             Waiting = waits.AsReadOnly();
@@ -148,6 +148,7 @@ namespace ResortEmpire.Gameplay.Progression
                 RewardId = rewardId, WaveId = waveId, ServedUnits = records.Count,
                 Satisfaction = satisfaction, Stars = stars, Perfect = perfect,
                 Coins = (int)coins, Energy = config.EnergyRewards[stars - 1], ResortValue = config.ResortValueRewards[stars - 1],
+                Reputation = config.WaveReputationReward(stars),
                 Waiting = new List<BuildingWaitData>(waits.Values).ToArray()
             };
         }

@@ -4,16 +4,19 @@ namespace ResortEmpire.Gameplay.Progression
 {
     public readonly struct ResourceSnapshot
     {
-        public ResourceSnapshot(int coins, int energy, int resortValue)
+        public ResourceSnapshot(int coins, int energy, int resortValue, int reputation = 0)
         {
             if (coins < 0 || energy < 0 || resortValue < 0) throw new ArgumentOutOfRangeException(nameof(coins));
+            if (reputation < 0) throw new ArgumentOutOfRangeException(nameof(reputation));
             Coins = coins;
             Energy = energy;
             ResortValue = resortValue;
+            Reputation = reputation;
         }
         public int Coins { get; }
         public int Energy { get; }
         public int ResortValue { get; }
+        public int Reputation { get; }
     }
 
     /// <summary>Authoritative wallet. UI receives snapshots, never a mutable manager.</summary>
@@ -40,14 +43,18 @@ namespace ResortEmpire.Gameplay.Progression
         }
 
         internal void Apply(ResourceSnapshot next) { resources = next; }
-        internal static bool TryCalculate(ResourceSnapshot current, int coins, int energy, int value, out ResourceSnapshot next)
+        internal static bool TryCalculate(ResourceSnapshot current, int coins, int energy, int value,
+            out ResourceSnapshot next, int reputation = 0)
         {
             var c = (long)current.Coins + coins;
             var e = (long)current.Energy + energy;
             var v = (long)current.ResortValue + value;
             next = current;
-            if (value < 0 || c < 0 || c > int.MaxValue || e < 0 || e > int.MaxValue || v > int.MaxValue) return false;
-            next = new ResourceSnapshot((int)c, (int)e, (int)v);
+            if (value < 0 || reputation < 0 || c < 0 || c > int.MaxValue || e < 0 || e > int.MaxValue || v > int.MaxValue)
+                return false;
+            // Reputation saturates so reaching the integer limit cannot prevent a wave claim.
+            var nextReputation = (int)Math.Min(int.MaxValue, (long)current.Reputation + reputation);
+            next = new ResourceSnapshot((int)c, (int)e, (int)v, nextReputation);
             return true;
         }
     }

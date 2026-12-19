@@ -56,7 +56,8 @@ namespace ResortEmpire.Gameplay.Progression
             State = new GameState(checkpoint.Phase);
             Clock = new SimulationClock(checkpoint.ActiveWave?.ClockTime ?? 0d);
             Buildings = new BuildingManager(this.config, checkpoint);
-            resources = new ResourceManager(new ResourceSnapshot(checkpoint.Coins, checkpoint.Energy, checkpoint.ResortValue));
+            resources = new ResourceManager(new ResourceSnapshot(checkpoint.Coins, checkpoint.Energy,
+                checkpoint.ResortValue, checkpoint.Reputation));
             calculator = new WaveRewardCalculator(this.config);
             var assignments = ReadWorkers(checkpoint);
             Workers = new WorkerManager(Buildings, State, Array.ConvertAll(checkpoint.Workers, w => w.BuildingId));
@@ -79,6 +80,20 @@ namespace ResortEmpire.Gameplay.Progression
         public WaveManager Waves { get; }
         public BuildingManager Buildings { get; }
         public ResourceSnapshot Resources => resources.Resources;
+        public ReputationMilestone? NextReputationMilestone
+        {
+            get
+            {
+                if (config.ReputationMilestones != null)
+                    foreach (var milestone in config.ReputationMilestones)
+                        if (milestone.Threshold > Resources.Reputation) return milestone;
+                return null;
+            }
+        }
+
+        public bool HasReachedReputationMilestone(string milestoneId) =>
+            config.FindMilestone(milestoneId) is ReputationMilestone milestone && Resources.Reputation >= milestone.Threshold;
+
         public WaveResult CurrentWaveResult => rewards.CurrentResult;
         public BuildingStateSnapshot? PendingUpgradeOffer
         {
@@ -152,6 +167,16 @@ namespace ResortEmpire.Gameplay.Progression
             Publish(ResourcesChanged, next);
             return true;
         });
+
+        public bool TryDebugAddReputation(int amount) => Execute(() =>
+        {
+            if (State.CurrentState != GamePhase.AWAITING_WAVE) return Reject("Grant test Reputation between waves.");
+            if (amount <= 0) return Reject("Enter a positive integer amount.");
+            if (amount > int.MaxValue - Resources.Reputation) return Reject("Reputation limit exceeded.");
+            var next = CaptureCheckpoint();
+            next.Reputation += amount;
+            return Commit(next);
+        });
 #endif
 
         public WaveDefinition GetNextWave() => GetNextWave(true);
@@ -214,6 +239,24 @@ namespace ResortEmpire.Gameplay.Progression
             return true;
         });
 
+        /// <summary>Claims the configured award for a confirmed VIP outcome using its persistent visit ID.</summary>
+        public bool TryClaimVipReward(string profileId, Guid visitId, bool succeeded) => Execute(() =>
+        {
+            if (profileId != ProfileId || visitId == Guid.Empty || !succeeded)
+                return Reject("A successful VIP visit on this profile is required.");
+            if (config.SuccessfulVipReputationReward == 0) return Reject("No VIP Reputation reward is configured.");
+            if (State.CurrentState != GamePhase.AWAITING_WAVE && State.CurrentState != GamePhase.UPGRADE)
+                return Reject("Claim VIP rewards between waves.");
+
+            var before = Resources;
+            var next = CaptureCheckpoint();
+            if (!WaveRewardService.TryPrepareReward(next, VipRewardPrefix(profileId) + visitId.ToString("N"),
+                before, 0, 0, 0, config.SuccessfulVipReputationReward, out var error)) return Reject(error);
+            if (!Commit(next)) return false;
+            PublishTransaction(ProgressionTransactionKind.VipRewardClaimed, 0, null, before);
+            return true;
+        });
+
         private void PrepareUpgradeOffer(ProgressionSaveData next)
         {
             if (next.ClaimedWaves < 2) return;
@@ -224,6 +267,7 @@ namespace ResortEmpire.Gameplay.Progression
             var targetLevel = building.Level + 1;
             if (building.Level == 0 || targetLevel > config.Capacities.Length
                 || targetLevel <= building.LastOfferedUpgradeLevel
+                || next.Reputation < config.UpgradeReputationRequired(building.Level)
                 || next.Coins < config.UpgradeCosts[building.Level - 1]) return;
 
             building.LastOfferedUpgradeLevel = targetLevel;
@@ -259,7 +303,8 @@ namespace ResortEmpire.Gameplay.Progression
         /// <summary>Checks live state without writing or mutating the simulation.</summary>
         public bool HasUnsavedProgress => pendingCompletion != null || HasPendingTutorialSave
             || Resources.Coins != checkpoint.Coins || Resources.Energy != checkpoint.Energy
-            || Resources.ResortValue != checkpoint.ResortValue || WorkerAssignmentsChangedSinceCheckpoint()
+            || Resources.ResortValue != checkpoint.ResortValue || Resources.Reputation != checkpoint.Reputation
+            || WorkerAssignmentsChangedSinceCheckpoint()
             || TutorialWorkerPracticed != checkpoint.TutorialWorkerPracticed
             || (IsActiveWavePhase
                 && (checkpoint.ActiveWave == null || checkpoint.ActiveWave.ClockTime != Clock.CurrentTime));
@@ -445,7 +490,7 @@ namespace ResortEmpire.Gameplay.Progression
             Waves.ApplyServiceBoost(boost);
             if (dismissRushId != null) Waves.TryDismissSuddenRush(dismissRushId);
             var before = Resources;
-            resources.Apply(new ResourceSnapshot(next.Coins, next.Energy, next.ResortValue));
+            resources.Apply(new ResourceSnapshot(next.Coins, next.Energy, next.ResortValue, next.Reputation));
             Publish(ResourcesChanged, Resources);
             PublishTransaction(ProgressionTransactionKind.EnergyBoostUsed, Waves.CurrentWaveId, buildingId, before);
             return true;
@@ -468,7 +513,7 @@ namespace ResortEmpire.Gameplay.Progression
             var next = CaptureCheckpoint();
             var building = next.Buildings[(int)id];
             if (building.Level > 0) return Reject("This building is already owned.");
-            if (next.ClaimedWaves < config.UnlockWaves[(int)id]) return Reject("This building is still locked.");
+            if (!Buildings.States[(int)id].IsEligible) return Reject("This building is still locked.");
             var cost = config.PurchaseCosts[(int)id];
             if (!resources.CanAffordCoins(cost)) return Reject("Not enough Coins.");
             next.Coins -= cost;
@@ -523,6 +568,7 @@ namespace ResortEmpire.Gameplay.Progression
             if (building.Level == 0) return Reject("Purchase this building first.");
             if (building.Level >= config.Capacities.Length) return Reject("This building is already at level 3.");
             var quote = Buildings.States[(int)id];
+            if (!quote.IsUpgradeEligible) return Reject("More Reputation is required for this upgrade.");
             var cost = quote.UpgradeCost.Value;
             if (!resources.CanAffordCoins(cost)) return Reject("Not enough Coins.");
             next.Coins -= cost;
@@ -600,6 +646,7 @@ namespace ResortEmpire.Gameplay.Progression
             next.Coins = Resources.Coins;
             next.Energy = Resources.Energy;
             next.ResortValue = Resources.ResortValue;
+            next.Reputation = Resources.Reputation;
             next.Workers = new WorkerSaveData[Workers.Assignments.Count];
             for (var i = 0; i < next.Workers.Length; i++)
                 next.Workers[i] = new WorkerSaveData { WorkerId = Workers.Assignments[i].WorkerId, BuildingId = Workers.Assignments[i].BuildingId };
@@ -622,14 +669,14 @@ namespace ResortEmpire.Gameplay.Progression
             pendingTutorialTabletStarted = false;
             pendingIslandTips = IslandTutorialTip.None;
             pendingCompletion = null;
-            resources.Apply(new ResourceSnapshot(next.Coins, next.Energy, next.ResortValue));
+            resources.Apply(new ResourceSnapshot(next.Coins, next.Energy, next.ResortValue, next.Reputation));
             Buildings.Apply(next);
             rewards.Apply(next.Result);
             Workers.RestoreAssignments(assignments);
             if (State.CurrentState != next.Phase && !State.TryTransition(next.Phase))
                 throw new InvalidOperationException("Committed an illegal lifecycle transition.");
             if (previousResources.Coins != Resources.Coins || previousResources.Energy != Resources.Energy
-                || previousResources.ResortValue != Resources.ResortValue)
+                || previousResources.ResortValue != Resources.ResortValue || previousResources.Reputation != Resources.Reputation)
                 Publish(ResourcesChanged, Resources);
             Publish(BuildingsChanged, Buildings.States);
             for (var i = 0; i < previousWorkers.Count; i++)
@@ -680,12 +727,12 @@ namespace ResortEmpire.Gameplay.Progression
             var unlocked = false;
             foreach (var building in next.Buildings)
             {
-                if (building.Level != 0 || next.ClaimedWaves < config.UnlockWaves[(int)building.BuildingId])
+                if (building.Level != 0 || !Buildings.States[(int)building.BuildingId].IsEligible)
                     continue;
                 AddPurchasedBuilding(next, building);
                 unlocked = true;
             }
-            return unlocked ? Commit(next) : Reject("No eligible unowned buildings. Complete the required waves first.");
+            return unlocked ? Commit(next) : Reject("No eligible unowned buildings.");
         });
 
         public bool TryDebugResetWorkers() => Execute(() =>
@@ -758,6 +805,7 @@ namespace ResortEmpire.Gameplay.Progression
         private static WorkerAssignmentSnapshot[] ReadWorkers(ProgressionSaveData state) =>
             Array.ConvertAll(state.Workers, w => new WorkerAssignmentSnapshot(w.WorkerId, w.BuildingId));
         internal static string RewardId(string profileId, int waveId) => profileId + ":wave:" + waveId;
+        private static string VipRewardPrefix(string profileId) => profileId + ":vip:";
         private static bool ValidId(BuildingId id) => (int)id >= 0 && (int)id < 5;
         private static bool IsCheckpointPhase(GamePhase phase) => phase == GamePhase.AWAITING_WAVE || phase == GamePhase.WAVE_COMPLETE || phase == GamePhase.UPGRADE;
 
@@ -766,7 +814,7 @@ namespace ResortEmpire.Gameplay.Progression
             var data = new ProgressionSaveData
             {
                 ProfileId = Guid.NewGuid().ToString("N"), Coins = config.InitialCoins, Energy = config.InitialEnergy,
-                ResortValue = config.InitialResortValue, Phase = GamePhase.AWAITING_WAVE,
+                ResortValue = config.InitialResortValue, Reputation = config.InitialReputation, Phase = GamePhase.AWAITING_WAVE,
                 Buildings = new BuildingSaveData[5], Workers = new WorkerSaveData[config.InitialWorkers.Length]
             };
             for (var i = 0; i < 5; i++)
@@ -781,16 +829,14 @@ namespace ResortEmpire.Gameplay.Progression
             if (data == null || data.Version != 1) throw new InvalidDataException("Unsupported or missing save version.");
             Guid profile;
             Check(Guid.TryParseExact(data.ProfileId, "N", out profile), "Invalid profile ID.");
-            Check(data.Coins >= 0 && data.Energy >= 0 && data.ResortValue >= 0, "Negative saved resources.");
+            Check(data.Coins >= 0 && data.Energy >= 0 && data.ResortValue >= 0 && data.Reputation >= 0, "Negative saved resources.");
             Check(data.ClaimedWaves >= 0 && data.ClaimedWaves <= config.BaseDemand.Length && IsCheckpointPhase(data.Phase), "Invalid saved progress.");
             if (data.ActiveWave != null)
                 Check(data.Phase == GamePhase.AWAITING_WAVE && data.Result == null
                     && data.ActiveWave.WaveId == data.ClaimedWaves + 1
                     && data.ActiveWave.WaveId <= config.BaseDemand.Length, "Active wave does not match saved progress.");
             Check(data.Buildings != null && data.Buildings.Length == 5 && data.Workers != null, "Missing buildings or Workers.");
-            Check(data.ClaimedRewardIds != null && data.ClaimedRewardIds.Count == data.ClaimedWaves, "Invalid reward ledger.");
-            for (var i = 0; i < data.ClaimedWaves; i++)
-                Check(data.ClaimedRewardIds[i] == RewardId(data.ProfileId, i + 1), "Reward ledger does not match progression.");
+            ValidateRewardLedger(data);
             var completed = data.ClaimedWaves + (data.Result != null && !data.Result.Claimed ? 1 : 0);
             Check(data.PendingFirstWaveCoinAdvance >= 0 && (data.PendingFirstWaveCoinAdvance == 0
                 || completed >= 1 && completed < WaveRewardCalculator.CoinAdvanceRepaymentWave),
@@ -824,7 +870,7 @@ namespace ResortEmpire.Gameplay.Progression
                     && ValidId(r.OfferedBuilding)
                     && data.Buildings[(int)r.OfferedBuilding].LastOfferedUpgradeLevel == r.OfferedUpgradeLevel),
                     "Invalid saved upgrade offer.");
-                Check(r.ServedUnits > 0 && r.Coins >= 0 && r.Energy >= 0 && r.ResortValue >= 0
+                Check(r.ServedUnits > 0 && r.Coins >= 0 && r.Energy >= 0 && r.ResortValue >= 0 && r.Reputation >= 0
                     && ProgressionConfig.Finite(r.Satisfaction) && r.Satisfaction >= 0 && r.Satisfaction <= 100
                     && r.Stars >= 1 && r.Stars <= 5 && (!r.Perfect || r.Satisfaction == 100), "Invalid saved result.");
                 Check(r.Waiting != null && r.Waiting.Length > 0 && r.Waiting.Length <= 5, "Missing waiting statistics.");
@@ -842,6 +888,28 @@ namespace ResortEmpire.Gameplay.Progression
                 }
                 Check(served == r.ServedUnits, "Result totals disagree.");
             }
+        }
+
+        private static void ValidateRewardLedger(ProgressionSaveData data)
+        {
+            Check(data.ClaimedRewardIds != null, "Missing reward ledger.");
+            var wave = 0;
+            var visits = new HashSet<Guid>();
+            var vipPrefix = VipRewardPrefix(data.ProfileId);
+            foreach (var id in data.ClaimedRewardIds)
+            {
+                if (id?.StartsWith(vipPrefix, StringComparison.Ordinal) == true)
+                {
+                    Check(Guid.TryParseExact(id.Substring(vipPrefix.Length), "N", out var visit) && visit != Guid.Empty
+                        && id == vipPrefix + visit.ToString("N") && visits.Add(visit), "Invalid or duplicate VIP reward ID.");
+                }
+                else
+                {
+                    wave++;
+                    Check(id == RewardId(data.ProfileId, wave), "Reward ledger does not match progression.");
+                }
+            }
+            Check(wave == data.ClaimedWaves, "Reward ledger does not match progression.");
         }
 
         private static void Check(bool condition, string message)

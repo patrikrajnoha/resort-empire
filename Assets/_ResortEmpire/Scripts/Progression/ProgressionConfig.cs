@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using ResortEmpire.Gameplay.Waves;
 
@@ -27,6 +28,14 @@ namespace ResortEmpire.Gameplay.Progression
         };
     }
 
+    [Serializable]
+    public struct ReputationMilestone
+    {
+        public string Id;
+        public string Label;
+        public int Threshold;
+    }
+
     /// <summary>Serialized tuning input. The scene's demo asset supplies all balancing numbers.</summary>
     [Serializable]
     public sealed class ProgressionConfig
@@ -34,6 +43,13 @@ namespace ResortEmpire.Gameplay.Progression
         public int InitialCoins;
         public int InitialEnergy;
         public int InitialResortValue;
+        public int InitialReputation;
+        public int SuccessfulVipReputationReward;
+        public int[] WaveReputationRewards;
+        public ReputationMilestone[] ReputationMilestones;
+        // Optional milestone IDs in BuildingId order and target level order (levels 2 and 3).
+        public string[] BuildingReputationGates;
+        public string[] UpgradeReputationGates;
         public int[] Capacities;
         public int[] UpgradeCosts;
         public int[] PurchaseCosts;
@@ -90,12 +106,17 @@ namespace ResortEmpire.Gameplay.Progression
             copy.CoinMultipliers = (double[])CoinMultipliers.Clone();
             copy.EnergyRewards = (int[])EnergyRewards.Clone();
             copy.ResortValueRewards = (int[])ResortValueRewards.Clone();
+            copy.WaveReputationRewards = WaveReputationRewards?.ToArray();
+            copy.ReputationMilestones = ReputationMilestones?.OrderBy(milestone => milestone.Threshold).ToArray();
+            copy.BuildingReputationGates = BuildingReputationGates?.ToArray();
+            copy.UpgradeReputationGates = UpgradeReputationGates?.ToArray();
             return copy;
         }
 
         public void Validate()
         {
             Require(InitialCoins >= 0 && InitialEnergy >= 0 && InitialResortValue >= 0, "Negative initial resources.");
+            ValidateReputation();
             Require(EnergyBoostCost > 0 && EnergyBoostTimeReduction > 0d && EnergyBoostTimeReduction < 1d
                 && Finite(EnergyBoostDuration) && EnergyBoostDuration > 0d, "Invalid Energy boost configuration.");
             Require(OptionalEnergyReward > 0 && Finite(OptionalEnergyVideoSeconds) && OptionalEnergyVideoSeconds > 0d,
@@ -148,6 +169,43 @@ namespace ResortEmpire.Gameplay.Progression
             ValidateFirstWaveCoinTarget();
             Require(Finite(maximumUnits * OceanViewWeight * 100), "The configured weight exceeds the rating range.");
         }
+
+        private void ValidateReputation()
+        {
+            Require(InitialReputation >= 0 && SuccessfulVipReputationReward >= 0, "Negative Reputation tuning.");
+            Require(WaveReputationRewards == null || WaveReputationRewards.Length == 0
+                || (WaveReputationRewards.Length == 5 && WaveReputationRewards.All(amount => amount >= 0)),
+                "Wave Reputation requires five non-negative rating rewards.");
+            var ids = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var milestone in ReputationMilestones ?? Array.Empty<ReputationMilestone>())
+                Require(!string.IsNullOrWhiteSpace(milestone.Id) && ids.Add(milestone.Id) && milestone.Threshold > 0,
+                    "Reputation milestones require unique IDs and positive thresholds.");
+            ValidateGates(BuildingReputationGates, 5, ids);
+            ValidateGates(UpgradeReputationGates, 2, ids);
+        }
+
+        private static void ValidateGates(string[] gates, int length, HashSet<string> ids)
+        {
+            if (gates == null || gates.Length == 0) return;
+            Require(gates.Length == length && gates.All(id => string.IsNullOrEmpty(id) || ids.Contains(id)),
+                "Reputation gate IDs must refer to configured milestones.");
+        }
+
+        internal int WaveReputationReward(int stars) => WaveReputationRewards?.Length > 0 ? WaveReputationRewards[stars - 1] : 0;
+
+        internal ReputationMilestone? FindMilestone(string id)
+        {
+            if (string.IsNullOrEmpty(id) || ReputationMilestones == null) return null;
+            foreach (var milestone in ReputationMilestones)
+                if (milestone.Id == id) return milestone;
+            return null;
+        }
+
+        internal int BuildingReputationRequired(BuildingId id) => ReputationRequired(BuildingReputationGates, (int)id);
+        internal int UpgradeReputationRequired(int currentLevel) => ReputationRequired(UpgradeReputationGates, currentLevel - 1);
+
+        private int ReputationRequired(string[] gates, int index) =>
+            index >= 0 && gates?.Length > index ? FindMilestone(gates[index])?.Threshold ?? 0 : 0;
 
         private void ValidateFirstWaveCoinTarget()
         {

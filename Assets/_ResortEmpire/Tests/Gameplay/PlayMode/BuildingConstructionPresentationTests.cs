@@ -10,6 +10,7 @@ using NUnit.Framework;
 using ResortEmpire.Gameplay.Integration;
 using ResortEmpire.Gameplay.Progression;
 using ResortEmpire.UI;
+using TMPro;
 using UnityEngine;
 using UnityEngine.SceneManagement;
 using UnityEngine.TestTools;
@@ -298,6 +299,107 @@ namespace ResortEmpire.Gameplay.Tests
 
         private static void Set(Component component, string field, object value) =>
             component.GetType().GetField(field, Instance).SetValue(component, value);
+
+        private sealed class MemorySave : IProgressionPersistence
+        {
+            public ProgressionSaveData Data;
+            public ProgressionSaveData Load() => Data?.Copy();
+            public void Save(ProgressionSaveData data) => Data = data.Copy();
+        }
+    }
+
+    public sealed class ReputationHudPresentationTests
+    {
+        private GameObject root;
+        private ResortGameplayBootstrap game;
+
+        [UnitySetUp]
+        public IEnumerator SetUp()
+        {
+            root = new GameObject("Reputation HUD test");
+            game = root.AddComponent<ResortGameplayBootstrap>();
+            var config = AssetDatabase.LoadAssetAtPath<ResortEconomyConfig>(
+                "Assets/_ResortEmpire/Data/Progression/DemoEconomy.asset").CreateRuntimeConfig();
+            config.InitialCoins = 10000;
+            config.InitialReputation = 7;
+            config.SuccessfulVipReputationReward = 4;
+            config.ReputationMilestones = new[]
+            {
+                new ReputationMilestone { Id = "pool", Label = "Pool", Threshold = 10 },
+                new ReputationMilestone { Id = "next", Label = "Next unlock", Threshold = 14 }
+            };
+            var save = new MemorySave { Data = ResortProgressionRuntime.CreateDebugWavePreset(config, 7) };
+            Assert.That(game.TryConfigureProgression(config, save), Is.True);
+            yield return null;
+        }
+
+        [UnityTearDown]
+        public IEnumerator TearDown()
+        {
+            Object.Destroy(root);
+            yield return null;
+        }
+
+        [UnityTest]
+        public IEnumerator ExistingIslandHudUpdatesReputationAndNextMilestoneAsSoonAsARewardCommits()
+        {
+            var text = CreateHud();
+            yield return null;
+
+            Assert.That(text.text, Does.Contain("Resort Value: 0").And.Contain("Reputation: 7 / 10"));
+            var firstVisit = Guid.NewGuid();
+            Assert.That(game.TryClaimVipReward(game.ProfileId, firstVisit, true).Succeeded, Is.True);
+            Assert.That(text.text, Does.Contain("Resort Value: 0").And.Contain("Reputation: 11 / 14"));
+            Assert.That(game.TryClaimVipReward(game.ProfileId, firstVisit, true).Succeeded, Is.False);
+            Assert.That(text.text, Does.Contain("Reputation: 11 / 14"));
+            Assert.That(game.TryClaimVipReward(game.ProfileId, Guid.NewGuid(), true).Succeeded, Is.True);
+            Assert.That(text.text, Does.Contain("Reputation: 15").And.Not.Contain(" / "));
+            Canvas.ForceUpdateCanvases();
+            text.ForceMeshUpdate();
+            Assert.That(text.textInfo.lineCount, Is.EqualTo(2));
+            Assert.That(text.isTextOverflowing, Is.False);
+        }
+
+        [UnityTest]
+        public IEnumerator ReputationDeveloperCommandsUpdateIslandHudAndReloadCheckpoint()
+        {
+            var text = CreateHud();
+            yield return null;
+            var commands = new DebugCommandManager(game);
+            Run("reputation_preset 10");
+            Assert.That(text.text, Does.Contain("Reputation: 0 / 10"));
+            Run("add_reputation 9");
+            Assert.That(text.text, Does.Contain("Reputation: 9 / 10"));
+            Run("reputation_reload");
+            Assert.That(text.text, Does.Contain("Reputation: 9 / 10"));
+            Run("add_reputation 1");
+            Assert.That(text.text, Does.Contain("Reputation: 10").And.Not.Contain(" / "));
+            Assert.That(commands.Execute("reputation_status"), Does.Contain("Pool: eligible"));
+
+            void Run(string command)
+            {
+                var result = commands.ExecuteResult(command);
+                Assert.That(result.Succeeded, Is.True, result.Message);
+            }
+        }
+
+        private TextMeshProUGUI CreateHud()
+        {
+            var canvas = new GameObject("Island HUD Canvas", typeof(RectTransform), typeof(Canvas));
+            canvas.transform.SetParent(root.transform, false);
+            var prefab = AssetDatabase.LoadAssetAtPath<GameObject>("Assets/_ResortEmpire/Prefabs/UI/HomeIslandView.prefab");
+            var hud = Object.Instantiate(prefab, canvas.transform);
+            hud.SetActive(false);
+            var text = hud.transform.Find("Top/ResourcesBar/ResortValueCard/ResortValueText").GetComponent<TextMeshProUGUI>();
+            var presenterType = Type.GetType("ResortEmpire.UI.HomeIslandPresenter, Assembly-CSharp", true);
+            var presenter = hud.AddComponent(presenterType);
+            presenterType.GetField("gameplay", BindingFlags.Instance | BindingFlags.NonPublic)
+                .SetValue(presenter, game);
+            presenterType.GetField("resortValueText", BindingFlags.Instance | BindingFlags.NonPublic)
+                .SetValue(presenter, text);
+            hud.SetActive(true);
+            return text;
+        }
 
         private sealed class MemorySave : IProgressionPersistence
         {

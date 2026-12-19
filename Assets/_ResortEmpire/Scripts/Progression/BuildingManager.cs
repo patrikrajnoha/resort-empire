@@ -5,12 +5,13 @@ namespace ResortEmpire.Gameplay.Progression
 {
     public readonly struct BuildingStateSnapshot
     {
-        internal BuildingStateSnapshot(BuildingSaveData state, ProgressionConfig config, int completedWaves, bool freeTutorialUpgrade)
+        internal BuildingStateSnapshot(BuildingSaveData state, ProgressionConfig config, int completedWaves, bool freeTutorialUpgrade, int reputation)
         {
             BuildingId = state.BuildingId;
             Level = state.Level;
             UnlockWave = config.UnlockWaves[(int)BuildingId];
-            IsEligible = completedWaves >= UnlockWave;
+            PurchaseReputationRequired = config.BuildingReputationRequired(BuildingId);
+            IsEligible = Level > 0 || (completedWaves >= UnlockWave && reputation >= PurchaseReputationRequired);
             Capacity = config.Capacities[Math.Max(0, Level - 1)];
             ServiceDuration = config.ServiceDurations[(int)BuildingId];
             PurchaseCost = config.PurchaseCosts[(int)BuildingId];
@@ -18,6 +19,8 @@ namespace ResortEmpire.Gameplay.Progression
             IsTutorialUpgradeFree = canUpgrade && freeTutorialUpgrade;
             RegularUpgradeCost = canUpgrade ? (int?)config.UpgradeCosts[Level - 1] : null;
             NextCapacity = canUpgrade ? (int?)config.Capacities[Level] : null;
+            UpgradeReputationRequired = canUpgrade ? config.UpgradeReputationRequired(Level) : 0;
+            IsUpgradeEligible = canUpgrade && reputation >= UpgradeReputationRequired;
         }
         public BuildingId BuildingId { get; }
         public NeedType NeedType => BuildingNeedMapping.GetNeedType(BuildingId);
@@ -25,6 +28,7 @@ namespace ResortEmpire.Gameplay.Progression
         public bool IsOwned => Level > 0;
         public bool IsEligible { get; }
         public int UnlockWave { get; }
+        public int PurchaseReputationRequired { get; }
         public int Capacity { get; }
         public int WorkerSlotCount => 1;
         public double ServiceDuration { get; }
@@ -33,6 +37,8 @@ namespace ResortEmpire.Gameplay.Progression
         public int? RegularUpgradeCost { get; }
         public bool IsTutorialUpgradeFree { get; }
         public int? NextCapacity { get; }
+        public int UpgradeReputationRequired { get; }
+        public bool IsUpgradeEligible { get; }
     }
 
     public sealed class BuildingManager : IBuildingSnapshotProvider
@@ -55,7 +61,7 @@ namespace ResortEmpire.Gameplay.Progression
                 && state.Tutorial == TutorialMilestone.Completed && !state.TutorialUpgradeConsumed;
             foreach (var data in state.Buildings)
             {
-                var item = new BuildingStateSnapshot(data, config, completed, freeTutorialUpgrade);
+                var item = new BuildingStateSnapshot(data, config, completed, freeTutorialUpgrade, state.Reputation);
                 states.Add(item);
                 buildings.Add(new BuildingSnapshot(item.BuildingId, item.IsOwned, item.Capacity, item.ServiceDuration, item.WorkerSlotCount));
             }

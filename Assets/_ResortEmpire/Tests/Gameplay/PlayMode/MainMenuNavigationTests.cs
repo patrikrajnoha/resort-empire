@@ -1011,7 +1011,8 @@ namespace ResortEmpire.Gameplay.Tests
             Assert.That(game.Resources, Is.EqualTo(expected));
             Assert.That(SceneComponent<TextMeshProUGUI>("CoinsText").text, Is.EqualTo(expected.Coins.ToString()));
             Assert.That(SceneComponent<TextMeshProUGUI>("EnergyText").text, Is.EqualTo(expected.Energy.ToString()));
-            Assert.That(SceneComponent<TextMeshProUGUI>("ResortValueText").text, Is.EqualTo("Resort Value: " + expected.ResortValue));
+            Assert.That(SceneComponent<TextMeshProUGUI>("ResortValueText").text,
+                Does.StartWith("Resort Value: " + expected.ResortValue + "\n").And.Contain("Reputation: " + expected.Reputation));
             var save = SaveSlotStorage.CreateActivePersistence(root).Load();
             Assert.That(save.ClaimedRewardIds, Is.EqualTo(new[] { result.RewardId }));
             Assert.That(new ResourceSnapshot(save.Coins, save.Energy, save.ResortValue), Is.EqualTo(expected));
@@ -1167,7 +1168,7 @@ namespace ResortEmpire.Gameplay.Tests
             {
                 ("CoinsText", "Coins pay for building upgrades and new areas."),
                 ("EnergyText", "Spend Energy to briefly speed up one building during a wave."),
-                ("ResortValueText", "Resort Value measures your progress. It grows when you claim wave rewards.")
+                ("ResortValueText", "Resort Value measures resort progress. Reputation unlocks content eligibility.")
             })
             {
                 var button = SceneComponent<TextMeshProUGUI>(resourceLabel).GetComponentInParent<Button>();
@@ -2606,13 +2607,13 @@ namespace ResortEmpire.Gameplay.Tests
             for (var wave = 3; wave <= 6; wave++)
             {
                 var plot = wave == 3 ? "PoolLockedSprite" : wave == 6 ? "BungalowsLockedSprite" : null;
-                Assert.That(game.TryStartWave().Succeeded, Is.True);
+                Assert.That(game.TryStartWave().Succeeded, Is.True, game.PersistenceDiagnostic);
                 game.AdvanceSimulation(10000d);
                 Assert.That(game.CurrentPhase, Is.EqualTo(GamePhase.WAVE_COMPLETE));
-                Assert.That(game.TryClaimWaveReward(game.CurrentWaveResult.RewardId).Succeeded, Is.True);
+                Assert.That(game.TryClaimWaveReward(game.CurrentWaveResult.RewardId).Succeeded, Is.True, game.PersistenceDiagnostic);
                 if (plot != null) Assert.That(GameObject.Find(plot), Is.Null);
                 var overviewZoom = camera.orthographicSize;
-                Assert.That(game.TryContinueAfterResults().Succeeded, Is.True);
+                Assert.That(game.TryContinueAfterResults().Succeeded, Is.True, game.PersistenceDiagnostic);
                 if (plot == null) continue;
 
                 Assert.That(GameObject.Find(plot), Is.Null, "The shot approaches while the plot is still hidden.");
@@ -2720,10 +2721,10 @@ namespace ResortEmpire.Gameplay.Tests
         {
             for (var wave = 0; wave < config.UnlockWaves[(int)BuildingId.Pool]; wave++)
             {
-                Assert.That(game.TryStartWave(), Is.True);
+                Assert.That(game.TryStartWave(), Is.True, game.PersistenceDiagnostic);
                 game.Waves.Advance(10000d);
-                Assert.That(game.TryClaimWaveReward(game.CurrentWaveResult.RewardId), Is.True);
-                Assert.That(game.TryContinueAfterResults(), Is.True);
+                Assert.That(game.TryClaimWaveReward(game.CurrentWaveResult.RewardId), Is.True, game.PersistenceDiagnostic);
+                Assert.That(game.TryContinueAfterResults(), Is.True, game.PersistenceDiagnostic);
             }
         }
 
