@@ -107,7 +107,7 @@ namespace ResortEmpire.Gameplay.Integration
             lastTick = Time.realtimeSinceStartup;
             try
             {
-                state = File.Exists(path) ? JsonUtility.FromJson<State>(File.ReadAllText(path)) : new State();
+                state = File.Exists(path) ? JsonUtility.FromJson<State>(AtomicCheckpointFile.ReadText(path)) : new State();
                 if (state == null || state.Pending == null || state.LastHashes == null || state.LastHashes.Length != 3
                     || state.LastRevisions == null || state.LastRevisions.Length != 3)
                     throw new InvalidDataException("Invalid tracking outbox; original file preserved.");
@@ -236,11 +236,7 @@ namespace ResortEmpire.Gameplay.Integration
         {
             try
             {
-                var tmp = path + ".tmp";
-                var bytes = new UTF8Encoding(false).GetBytes(JsonUtility.ToJson(state));
-                using (var stream = new FileStream(tmp, FileMode.Create, FileAccess.Write, FileShare.None))
-                { stream.Write(bytes, 0, bytes.Length); stream.Flush(true); }
-                if (File.Exists(path)) File.Replace(tmp, path, null); else File.Move(tmp, path);
+                AtomicCheckpointFile.WriteText(path, JsonUtility.ToJson(state));
                 outboxWritePending = false;
             }
             catch { outboxWritePending = true; throw; }
