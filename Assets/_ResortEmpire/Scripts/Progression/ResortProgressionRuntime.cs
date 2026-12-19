@@ -513,6 +513,7 @@ namespace ResortEmpire.Gameplay.Progression
             if (!WriteCheckpoint(next)) return false;
             checkpoint = next;
             pendingTutorial = null;
+            pendingTutorialTabletStarted = false;
             pendingIslandTips = IslandTutorialTip.None;
             return true;
         }
