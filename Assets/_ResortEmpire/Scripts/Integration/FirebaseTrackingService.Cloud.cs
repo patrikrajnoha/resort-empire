@@ -72,7 +72,7 @@ namespace ResortEmpire.Gameplay.Integration
               try
               {
                 var index = slot - 1;
-                var file = SaveSlotStorage.GetSlotPath(ResortSaveLocation.Root, slot);
+                var file = SaveSlotStorage.GetSnapshotPath(ResortSaveLocation.Root, slot);
                 bool exists;
                 try { File.GetAttributes(file); exists = true; }
                 catch (FileNotFoundException) { exists = false; }
@@ -81,10 +81,9 @@ namespace ResortEmpire.Gameplay.Integration
                 string payload = null, hash = "deleted", profile = null;
                 if (exists)
                 {
-                    payload = File.ReadAllText(file, Encoding.UTF8);
-                    RequireSaveFields(payload);
-                    var data = JsonUtility.FromJson<ProgressionSaveData>(payload);
-                    if (data == null || data.Version != 1 || string.IsNullOrEmpty(data.ProfileId)
+                    payload = AtomicCheckpointFile.ReadText(file);
+                    var data = JsonFileProgressionPersistence.Deserialize(payload);
+                    if (string.IsNullOrEmpty(data.ProfileId)
                         || data.Buildings == null || data.Workers == null || data.ClaimedRewardIds == null)
                     { Debug.LogWarning("[Cloud Save] Synchronization failed: invalid local slot " + slot); continue; }
                     profile = data.ProfileId;
@@ -210,65 +209,24 @@ namespace ResortEmpire.Gameplay.Integration
 
         private sealed class ValidationPersistence : IProgressionPersistence
         {
-            private readonly ProgressionSaveData value;
-            public ValidationPersistence(ProgressionSaveData data) { value = data; }
-            public ProgressionSaveData Load() => value.Copy();
-            public void Save(ProgressionSaveData ignored) { }
+            public ProgressionSaveData Value { get; private set; }
+            public ValidationPersistence(ProgressionSaveData data) { Value = data; }
+            public ProgressionSaveData Load() => Value.Copy();
+            public void Save(ProgressionSaveData data) { Value = data; }
         }
 
-        private static void RequireSaveFields(string json)
-        {
-            var fields = new HashSet<string>();
-            var depth = 0;
-            var arrays = 0;
-            for (var i = 0; i < json.Length; i++)
-            {
-                var c = json[i];
-                if (c == '"')
-                {
-                    var start = ++i;
-                    var escaped = false;
-                    while (i < json.Length)
-                    {
-                        if (json[i] == '\\') { escaped = true; i += 2; continue; }
-                        if (json[i] == '"') break;
-                        i++;
-                    }
-                    if (i >= json.Length) throw new InvalidDataException("Invalid JSON string.");
-                    var next = i + 1;
-                    while (next < json.Length && char.IsWhiteSpace(json[next])) next++;
-                    if (depth == 1 && arrays == 0 && next < json.Length && json[next] == ':')
-                    {
-                        if (escaped || !fields.Add(json.Substring(start, i - start)))
-                            throw new InvalidDataException("Invalid or duplicated root field.");
-                    }
-                }
-                else if (c == '{') depth++;
-                else if (c == '}') depth--;
-                else if (c == '[') arrays++;
-                else if (c == ']') arrays--;
-            }
-            var required = new[] { "Version", "ProfileId", "Coins", "Energy", "ResortValue", "ClaimedWaves",
-                "Phase", "Buildings", "Workers", "ClaimedRewardIds", "Result" };
-            // Active-wave and tutorial fields were added without a schema bump; the local loader supplies their defaults.
-            if (depth != 0 || arrays != 0) throw new InvalidDataException("Invalid JSON structure.");
-            foreach (var field in required) if (!fields.Contains(field))
-                throw new InvalidDataException("Cloud save is missing required field: " + field);
-        }
         public static ProgressionSaveData ValidateCloudPayload(string payload, string checksum, string profileId, ProgressionConfig config)
         {
             if (string.IsNullOrEmpty(payload) || Encoding.UTF8.GetByteCount(payload) > MaxCloudPayloadBytes
                 || string.IsNullOrEmpty(checksum) || CloudPayloadChecksum(payload) != checksum)
                 throw new InvalidDataException("Cloud payload size or checksum is invalid.");
-            RequireSaveFields(payload);
-            var data = JsonUtility.FromJson<ProgressionSaveData>(payload);
-            if (data == null || data.ProfileId != profileId) throw new InvalidDataException("Cloud profile does not match the payload.");
-            if (data.Result != null && data.Result.WaveId == 0) data.Result = null;
-            if (data.ActiveWave != null && data.ActiveWave.WaveId == 0) data.ActiveWave = null;
+            var data = JsonFileProgressionPersistence.Deserialize(payload);
+            if (data.ProfileId != profileId) throw new InvalidDataException("Cloud profile does not match the payload.");
             ResortProgressionRuntime.ValidateSave(data, config);
             // Constructing the canonical runtime also validates active-wave restoration and Worker assignments.
-            using (new ResortProgressionRuntime(config, new ValidationPersistence(data))) { }
-            return data;
+            var validation = new ValidationPersistence(data);
+            using (new ResortProgressionRuntime(config, validation)) { }
+            return validation.Value;
         }
 
         public Task TestCloudSaveDownloadAsync(int slot) => DownloadCloudSlot(slot, false, false);
@@ -287,7 +245,7 @@ namespace ResortEmpire.Gameplay.Integration
 
             var file = SaveSlotStorage.GetSlotPath(Path.GetDirectoryName(path), state.RestoreSlot);
             string payload;
-            try { payload = File.ReadAllText(file, Encoding.UTF8); }
+            try { payload = AtomicCheckpointFile.ReadText(file); }
             catch (FileNotFoundException) { payload = null; }
             catch (DirectoryNotFoundException) { payload = null; }
             FinishRestoreIntent(payload != null && CloudPayloadChecksum(payload) == state.RestoreHash);
@@ -366,11 +324,14 @@ namespace ResortEmpire.Gameplay.Integration
                     throw new InvalidOperationException("Active gameplay contains unsaved progress.");
                 var existed = File.Exists(slotPath);
                 if (active && !existed) throw new InvalidOperationException("The running gameplay save is missing; restore cancelled.");
+                if (!existed && SaveSlotStorage.GetSnapshotPath(root, slot) != slotPath)
+                    throw new InvalidOperationException("Load the local legacy save once before restoring this slot.");
                 if (existed)
                 {
-                    var local = new JsonFileProgressionPersistence(slotPath).Load();
+                    var localPayload = AtomicCheckpointFile.ReadText(slotPath);
+                    var local = JsonFileProgressionPersistence.Deserialize(localPayload);
                     if (local == null || !IsExistingRestoreLineageSafe(local.ProfileId, profile,
-                        CloudPayloadChecksum(File.ReadAllText(slotPath, Encoding.UTF8)), state.CloudHashes[slot - 1],
+                        CloudPayloadChecksum(localPayload), state.CloudHashes[slot - 1],
                         state.CloudAcknowledged[slot - 1], state.CloudRevisions[slot - 1], revision, parentRevision))
                         throw new InvalidOperationException("Local profile or revision relationship is uncertain; restore blocked.");
                 }
@@ -390,10 +351,11 @@ namespace ResortEmpire.Gameplay.Integration
                     || (!fromMenu && !game.IsUsingLocalSaveSlot(root, activeSlot))
                     || (active && game.HasUnsavedProgressForCloudRestore())
                     || File.Exists(slotPath) != existed
-                    || (existed && CloudPayloadChecksum(File.ReadAllText(slotPath, Encoding.UTF8)) != state.CloudHashes[slot - 1]))
+                    || (!existed && SaveSlotStorage.GetSnapshotPath(root, slot) != slotPath)
+                    || (existed && CloudPayloadChecksum(AtomicCheckpointFile.ReadText(slotPath)) != state.CloudHashes[slot - 1]))
                     throw new InvalidOperationException("Local state changed during confirmation; restore cancelled.");
                 var backup = existed ? slotPath + ".cloud-backup-" + Guid.NewGuid().ToString("N") : null;
-                if (backup != null) File.Copy(slotPath, backup);
+                if (backup != null) AtomicCheckpointFile.WriteBytes(backup, AtomicCheckpointFile.ReadBytes(slotPath), overwrite: false);
                 // Persist the intended revision before replacement so a restart can distinguish a restored save from a local edit.
                 state.RestoreSlot = slot;
                 state.RestoreHash = CloudPayloadChecksum(JsonUtility.ToJson(data, true));
@@ -402,9 +364,7 @@ namespace ResortEmpire.Gameplay.Integration
                 new JsonFileProgressionPersistence(slotPath).Save(data);
                 if (active && !game.TryReloadProgression(SaveSlotStorage.CreatePersistence(root, slot)))
                 {
-                    var rollback = slotPath + ".rollback-" + Guid.NewGuid().ToString("N");
-                    try { File.Copy(backup, rollback); File.Replace(rollback, slotPath, null); }
-                    finally { if (File.Exists(rollback)) File.Delete(rollback); }
+                    AtomicCheckpointFile.WriteBytes(slotPath, AtomicCheckpointFile.ReadBytes(backup));
                     game.TryReloadProgression(SaveSlotStorage.CreatePersistence(root, slot));
                     throw new InvalidOperationException("The downloaded save could not be loaded; the original local save was restored.");
                 }

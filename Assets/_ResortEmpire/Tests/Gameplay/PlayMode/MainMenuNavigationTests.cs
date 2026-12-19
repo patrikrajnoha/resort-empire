@@ -2717,6 +2717,39 @@ namespace ResortEmpire.Gameplay.Tests
             Assert.That(SceneComponent<Image>("BungalowsLockedSprite").sprite.name, Does.StartWith("bungalows-level-02"));
         }
 
+        [UnityTest]
+        public IEnumerator SaveV2ContinueMigratesAndRestoresAnOfflineActiveWave()
+        {
+            var config = Economy();
+            var slot = new JsonFileProgressionPersistence(SaveSlotStorage.GetSlotPath(root, 1));
+            string profile;
+            using (var seed = new ResortProgressionRuntime(config, slot))
+            {
+                profile = seed.ProfileId;
+                Assert.That(seed.TryAdvanceTutorial(TutorialMilestone.Skipped), Is.True, seed.LastCommandError);
+                Assert.That(seed.TryStartWave(), Is.True, seed.LastCommandError);
+                seed.Waves.Advance(10d);
+                Assert.That(seed.TrySaveProgress(), Is.True, seed.LastCommandError);
+            }
+            var legacy = slot.Load();
+            legacy.Version = ProgressionSaveData.LegacyVersion;
+            legacy.Reputation = 7;
+            var legacyJson = JsonUtility.ToJson(legacy, true);
+            File.WriteAllText(slot.FilePath, legacyJson);
+
+            yield return LoadMainMenu();
+            Tap(Menu().ContinueButton);
+            yield return WaitForGameplay();
+            Assert.That(Gameplay().ProfileId, Is.EqualTo(profile));
+            Assert.That(Gameplay().Resources.Reputation, Is.EqualTo(7));
+            Assert.That(Gameplay().IsAwaitingWaveResume, Is.True);
+            var restored = slot.Load();
+            Assert.That(restored.Version, Is.EqualTo(ProgressionSaveData.CurrentVersion));
+            Assert.That(restored.ActiveWave.ArrivalElapsed, Is.EqualTo(legacy.ActiveWave.ArrivalElapsed));
+            Assert.That(File.ReadAllText(slot.FilePath + ".v1-backup"), Is.EqualTo(legacyJson));
+            Assert.That(File.Exists(SaveSlotStorage.GetSlotPath(root, 2)), Is.False);
+        }
+
         private static void FinishUntilPoolIsOffered(ResortProgressionRuntime game, ProgressionConfig config)
         {
             for (var wave = 0; wave < config.UnlockWaves[(int)BuildingId.Pool]; wave++)

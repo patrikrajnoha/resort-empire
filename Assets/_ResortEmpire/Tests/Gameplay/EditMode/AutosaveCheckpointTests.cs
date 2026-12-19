@@ -46,6 +46,54 @@ namespace ResortEmpire.Gameplay.Tests
         }
 
         [Test]
+        public void ConfirmedChangesAndApplicationSuspensionCheckpointOnlyTheLoadedSaveV2Slot()
+        {
+            var root = Path.Combine(Path.GetTempPath(), "resort-suspend-v2-" + Guid.NewGuid().ToString("N"));
+            var owner = new GameObject("Save V2 lifecycle test");
+            try
+            {
+                using var scope = ResortSaveLocation.Redirect(root);
+                var config = EconomyTestFixtures.Config(1000);
+                config.InitialReputation = 7;
+                var disk = SaveSlotStorage.CreatePersistence(root, 1);
+                using (new ResortProgressionRuntime(config, SaveSlotStorage.CreatePersistence(root, 2))) { }
+                var otherPath = SaveSlotStorage.GetSlotPath(root, 2);
+                var otherBytes = File.ReadAllBytes(otherPath);
+                var game = owner.AddComponent<ResortGameplayBootstrap>();
+                Assert.That(game.TryConfigureProgression(config, disk), Is.True);
+
+                Assert.That(game.TryUpgradeBuilding(BuildingId.Reception).Succeeded, Is.True);
+                Assert.That(disk.Load().Coins, Is.EqualTo(800));
+                Assert.That(disk.Load().Buildings[(int)BuildingId.Reception].Level, Is.EqualTo(2));
+                Assert.That(game.TryReassignWorker(BuildingId.Reception, BuildingId.BeachBar).Succeeded, Is.True);
+                Assert.That(Array.Exists(disk.Load().Workers, worker => worker.BuildingId == BuildingId.BeachBar), Is.True);
+                Assert.That(game.TryStartWave().Succeeded, Is.True);
+                game.AdvanceSimulation(20d);
+                Assert.That(game.TryReassignWorker(BuildingId.Restaurant, BuildingId.Reception).Succeeded, Is.True);
+                Assert.That(disk.Load().ActiveWave, Is.Null);
+
+                var suspend = typeof(ResortGameplayBootstrap).GetMethod("OnApplicationPause",
+                    BindingFlags.Instance | BindingFlags.NonPublic);
+                suspend.Invoke(game, new object[] { true });
+                game.AdvanceSimulation(5d);
+                var saved = disk.Load();
+                Assert.That(saved.Version, Is.EqualTo(ProgressionSaveData.CurrentVersion));
+                Assert.That(saved.ActiveWave.ClockTime, Is.EqualTo(20d));
+                Assert.That(saved.Reputation, Is.EqualTo(7));
+                Assert.That(Array.Exists(saved.Workers, worker => worker.BuildingId == BuildingId.Reception), Is.True);
+                Assert.That(File.ReadAllBytes(otherPath), Is.EqualTo(otherBytes));
+                using var restored = new ResortProgressionRuntime(config, disk);
+                Assert.That(restored.State.CurrentState, Is.EqualTo(GamePhase.WAVE_ACTIVE));
+                Assert.That(restored.Clock.CurrentTime, Is.EqualTo(20d));
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(owner);
+                if (Directory.Exists(root)) Directory.Delete(root, true);
+            }
+        }
+
+        [Test]
         public void OrdinaryActiveWaveCheckpointRestoresWithoutInterruptingSimulation()
         {
             var disk = new TestProgressionPersistence();

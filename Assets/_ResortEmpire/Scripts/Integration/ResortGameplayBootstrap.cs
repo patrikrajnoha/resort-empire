@@ -371,7 +371,10 @@ namespace ResortEmpire.Gameplay.Integration
                 pausedByApplication = waveManager.TryPauseWave();
                 if (CurrentPhase == GamePhase.AWAITING_WAVE || CurrentPhase == GamePhase.WAVE_COMPLETE
                     || CurrentPhase == GamePhase.UPGRADE || progression?.CanSaveActiveWave == true)
-                    progression?.TrySaveProgress();
+                {
+                    if (progression != null && !progression.TrySaveProgress())
+                        Debug.LogWarning("[Suspend Save] " + progression.LastCommandError, this);
+                }
                 else if (HasPendingTutorialSave)
                     progression.TryAdvanceTutorial(Tutorial);
             }

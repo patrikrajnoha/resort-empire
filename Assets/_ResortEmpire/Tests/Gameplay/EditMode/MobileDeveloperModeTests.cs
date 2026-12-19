@@ -213,6 +213,23 @@ namespace ResortEmpire.Gameplay.Tests
         }
 
         [Test]
+        public void SaveMigrationCommandsKeepTheLoadedProfileAndItsSaveUnchanged()
+        {
+            var disk = new TestProgressionPersistence();
+            Assert.That(game.TryConfigureProgression(config, disk), Is.True);
+            var profile = game.ProfileId;
+            Assert.That(commands.Execute("save_schema"), Does.Contain("Save V2"));
+            Assert.That(commands.Execute("save_migration legacy"),
+                Does.Contain("Reloaded Save V2").And.Contain("Profile preserved: True").And.Contain("Original backup: True"));
+            Assert.That(commands.Execute("save_migration unsupported"),
+                Does.Contain("Original bytes preserved").And.Contain("Unsupported save schema version"));
+            Assert.That(commands.Execute("save_migration blocked"), Does.Contain("Original bytes preserved"));
+            Assert.That(game.ProfileId, Is.EqualTo(profile));
+            Assert.That(disk.Data.ProfileId, Is.EqualTo(profile));
+            Assert.That(disk.Data.ClaimedWaves, Is.Zero);
+        }
+
+        [Test]
         public void WaveReportCopyKeepsTheCompletedWavesStartAndResultTogether()
         {
             Configure();

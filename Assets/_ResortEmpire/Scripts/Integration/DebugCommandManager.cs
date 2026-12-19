@@ -1,7 +1,11 @@
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
+using Newtonsoft.Json.Linq;
+using ResortEmpire.Gameplay.Progression;
+using UnityEngine;
 
 namespace ResortEmpire.Gameplay.Integration
 {
@@ -32,6 +36,11 @@ namespace ResortEmpire.Gameplay.Integration
                 RunReputationAmount(a[1], amount => Report(game.TryDebugAddReputation(amount), ReputationStatus())), 1);
             Register("reputation_reload", "", "Reload the QA checkpoint through local disk persistence.", _ =>
                 InSession(() => game.TryDebugReloadReputation()), 0);
+            Register("save_schema", "", "Show the running checkpoint schema and supported legacy version.", _ =>
+                InSession(() => ResortGameplayCommandResult.Success(
+                    $"Save V{ProgressionSaveData.CurrentVersion}. Supported legacy: V{ProgressionSaveData.LegacyVersion}.")), 0);
+            Register("save_migration", "<legacy|unsupported|blocked>", "Probe migration on a disposable checkpoint.", args =>
+                InSession(() => ProbeMigration(args[1])), 1);
             Register("set_buildings_level", "<1-3>", "Set all owned building levels.", a => SetLevel(a, false));
             Register("set_building_level", "<building_id> <1-3>", "Set one owned building level.", a => SetLevel(a, true));
             Register("unlock_all", "", "Construct currently eligible buildings.", a => InSession(() =>
@@ -99,6 +108,53 @@ namespace ResortEmpire.Gameplay.Integration
         private ResortGameplayCommandResult RunReputationAmount(string input, Func<int, ResortGameplayCommandResult> run) =>
             int.TryParse(input, out var amount) && amount > 0
                 ? InSession(() => run(amount)) : ResortGameplayCommandResult.Rejected("Enter a positive integer amount.");
+
+        private ResortGameplayCommandResult ProbeMigration(string scenario)
+        {
+            if (scenario != "legacy" && scenario != "unsupported" && scenario != "blocked")
+                return ResortGameplayCommandResult.Rejected("Usage: save_migration <legacy|unsupported|blocked>");
+            var root = Path.Combine(Application.temporaryCachePath, "resort-qa-migration-" + Guid.NewGuid().ToString("N"));
+            var path = Path.Combine(root, "checkpoint.json");
+            try
+            {
+                var config = game.ProgressionConfiguration;
+                var preset = ResortProgressionRuntime.CreateDebugWavePreset(config, 4);
+                var fixture = JObject.Parse(JsonUtility.ToJson(preset, true));
+                fixture["Version"] = scenario == "unsupported" ? ProgressionSaveData.CurrentVersion + 1 : ProgressionSaveData.LegacyVersion;
+                fixture.Remove("Materials");
+                fixture.Remove("Gems");
+                var original = fixture.ToString();
+                AtomicCheckpointFile.WriteText(path, original);
+                if (scenario == "blocked") Directory.CreateDirectory(path + ".v1-backup");
+                try
+                {
+                    using (new ResortProgressionRuntime(config, new JsonFileProgressionPersistence(path))) { }
+                }
+                catch (Exception exception) when (scenario != "legacy"
+                    && (exception is IOException || exception is InvalidDataException || exception is UnauthorizedAccessException))
+                {
+                    return AtomicCheckpointFile.ReadText(path) == original
+                        ? ResortGameplayCommandResult.Success("Checkpoint rejected. Original bytes preserved.\n" + exception.Message)
+                        : ResortGameplayCommandResult.Unavailable("The original test checkpoint changed.");
+                }
+
+                if (scenario != "legacy")
+                    return ResortGameplayCommandResult.Unavailable("The expected rejection did not occur.");
+                using var restored = new ResortProgressionRuntime(config, new JsonFileProgressionPersistence(path));
+                var data = new JsonFileProgressionPersistence(path).Load();
+                var backup = AtomicCheckpointFile.ReadText(path + ".v1-backup") == original;
+                return ResortGameplayCommandResult.Success(
+                    $"Reloaded Save V{data.Version}. Profile preserved: {data.ProfileId == preset.ProfileId}. Original backup: {backup}."
+                    + $"\nCoins {data.Coins} | Energy {data.Energy} | Reputation {data.Reputation} | Materials {data.Materials} | Gems {data.Gems}"
+                    + $"\nClaimed waves: {restored.ClaimedWaves}. Workers: {restored.Workers.Assignments.Count}.");
+            }
+            finally
+            {
+                try { if (Directory.Exists(root)) Directory.Delete(root, true); }
+                catch (IOException) { }
+                catch (UnauthorizedAccessException) { }
+            }
+        }
 
         private string ReputationStatus()
         {
