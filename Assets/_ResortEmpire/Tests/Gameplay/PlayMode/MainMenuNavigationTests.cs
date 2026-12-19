@@ -2607,13 +2607,13 @@ namespace ResortEmpire.Gameplay.Tests
             for (var wave = 3; wave <= 6; wave++)
             {
                 var plot = wave == 3 ? "PoolLockedSprite" : wave == 6 ? "BungalowsLockedSprite" : null;
-                Assert.That(game.TryStartWave().Succeeded, Is.True);
+                Assert.That(game.TryStartWave().Succeeded, Is.True, game.PersistenceDiagnostic);
                 game.AdvanceSimulation(10000d);
                 Assert.That(game.CurrentPhase, Is.EqualTo(GamePhase.WAVE_COMPLETE));
-                Assert.That(game.TryClaimWaveReward(game.CurrentWaveResult.RewardId).Succeeded, Is.True);
+                Assert.That(game.TryClaimWaveReward(game.CurrentWaveResult.RewardId).Succeeded, Is.True, game.PersistenceDiagnostic);
                 if (plot != null) Assert.That(GameObject.Find(plot), Is.Null);
                 var overviewZoom = camera.orthographicSize;
-                Assert.That(game.TryContinueAfterResults().Succeeded, Is.True);
+                Assert.That(game.TryContinueAfterResults().Succeeded, Is.True, game.PersistenceDiagnostic);
                 if (plot == null) continue;
 
                 Assert.That(GameObject.Find(plot), Is.Null, "The shot approaches while the plot is still hidden.");
@@ -2721,10 +2721,10 @@ namespace ResortEmpire.Gameplay.Tests
         {
             for (var wave = 0; wave < config.UnlockWaves[(int)BuildingId.Pool]; wave++)
             {
-                Assert.That(game.TryStartWave(), Is.True);
+                Assert.That(game.TryStartWave(), Is.True, game.PersistenceDiagnostic);
                 game.Waves.Advance(10000d);
-                Assert.That(game.TryClaimWaveReward(game.CurrentWaveResult.RewardId), Is.True);
-                Assert.That(game.TryContinueAfterResults(), Is.True);
+                Assert.That(game.TryClaimWaveReward(game.CurrentWaveResult.RewardId), Is.True, game.PersistenceDiagnostic);
+                Assert.That(game.TryContinueAfterResults(), Is.True, game.PersistenceDiagnostic);
             }
         }
 
