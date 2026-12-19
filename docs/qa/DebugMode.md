@@ -23,6 +23,8 @@ F1, F2 and F3 set every owned building to level 1, 2 or 3 between waves. The Bui
 | `reputation_status` | Show Reputation, progress to the next milestone, and Pool and Bungalows eligibility. |
 | `add_reputation <amount>` | Grant a positive integer in an isolated QA resort between waves and save the resulting QA checkpoint. |
 | `reputation_reload` | Write the saved QA checkpoint to a temporary local JSON file, reload it through the game's local persistence, and rebind the resort. |
+| `save_schema` | Show the current and supported legacy save schema versions. |
+| `save_migration <legacy\|unsupported\|blocked>` | Create a disposable checkpoint and verify migration, version rejection, or preservation after a blocked write. |
 | `next_wave` | Start the next wave after resuming gameplay. Claim any outstanding reward first. |
 | `complete_wave [on_resume]` | Simulate the current wave through arrivals, service and resolution. Use `complete_wave on_resume` from the pause menu, then close the panel and tap **Resume**. Claim the reward on the results screen. |
 | `wave_report [copy]` | Show the last finished wave in the current session. Use `wave_report copy` to copy its formatted JSON to the system clipboard. |
@@ -40,6 +42,8 @@ The JSON includes `schemaVersion`, `waveId`, starting building levels and capaci
 In Normal Save, resource, building and Worker changes are written to the current slot. QA presets keep their own checkpoints in memory, and selecting a different preset replaces that temporary state. Normal saves remain available through the Main Menu.
 
 For Reputation, open the **Diagnostics → Console** section while awaiting a wave and enter `reputation_preset 10`. Run `add_reputation 9` and check for `9 / 10` in the island HUD and a locked Pool. Run `reputation_reload` and check the same value and eligibility. Run `add_reputation 1` and confirm Pool is eligible and unowned. Use `reputation_status` to confirm Bungalows still requires Wave 6. An explicit Pool purchase still requires Coins. The QA checkpoint is in memory between commands, so returning to the Main Menu ends this QA session. The reload command uses an isolated disk round trip and leaves numbered save slots available for normal play.
+
+For Save V2, use `save_schema`, then run `save_migration legacy`, `save_migration unsupported` and `save_migration blocked` in the same console. The probes operate on disposable files even if a numbered slot is loaded. See the [persistence QA procedure](SCRUM-72-Persistence.md).
 
 To extend the registry, call `Register` in `DebugCommandManager` with the command name, parameter syntax, description and handler. Help entries come from the registry.
 
