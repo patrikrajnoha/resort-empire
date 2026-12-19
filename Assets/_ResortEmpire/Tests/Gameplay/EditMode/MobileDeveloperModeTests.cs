@@ -166,6 +166,53 @@ namespace ResortEmpire.Gameplay.Tests
         }
 
         [Test]
+        public void ReputationCommandsUseAnIsolatedCheckpointAndValidateGrants()
+        {
+            config.InitialReputation = 7;
+            var live = new TestProgressionPersistence();
+            Assert.That(game.TryConfigureProgression(config, live), Is.True);
+            var liveProfile = game.ProfileId;
+            Assert.That(commands.Execute("reputation_status"), Does.Contain("Reputation: 7"));
+            Assert.That(commands.ExecuteResult("add_reputation 1").Succeeded, Is.False);
+            Assert.That(commands.ExecuteResult("reputation_reload").Succeeded, Is.False);
+            Assert.That(commands.ExecuteResult("reputation_preset 0").Succeeded, Is.False);
+
+            Run("reputation_preset 10");
+            var qaProfile = game.ProfileId;
+            Assert.That(qaProfile, Is.Not.EqualTo(liveProfile));
+            Assert.That(game.Resources.Reputation, Is.Zero);
+            Assert.That(game.CompletedWaves, Is.EqualTo(3));
+            Assert.That(commands.Execute("reputation_status"), Does.Contain("QA Pool (0/10)").And.Contain("Pool: locked"));
+            foreach (var invalid in new[] { "add_reputation", "add_reputation -1", "add_reputation 0",
+                "add_reputation 2147483648", "add_reputation 2.5", "add_reputation 1 extra" })
+                Assert.That(commands.ExecuteResult(invalid).Succeeded, Is.False, invalid);
+
+            var updates = 0;
+            game.ResourcesChanged += _ => updates++;
+            Run("add_reputation 9");
+            Assert.That(game.HasReachedReputationMilestone("qa_pool"), Is.False);
+            Run("add_reputation 1");
+            Assert.That(game.HasReachedReputationMilestone("qa_pool"), Is.True);
+            Assert.That(game.Buildings[(int)BuildingId.Pool].IsOwned, Is.False);
+            Assert.That(commands.Execute("reputation_status"), Does.Contain("Pool: eligible").And.Contain("Bungalows: locked"));
+            Assert.That(commands.ExecuteResult("add_reputation 2147483647").Succeeded, Is.False);
+            Assert.That(updates, Is.EqualTo(2));
+            Run("reputation_reload");
+            Assert.That(game.ProfileId, Is.EqualTo(qaProfile));
+            Assert.That(game.Resources.Reputation, Is.EqualTo(10));
+            Assert.That(game.HasReachedReputationMilestone("qa_pool"), Is.True);
+            Run("next_wave");
+            Assert.That(commands.ExecuteResult("add_reputation 1").Succeeded, Is.False);
+            Assert.That(game.Resources.Reputation, Is.EqualTo(10));
+            Assert.That(live.Data.Reputation, Is.EqualTo(7));
+
+            Assert.That(game.TryReloadProgression(live), Is.True);
+            Assert.That(game.ProfileId, Is.EqualTo(liveProfile));
+            Assert.That(game.Resources.Reputation, Is.EqualTo(7));
+            Assert.That(game.HasReachedReputationMilestone("qa_pool"), Is.False);
+        }
+
+        [Test]
         public void WaveReportCopyKeepsTheCompletedWavesStartAndResultTogether()
         {
             Configure();
@@ -562,6 +609,8 @@ namespace ResortEmpire.Gameplay.Tests
                 if (developmentBuild)
                 {
                     Assert.That(integration.GetType(typeof(DebugCommandManager).FullName), Is.Not.Null);
+                    Assert.That(bootstrap.Methods.Any(method => method.Name == "TryDebugReloadReputation"), Is.True);
+                    Assert.That(runtime.Methods.Any(method => method.Name == nameof(ResortProgressionRuntime.TryDebugAddReputation)), Is.True);
                     Assert.That(panel.Methods.Any(method => method.Name == nameof(DebugModePanel.TogglePerformanceMetrics)), Is.True);
                     Assert.That(panel.Methods.Any(method => method.Name == "ReadAndroidMemory"), Is.True);
                     return;
