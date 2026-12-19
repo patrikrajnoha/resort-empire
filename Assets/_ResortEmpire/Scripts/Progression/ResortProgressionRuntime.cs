@@ -225,6 +225,7 @@ namespace ResortEmpire.Gameplay.Progression
             var targetLevel = building.Level + 1;
             if (building.Level == 0 || targetLevel > config.Capacities.Length
                 || targetLevel <= building.LastOfferedUpgradeLevel
+                || next.Reputation < config.UpgradeReputationRequired(building.Level)
                 || next.Coins < config.UpgradeCosts[building.Level - 1]) return;
 
             building.LastOfferedUpgradeLevel = targetLevel;
@@ -470,7 +471,7 @@ namespace ResortEmpire.Gameplay.Progression
             var next = CaptureCheckpoint();
             var building = next.Buildings[(int)id];
             if (building.Level > 0) return Reject("This building is already owned.");
-            if (next.ClaimedWaves < config.UnlockWaves[(int)id]) return Reject("This building is still locked.");
+            if (!Buildings.States[(int)id].IsEligible) return Reject("This building is still locked.");
             var cost = config.PurchaseCosts[(int)id];
             if (!resources.CanAffordCoins(cost)) return Reject("Not enough Coins.");
             next.Coins -= cost;
@@ -525,6 +526,7 @@ namespace ResortEmpire.Gameplay.Progression
             if (building.Level == 0) return Reject("Purchase this building first.");
             if (building.Level >= config.Capacities.Length) return Reject("This building is already at level 3.");
             var quote = Buildings.States[(int)id];
+            if (!quote.IsUpgradeEligible) return Reject("More Reputation is required for this upgrade.");
             var cost = quote.UpgradeCost.Value;
             if (!resources.CanAffordCoins(cost)) return Reject("Not enough Coins.");
             next.Coins -= cost;
@@ -683,12 +685,12 @@ namespace ResortEmpire.Gameplay.Progression
             var unlocked = false;
             foreach (var building in next.Buildings)
             {
-                if (building.Level != 0 || next.ClaimedWaves < config.UnlockWaves[(int)building.BuildingId])
+                if (building.Level != 0 || !Buildings.States[(int)building.BuildingId].IsEligible)
                     continue;
                 AddPurchasedBuilding(next, building);
                 unlocked = true;
             }
-            return unlocked ? Commit(next) : Reject("No eligible unowned buildings. Complete the required waves first.");
+            return unlocked ? Commit(next) : Reject("No eligible unowned buildings.");
         });
 
         public bool TryDebugResetWorkers() => Execute(() =>
