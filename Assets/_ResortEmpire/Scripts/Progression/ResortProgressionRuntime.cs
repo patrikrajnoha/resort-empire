@@ -56,7 +56,8 @@ namespace ResortEmpire.Gameplay.Progression
             State = new GameState(checkpoint.Phase);
             Clock = new SimulationClock(checkpoint.ActiveWave?.ClockTime ?? 0d);
             Buildings = new BuildingManager(this.config, checkpoint);
-            resources = new ResourceManager(new ResourceSnapshot(checkpoint.Coins, checkpoint.Energy, checkpoint.ResortValue));
+            resources = new ResourceManager(new ResourceSnapshot(checkpoint.Coins, checkpoint.Energy,
+                checkpoint.ResortValue, checkpoint.Reputation));
             calculator = new WaveRewardCalculator(this.config);
             var assignments = ReadWorkers(checkpoint);
             Workers = new WorkerManager(Buildings, State, Array.ConvertAll(checkpoint.Workers, w => w.BuildingId));
@@ -259,7 +260,8 @@ namespace ResortEmpire.Gameplay.Progression
         /// <summary>Checks live state without writing or mutating the simulation.</summary>
         public bool HasUnsavedProgress => pendingCompletion != null || HasPendingTutorialSave
             || Resources.Coins != checkpoint.Coins || Resources.Energy != checkpoint.Energy
-            || Resources.ResortValue != checkpoint.ResortValue || WorkerAssignmentsChangedSinceCheckpoint()
+            || Resources.ResortValue != checkpoint.ResortValue || Resources.Reputation != checkpoint.Reputation
+            || WorkerAssignmentsChangedSinceCheckpoint()
             || TutorialWorkerPracticed != checkpoint.TutorialWorkerPracticed
             || (IsActiveWavePhase
                 && (checkpoint.ActiveWave == null || checkpoint.ActiveWave.ClockTime != Clock.CurrentTime));
@@ -445,7 +447,7 @@ namespace ResortEmpire.Gameplay.Progression
             Waves.ApplyServiceBoost(boost);
             if (dismissRushId != null) Waves.TryDismissSuddenRush(dismissRushId);
             var before = Resources;
-            resources.Apply(new ResourceSnapshot(next.Coins, next.Energy, next.ResortValue));
+            resources.Apply(new ResourceSnapshot(next.Coins, next.Energy, next.ResortValue, next.Reputation));
             Publish(ResourcesChanged, Resources);
             PublishTransaction(ProgressionTransactionKind.EnergyBoostUsed, Waves.CurrentWaveId, buildingId, before);
             return true;
@@ -600,6 +602,7 @@ namespace ResortEmpire.Gameplay.Progression
             next.Coins = Resources.Coins;
             next.Energy = Resources.Energy;
             next.ResortValue = Resources.ResortValue;
+            next.Reputation = Resources.Reputation;
             next.Workers = new WorkerSaveData[Workers.Assignments.Count];
             for (var i = 0; i < next.Workers.Length; i++)
                 next.Workers[i] = new WorkerSaveData { WorkerId = Workers.Assignments[i].WorkerId, BuildingId = Workers.Assignments[i].BuildingId };
@@ -622,14 +625,14 @@ namespace ResortEmpire.Gameplay.Progression
             pendingTutorialTabletStarted = false;
             pendingIslandTips = IslandTutorialTip.None;
             pendingCompletion = null;
-            resources.Apply(new ResourceSnapshot(next.Coins, next.Energy, next.ResortValue));
+            resources.Apply(new ResourceSnapshot(next.Coins, next.Energy, next.ResortValue, next.Reputation));
             Buildings.Apply(next);
             rewards.Apply(next.Result);
             Workers.RestoreAssignments(assignments);
             if (State.CurrentState != next.Phase && !State.TryTransition(next.Phase))
                 throw new InvalidOperationException("Committed an illegal lifecycle transition.");
             if (previousResources.Coins != Resources.Coins || previousResources.Energy != Resources.Energy
-                || previousResources.ResortValue != Resources.ResortValue)
+                || previousResources.ResortValue != Resources.ResortValue || previousResources.Reputation != Resources.Reputation)
                 Publish(ResourcesChanged, Resources);
             Publish(BuildingsChanged, Buildings.States);
             for (var i = 0; i < previousWorkers.Count; i++)
@@ -766,7 +769,7 @@ namespace ResortEmpire.Gameplay.Progression
             var data = new ProgressionSaveData
             {
                 ProfileId = Guid.NewGuid().ToString("N"), Coins = config.InitialCoins, Energy = config.InitialEnergy,
-                ResortValue = config.InitialResortValue, Phase = GamePhase.AWAITING_WAVE,
+                ResortValue = config.InitialResortValue, Reputation = config.InitialReputation, Phase = GamePhase.AWAITING_WAVE,
                 Buildings = new BuildingSaveData[5], Workers = new WorkerSaveData[config.InitialWorkers.Length]
             };
             for (var i = 0; i < 5; i++)
@@ -781,7 +784,7 @@ namespace ResortEmpire.Gameplay.Progression
             if (data == null || data.Version != 1) throw new InvalidDataException("Unsupported or missing save version.");
             Guid profile;
             Check(Guid.TryParseExact(data.ProfileId, "N", out profile), "Invalid profile ID.");
-            Check(data.Coins >= 0 && data.Energy >= 0 && data.ResortValue >= 0, "Negative saved resources.");
+            Check(data.Coins >= 0 && data.Energy >= 0 && data.ResortValue >= 0 && data.Reputation >= 0, "Negative saved resources.");
             Check(data.ClaimedWaves >= 0 && data.ClaimedWaves <= config.BaseDemand.Length && IsCheckpointPhase(data.Phase), "Invalid saved progress.");
             if (data.ActiveWave != null)
                 Check(data.Phase == GamePhase.AWAITING_WAVE && data.Result == null
@@ -824,7 +827,7 @@ namespace ResortEmpire.Gameplay.Progression
                     && ValidId(r.OfferedBuilding)
                     && data.Buildings[(int)r.OfferedBuilding].LastOfferedUpgradeLevel == r.OfferedUpgradeLevel),
                     "Invalid saved upgrade offer.");
-                Check(r.ServedUnits > 0 && r.Coins >= 0 && r.Energy >= 0 && r.ResortValue >= 0
+                Check(r.ServedUnits > 0 && r.Coins >= 0 && r.Energy >= 0 && r.ResortValue >= 0 && r.Reputation >= 0
                     && ProgressionConfig.Finite(r.Satisfaction) && r.Satisfaction >= 0 && r.Satisfaction <= 100
                     && r.Stars >= 1 && r.Stars <= 5 && (!r.Perfect || r.Satisfaction == 100), "Invalid saved result.");
                 Check(r.Waiting != null && r.Waiting.Length > 0 && r.Waiting.Length <= 5, "Missing waiting statistics.");
