@@ -629,9 +629,10 @@ namespace ResortEmpire.Gameplay.Integration
         public bool IsDebugSession => progressionPersistence is DebugSessionPersistence;
         public int DebugSimulationSpeed => debugSimulationSpeed;
         internal bool DebugWaveFinishQueued => debugCompleteOnResume;
+        internal bool IsWorkerDebugPreset => progressionPersistence is DebugSessionPersistence session && session.WorkerPreset;
         internal bool DebugPresetWouldReplace(int wave) =>
             progressionPersistence is DebugSessionPersistence session
-                && (session.ReputationConfig != null || debugPresetWave != wave || CompletedWaves != wave - 1);
+                && (session.OverrideConfig != null || debugPresetWave != wave || CompletedWaves != wave - 1);
         public bool DebugTutorialEnabled { get; internal set; } = true;
 
         public ResortGameplayCommandResult TryDebugAddResources(int coins, int energy) =>
@@ -644,13 +645,14 @@ namespace ResortEmpire.Gameplay.Integration
             ResortGameplayCommandResult.Rejected("Select a wave to start an isolated QA session.");
 
         internal ResortGameplayCommandResult TryDebugSetBuildingLevel(BuildingId? building, int level) =>
-            ProgressionCommand(() => progression.TryDebugSetBuildingLevel(building, level));
+            ProgressionCommand(() => progression.TryDebugSetBuildingLevel(building, level, IsWorkerDebugPreset));
         internal ResortGameplayCommandResult TryDebugUnlockAvailableBuildings() =>
             ProgressionCommand(() => progression.TryDebugUnlockAvailableBuildings());
         internal ResortGameplayCommandResult TryDebugResetWorkers() =>
             ProgressionCommand(() => progression.TryDebugResetWorkers());
 
-        internal ResortGameplayCommandResult TryDebugSelectWave(int wave, bool reset = false, int? reputationThreshold = null)
+        internal ResortGameplayCommandResult TryDebugSelectWave(int wave, bool reset = false, int? reputationThreshold = null,
+            bool workerPreset = false)
         {
             if (!IsConfigured || progression == null)
                 return ResortGameplayCommandResult.Unavailable("No active gameplay session.");
@@ -663,57 +665,87 @@ namespace ResortEmpire.Gameplay.Integration
                 return ResortGameplayCommandResult.Rejected("Select a wave while awaiting the next wave. Close Save Manager first.");
             if (!IsDebugSession && progression.HasUnsavedProgress)
                 return ResortGameplayCommandResult.Rejected("Save the current resort before starting a QA session.");
-            if (!reset && !reputationThreshold.HasValue && IsDebugSession && !DebugPresetWouldReplace(wave))
+            if (!reset && !workerPreset && !reputationThreshold.HasValue && IsDebugSession && !DebugPresetWouldReplace(wave))
                 return ResortGameplayCommandResult.Success($"QA Wave {wave} is already selected.");
 
             var config = progressionConfig;
-            ProgressionConfig reputationConfig = null;
+            ProgressionConfig overrideConfig = null;
             if (reputationThreshold.HasValue)
             {
-                reputationConfig = config.Copy();
-                reputationConfig.InitialReputation = 0;
-                reputationConfig.ReputationMilestones = new[]
+                overrideConfig = config.Copy();
+                overrideConfig.InitialReputation = 0;
+                overrideConfig.ReputationMilestones = new[]
                 {
                     new ReputationMilestone { Id = "qa_pool", Label = "QA Pool", Threshold = reputationThreshold.Value }
                 };
-                reputationConfig.BuildingReputationGates = new string[config.UnlockWaves.Length];
-                reputationConfig.BuildingReputationGates[(int)BuildingId.Pool] = "qa_pool";
-                reputationConfig.UpgradeReputationGates = null;
+                overrideConfig.BuildingReputationGates = new string[config.UnlockWaves.Length];
+                overrideConfig.BuildingReputationGates[(int)BuildingId.Pool] = "qa_pool";
+                overrideConfig.UpgradeReputationGates = null;
             }
-            var effectiveConfig = reputationConfig ?? config;
-            var preset = ResortProgressionRuntime.CreateDebugWavePreset(effectiveConfig, wave);
-            var persistence = new DebugSessionPersistence(preset, reputationConfig);
+            if (workerPreset)
+            {
+                overrideConfig = config.Copy();
+                overrideConfig.WorkerSlotsByLevel = null;
+                overrideConfig.WorkerRecruitmentCapRatio = .8d;
+                overrideConfig.InitialWorkers = new[] { BuildingId.Reception, BuildingId.Restaurant };
+                overrideConfig.UnlockWaves[(int)BuildingId.Pool] = Math.Min(wave - 1, config.UnlockWaves[(int)BuildingId.Pool]);
+                overrideConfig.UnlockWaves[(int)BuildingId.Bungalows] = Math.Min(wave - 1, config.UnlockWaves[(int)BuildingId.Bungalows]);
+                overrideConfig.UtilizationStaffed = 1d;
+                overrideConfig.UtilizationEmpty = .33d;
+                overrideConfig.SecondWorkerUtilizationGain = .30d;
+                overrideConfig.ThirdWorkerUtilizationGain = .15d;
+            }
+            var effectiveConfig = overrideConfig ?? config;
+            var preset = workerPreset ? ResortProgressionRuntime.CreateDebugWorkerPreset(effectiveConfig, wave)
+                : ResortProgressionRuntime.CreateDebugWavePreset(effectiveConfig, wave);
+            var persistence = new DebugSessionPersistence(preset, overrideConfig, workerPreset);
             var next = new ResortProgressionRuntime(effectiveConfig, persistence);
             DisposeRuntimeSubscriptions();
             BindProgression(config, persistence, next);
             debugPresetWave = wave;
             Notify(ResourcesChanged, Resources);
             Notify(BuildingsChanged, Buildings);
+            if (workerPreset)
+                return ResortGameplayCommandResult.Success("Worker QA preset ready. Reception is Level 5 and Restaurant is Level 4.");
             return ResortGameplayCommandResult.Success(
                 $"QA Wave {wave} is ready. This temporary resort starts with the default buildings, Workers and balances. Skipped rewards were not paid.");
         }
 
-        internal ResortGameplayCommandResult TryDebugReloadReputation()
+        internal ResortGameplayCommandResult TryDebugReloadReputation() => TryDebugReloadCheckpoint(false);
+
+        internal ResortGameplayCommandResult TryDebugReloadWorkers() => TryDebugReloadCheckpoint(true);
+
+        private ResortGameplayCommandResult TryDebugReloadCheckpoint(bool workerPreset)
         {
             if (!(progressionPersistence is DebugSessionPersistence session)) return DebugSessionRequired();
-            if (CurrentPhase != GamePhase.AWAITING_WAVE || progression.HasUnsavedProgress
+            if (workerPreset && !session.WorkerPreset)
+                return ResortGameplayCommandResult.Rejected("Run worker_preset before reloading Worker assignments.");
+            var activeWorkerWave = workerPreset && CurrentPhase == GamePhase.WAVE_ACTIVE;
+            if ((!activeWorkerWave && CurrentPhase != GamePhase.AWAITING_WAVE)
+                || (!activeWorkerWave && progression.HasUnsavedProgress)
                 || GameSessionNavigator.IsTransitioning || DebugModalState.SaveSlotsOpen)
-                return ResortGameplayCommandResult.Rejected("Save QA progress and close Save Manager before reloading between waves.");
+                return ResortGameplayCommandResult.Rejected("Save QA progress and close Save Manager before reloading.");
+            if (activeWorkerWave && !progression.TrySaveProgress())
+                return ResortGameplayCommandResult.Rejected(progression.LastCommandError);
 
-            var path = Path.Combine(Application.temporaryCachePath, $"resort-qa-reputation-{Guid.NewGuid():N}.json");
+            var path = Path.Combine(Application.temporaryCachePath, $"resort-qa-checkpoint-{Guid.NewGuid():N}.json");
             try
             {
                 var disk = new JsonFileProgressionPersistence(path);
                 disk.Save(session.Load());
-                var restored = new DebugSessionPersistence(disk.Load(), session.ReputationConfig);
-                var next = new ResortProgressionRuntime(session.ReputationConfig ?? progressionConfig, restored);
+                var restored = new DebugSessionPersistence(disk.Load(), session.OverrideConfig, session.WorkerPreset);
+                var next = new ResortProgressionRuntime(session.OverrideConfig ?? progressionConfig, restored);
                 var wave = debugPresetWave;
+                var previous = CurrentPhase;
                 DisposeRuntimeSubscriptions();
                 BindProgression(progressionConfig, restored, next);
                 debugPresetWave = wave;
                 Notify(ResourcesChanged, Resources);
                 Notify(BuildingsChanged, Buildings);
-                return ResortGameplayCommandResult.Success($"Restored QA checkpoint from disk. Reputation: {Resources.Reputation}.");
+                if (previous != CurrentPhase) HandleStateChanged(previous, CurrentPhase);
+                return ResortGameplayCommandResult.Success(workerPreset
+                    ? "Restored Worker assignments and wave checkpoint from disk."
+                    : $"Restored QA checkpoint from disk. Reputation: {Resources.Reputation}.");
             }
             catch (Exception exception) when (IsConfigurationFailure(exception))
             {
@@ -745,12 +777,14 @@ namespace ResortEmpire.Gameplay.Integration
         {
             private ProgressionSaveData checkpoint;
 
-            public DebugSessionPersistence(ProgressionSaveData preset, ProgressionConfig reputationConfig = null)
+            public DebugSessionPersistence(ProgressionSaveData preset, ProgressionConfig overrideConfig = null, bool workerPreset = false)
             {
-                ReputationConfig = reputationConfig;
+                OverrideConfig = overrideConfig;
+                WorkerPreset = workerPreset;
                 Save(preset);
             }
-            public ProgressionConfig ReputationConfig { get; }
+            public ProgressionConfig OverrideConfig { get; }
+            public bool WorkerPreset { get; }
             public ProgressionSaveData Load() => checkpoint.Copy();
             public void Save(ProgressionSaveData data) => checkpoint = data.Copy();
         }

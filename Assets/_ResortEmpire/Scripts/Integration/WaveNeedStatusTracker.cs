@@ -23,7 +23,7 @@ namespace ResortEmpire.Gameplay.Integration
         None = 0,
         /// <summary>The building has no Worker and serves slowly. Moving a Worker helps right away.</summary>
         MissingWorker = 1,
-        /// <summary>A Worker is assigned and every seat is busy. Only more capacity (or Energy) helps.</summary>
+        /// <summary>At least one Worker is assigned and guests are waiting for available seats.</summary>
         ServiceCapacity = 2
     }
 
@@ -85,7 +85,11 @@ namespace ResortEmpire.Gameplay.Integration
     public readonly struct NeedQueueObservation
     {
         public NeedQueueObservation(NeedType needType, int served, int total, int waiting, int inService, int capacity, bool isStaffed)
+            : this(needType, served, total, waiting, inService, capacity, isStaffed ? 1 : 0) { }
+
+        public NeedQueueObservation(NeedType needType, int served, int total, int waiting, int inService, int capacity, int workers)
         {
+            if (workers < 0) throw new ArgumentOutOfRangeException(nameof(workers));
             if (served < 0) throw new ArgumentOutOfRangeException(nameof(served), served, "Served units cannot be negative.");
             if (total < 0) throw new ArgumentOutOfRangeException(nameof(total), total, "Total demand cannot be negative.");
             if (waiting < 0) throw new ArgumentOutOfRangeException(nameof(waiting), waiting, "The waiting queue cannot be negative.");
@@ -99,7 +103,7 @@ namespace ResortEmpire.Gameplay.Integration
             Waiting = waiting;
             InService = inService;
             Capacity = capacity;
-            IsStaffed = isStaffed;
+            AssignedWorkers = workers;
         }
 
         public NeedType NeedType { get; }
@@ -109,7 +113,8 @@ namespace ResortEmpire.Gameplay.Integration
         public int Waiting { get; }
         public int InService { get; }
         public int Capacity { get; }
-        public bool IsStaffed { get; }
+        public int AssignedWorkers { get; }
+        public bool IsStaffed => AssignedWorkers > 0;
     }
 
     public readonly struct NeedStatusSnapshot
@@ -123,7 +128,7 @@ namespace ResortEmpire.Gameplay.Integration
             Waiting = need.Waiting;
             InService = need.InService;
             Capacity = need.Capacity;
-            IsStaffed = need.IsStaffed;
+            AssignedWorkers = need.AssignedWorkers;
             Status = status;
             PreviousStatus = previousStatus;
         }
@@ -137,7 +142,8 @@ namespace ResortEmpire.Gameplay.Integration
         public int Waiting { get; }
         public int InService { get; }
         public int Capacity { get; }
-        public bool IsStaffed { get; }
+        public int AssignedWorkers { get; }
+        public bool IsStaffed => AssignedWorkers > 0;
         public NeedServiceStatus Status { get; }
         public NeedServiceStatus PreviousStatus { get; }
 
@@ -239,15 +245,19 @@ namespace ResortEmpire.Gameplay.Integration
             if (snapshot == null)
                 throw new ArgumentNullException(nameof(snapshot));
 
-            var staffed = new HashSet<BuildingId>();
+            var staffed = new Dictionary<BuildingId, int>();
             foreach (var worker in snapshot.WorkerAssignments)
-                staffed.Add(worker.BuildingId);
+            {
+                staffed.TryGetValue(worker.BuildingId, out var count);
+                staffed[worker.BuildingId] = count + 1;
+            }
 
             var needs = new List<NeedQueueObservation>(snapshot.Needs.Count);
             foreach (var need in snapshot.Needs)
             {
+                staffed.TryGetValue(need.BuildingId, out var count);
                 needs.Add(new NeedQueueObservation(need.NeedType, need.CompletedUnits, need.DemandTotal,
-                    need.WaitingQueueLength, need.ActiveServiceCount, need.Capacity, staffed.Contains(need.BuildingId)));
+                    need.WaitingQueueLength, need.ActiveServiceCount, need.Capacity, count));
             }
             return Update(snapshot.WaveId, snapshot.ArrivalsClosed, needs, simulationTime);
         }
@@ -283,11 +293,11 @@ namespace ResortEmpire.Gameplay.Integration
                     memory.Add(need.NeedType, state);
                 }
 
-                var gained = state.HasSample && need.IsStaffed && !state.WasStaffed;
-                var lost = state.HasSample && !need.IsStaffed && state.WasStaffed;
+                var gained = state.HasSample && need.AssignedWorkers > state.PreviousWorkerCount;
+                var lost = state.HasSample && need.AssignedWorkers < state.PreviousWorkerCount;
                 var previous = state.Status;
                 state.Status = Next(state, need, arrivalsClosed, simulationTime, gained, lost);
-                state.WasStaffed = need.IsStaffed;
+                state.PreviousWorkerCount = need.AssignedWorkers;
                 state.HasSample = true;
                 statuses.Add(new NeedStatusSnapshot(need, state.Status, previous));
 
@@ -446,7 +456,7 @@ namespace ResortEmpire.Gameplay.Integration
         {
             public NeedServiceStatus Status;
             public bool HasSample;
-            public bool WasStaffed;
+            public int PreviousWorkerCount;
             public int PeakQueue;
             public int LowQueue;
             public bool WindowOpen;

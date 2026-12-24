@@ -12,7 +12,8 @@ namespace ResortEmpire.Gameplay.Progression
             UnlockWave = config.UnlockWaves[(int)BuildingId];
             PurchaseReputationRequired = config.BuildingReputationRequired(BuildingId);
             IsEligible = Level > 0 || (completedWaves >= UnlockWave && reputation >= PurchaseReputationRequired);
-            Capacity = config.Capacities[Math.Max(0, Level - 1)];
+            Capacity = config.CapacityAtLevel(Level);
+            WorkerSlotCount = config.WorkerSlots(BuildingId, Level);
             ServiceDuration = config.ServiceDurations[(int)BuildingId];
             PurchaseCost = config.PurchaseCosts[(int)BuildingId];
             var canUpgrade = Level > 0 && Level < config.Capacities.Length;
@@ -30,7 +31,7 @@ namespace ResortEmpire.Gameplay.Progression
         public int UnlockWave { get; }
         public int PurchaseReputationRequired { get; }
         public int Capacity { get; }
-        public int WorkerSlotCount => 1;
+        public int WorkerSlotCount { get; }
         public double ServiceDuration { get; }
         public int PurchaseCost { get; }
         public int? UpgradeCost => IsTutorialUpgradeFree ? 0 : RegularUpgradeCost;

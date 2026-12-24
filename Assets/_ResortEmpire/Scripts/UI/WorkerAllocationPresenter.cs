@@ -40,6 +40,8 @@ namespace ResortEmpire.UI
         private static readonly Color DestinationCard = new Color32(255, 244, 219, 255);
 
         private readonly List<ChefCardView> cards = new List<ChefCardView>();
+        private readonly List<Button> destinationButtons = new List<Button>();
+        private BuildingId? selectedDestination;
         private readonly List<BuildingId> cardBuildings = new List<BuildingId>();
         private RectTransform sheet;
         private RectTransform content;
@@ -88,6 +90,7 @@ namespace ResortEmpire.UI
             if (navigation != null) navigation.WorkerAllocationContextChanged += HandleContextChanged;
             if (swipeDismiss != null) swipeDismiss.ResetPosition();
             moveFeedback = null;
+            selectedDestination = null;
             if (gameplay == null) return;
             gameplay.StateChanged += HandleStateChanged;
             gameplay.WorkerAssignmentChanged += HandleWorkerAssignmentChanged;
@@ -110,14 +113,19 @@ namespace ResortEmpire.UI
         private void HandleContextChanged()
         {
             moveFeedback = null;
+            selectedDestination = null;
             Refresh();
         }
 
         // Target, focus and the move destination all come from one shared rule, so the buttons,
         // the header and Move() can never disagree about which building S3 is for.
-        private WorkerAllocationContext CaptureContext() => navigation != null
-            ? navigation.CaptureWorkerAllocationContext()
-            : WorkerAllocationContext.Capture(gameplay, null, null);
+        private WorkerAllocationContext CaptureContext()
+        {
+            var context = navigation != null ? navigation.CaptureWorkerAllocationContext()
+                : WorkerAllocationContext.Capture(gameplay, null, null);
+            return selectedDestination.HasValue && !context.Target.HasValue
+                ? WorkerAllocationContext.Capture(gameplay, selectedDestination, context.Focus) : context;
+        }
 
         private void Refresh()
         {
@@ -130,13 +138,13 @@ namespace ResortEmpire.UI
             for (var i = 0; i < cards.Count; i++)
             {
                 cards[i].gameObject.SetActive(i < cardBuildings.Count);
-                if (i < cardBuildings.Count) Bind(cards[i], cardBuildings[i], context);
+                if (i < cardBuildings.Count) Bind(cards[i], destinationButtons[i], cardBuildings[i], context);
             }
             Layout(cardBuildings.Count);
 
             var destination = context.Destination;
             var focus = context.Focus;
-            var sourceName = focus.HasValue && context.IsStaffed(focus.Value)
+            var sourceName = focus.HasValue && focus != destination && context.IsStaffed(focus.Value)
                 ? ResortUiText.BuildingName(focus.Value)
                 : null;
             if (destination.HasValue)
@@ -146,29 +154,36 @@ namespace ResortEmpire.UI
             }
             else
                 header.text = context.Target.HasValue
-                    ? ResortUiText.BuildingName(context.Target.Value) + " is staffed"
+                    ? ResortUiText.BuildingName(context.Target.Value) + (context.HasMultipleSlots ? " has no free slots" : " is staffed")
                     : "All buildings staffed";
 
             if (moveFeedback != null) subtitle.text = moveFeedback;
             else if (!destination.HasValue) subtitle.text = string.Empty;
             else if (!context.MovesAllowed) subtitle.text = "Worker moves are currently unavailable.";
+            else if (context.HasMultipleSlots && CanSelectDestination)
+                subtitle.text = "Tap a building image to pick the destination, then move one Worker.";
             else if (sourceName != null)
                 subtitle.text = $"Move the Worker from {sourceName} or pick another staffed building.";
-            else subtitle.text = "Pick a staffed building. Moving its Worker slows it down.";
+            else subtitle.text = "Pick a staffed building. Moving a Worker slows it down.";
         }
 
-        private void Bind(ChefCardView card, BuildingId building, WorkerAllocationContext context)
+        private bool CanSelectDestination => navigation == null || !navigation.WorkerAllocationTarget.HasValue;
+
+        private void Bind(ChefCardView card, Button destinationButton, BuildingId building, WorkerAllocationContext context)
         {
             var isStaffed = context.IsStaffed(building);
             var isDestination = context.Destination == building;
             card.ChefName.text = ResortUiText.BuildingName(building);
-            card.Status.text = isStaffed ? "Staffed" : "Vacant";
+            card.Status.text = $"{context.Assigned(building)}/{context.Slots(building)} Workers";
             card.Status.color = isStaffed ? MutedInk : DestinationInk;
             var iconIndex = (int)building;
             card.Portrait.sprite = buildingIcons != null && iconIndex >= 0 && iconIndex < buildingIcons.Length
                 ? buildingIcons[iconIndex]
                 : null;
             card.Portrait.enabled = card.Portrait.sprite != null;
+            destinationButton.interactable = context.HasMultipleSlots && CanSelectDestination
+                && context.MovesAllowed && context.HasFreeSlot(building) && !isDestination;
+            card.Portrait.raycastTarget = destinationButton.interactable;
 
             card.GetComponent<Image>().color = isDestination ? DestinationCard : Color.white;
             var button = card.SelectButton;
@@ -198,6 +213,14 @@ namespace ResortEmpire.UI
         {
             var index = cards.Count;
             cards.Add(card);
+            var destinationButton = card.Portrait.gameObject.GetComponent<Button>();
+            if (destinationButton == null) destinationButton = card.Portrait.gameObject.AddComponent<Button>();
+            destinationButton.transition = Selectable.Transition.None;
+            destinationButton.targetGraphic = card.Portrait;
+            card.Portrait.canvasRenderer.SetColor(Color.white);
+            destinationButton.onClick.RemoveAllListeners();
+            destinationButton.onClick.AddListener(() => SelectDestination(index));
+            destinationButtons.Add(destinationButton);
             card.Selected.AddListener(() => Move(index));
         }
 
@@ -375,6 +398,17 @@ namespace ResortEmpire.UI
             rect.offsetMax = new Vector2(-right, -top);
         }
 
+        private void SelectDestination(int index)
+        {
+            if (index >= cardBuildings.Count || !CanSelectDestination) return;
+            var context = CaptureContext();
+            var building = cardBuildings[index];
+            if (!context.MovesAllowed || !context.HasFreeSlot(building)) return;
+            selectedDestination = building;
+            moveFeedback = null;
+            Refresh();
+        }
+
         private void Move(int index)
         {
             if (index >= cardBuildings.Count) return;
@@ -386,7 +420,7 @@ namespace ResortEmpire.UI
             var command = gameplay.TryReassignWorker(source, destination.Value);
             if (command.Succeeded)
             {
-                // Zero-sum feedback: name both the helped and the now-vacant building.
+                // Name both services so the player can see the effect of this move.
                 moveFeedback = ResortUiText.BuildingName(destination.Value) + " speeds up. "
                     + ResortUiText.BuildingName(source) + " slows down.";
                 Refresh();

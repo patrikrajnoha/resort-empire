@@ -56,6 +56,12 @@ namespace ResortEmpire.Gameplay.Progression
         public int[] UnlockWaves;
         public double[] ServiceDurations;
         public BuildingId[] InitialWorkers;
+        // Optional slot limits for Levels 1–5. Empty uses the standard staffing rules.
+        public int[] WorkerSlotsByLevel;
+        // Zero uses the Prototype headcount. The MVP ratio counts all owned regular slots.
+        public double WorkerRecruitmentCapRatio;
+        public double SecondWorkerUtilizationGain;
+        public double ThirdWorkerUtilizationGain;
         public int[] BaseDemand;
         public ScriptedWaveProgression[] ScriptedWaves;
         public double IncomingDuration;
@@ -84,7 +90,19 @@ namespace ResortEmpire.Gameplay.Progression
         public double OptionalEnergyVideoSeconds = 5d;
 
         public WaveSimulationConfig SimulationConfig =>
-            new WaveSimulationConfig(IncomingDuration, UtilizationStaffed, UtilizationEmpty);
+            new WaveSimulationConfig(IncomingDuration, UtilizationStaffed, UtilizationEmpty,
+                SecondWorkerUtilizationGain, ThirdWorkerUtilizationGain);
+
+        public const int MaximumStaffingLevel = 5;
+
+        public int WorkerSlots(BuildingId building, int level)
+        {
+            // Spa has no ordinary building/need ID and cannot enter regular staffing.
+            if ((int)building < 0 || (int)building >= 5 || level < 1 || level > MaximumStaffingLevel) return 0;
+            return WorkerSlotsByLevel?.Length == MaximumStaffingLevel ? WorkerSlotsByLevel[level - 1] : Math.Max(1, level - 2);
+        }
+
+        internal int CapacityAtLevel(int level) => Capacities[Math.Clamp(level - 1, 0, Capacities.Length - 1)];
 
         internal long MaximumWaveDemand => Math.Max(
             (long)BaseDemand.Max() * 5,
@@ -100,6 +118,7 @@ namespace ResortEmpire.Gameplay.Progression
             copy.UnlockWaves = (int[])UnlockWaves.Clone();
             copy.ServiceDurations = (double[])ServiceDurations.Clone();
             copy.InitialWorkers = (BuildingId[])InitialWorkers.Clone();
+            copy.WorkerSlotsByLevel = WorkerSlotsByLevel?.ToArray();
             copy.BaseDemand = (int[])BaseDemand.Clone();
             copy.ScriptedWaves = ScriptedWaves == null ? null : (ScriptedWaveProgression[])ScriptedWaves.Clone();
             copy.StarThresholds = (double[])StarThresholds.Clone();
@@ -117,6 +136,14 @@ namespace ResortEmpire.Gameplay.Progression
         {
             Require(InitialCoins >= 0 && InitialEnergy >= 0 && InitialResortValue >= 0, "Negative initial resources.");
             ValidateReputation();
+            Require(WorkerRecruitmentCapRatio == 0d || (WorkerRecruitmentCapRatio >= .8d && WorkerRecruitmentCapRatio < 1d),
+                "The Worker cap ratio must cover the bundled Prototype Workers and leave a slot free.");
+            Require(WorkerSlotsByLevel == null || WorkerSlotsByLevel.Length == 0
+                || (WorkerSlotsByLevel.Length == MaximumStaffingLevel
+                    && WorkerSlotsByLevel[0] == 1 && WorkerSlotsByLevel[1] == 1 && WorkerSlotsByLevel[2] == 1
+                    && WorkerSlotsByLevel[3] >= 1 && WorkerSlotsByLevel[3] <= 2
+                    && WorkerSlotsByLevel[4] >= WorkerSlotsByLevel[3] && WorkerSlotsByLevel[4] <= 3),
+                "Worker slots must follow the regular building level limits.");
             Require(EnergyBoostCost > 0 && EnergyBoostTimeReduction > 0d && EnergyBoostTimeReduction < 1d
                 && Finite(EnergyBoostDuration) && EnergyBoostDuration > 0d, "Invalid Energy boost configuration.");
             Require(OptionalEnergyReward > 0 && Finite(OptionalEnergyVideoSeconds) && OptionalEnergyVideoSeconds > 0d,

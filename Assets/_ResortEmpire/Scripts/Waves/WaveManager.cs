@@ -251,7 +251,7 @@ namespace ResortEmpire.Gameplay.Waves
 
             var reassigned = workerProvider.TryReassignWorker(sourceBuildingId, destinationBuildingId);
             if (reassigned)
-                SynchronizeWorkerUtilization();
+                RefreshWorkerUtilization();
             return reassigned;
         }
 
@@ -465,7 +465,7 @@ namespace ResortEmpire.Gameplay.Waves
             ActivateDueEvents();
             EmitDueBaseDemand();
             EmitDueScheduledDemand();
-            SynchronizeWorkerUtilization();
+            RefreshWorkerUtilization();
             AdmitWaitingUnits();
         }
 
@@ -684,13 +684,11 @@ namespace ResortEmpire.Gameplay.Waves
             return null;
         }
 
-        private void SynchronizeWorkerUtilization()
+        public void RefreshWorkerUtilization()
         {
             foreach (var building in buildings)
             {
-                var utilization = workerProvider.GetAssignedWorkerCount(building.BuildingId) > 0
-                    ? config.UtilizationStaffed
-                    : config.UtilizationEmpty;
+                var utilization = config.UtilizationForWorkers(workerProvider.GetAssignedWorkerCount(building.BuildingId));
                 var boost = building.Boost;
                 if (boost.ExpiresAt > clock.CurrentTime)
                     utilization *= boost.SpeedMultiplier;
