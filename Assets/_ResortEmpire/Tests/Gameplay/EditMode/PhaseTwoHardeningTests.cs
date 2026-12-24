@@ -114,26 +114,26 @@ namespace ResortEmpire.Gameplay.Tests
         }
 
         [Test]
-        public void OccupiedDestinationIsRejectedEvenWhenProviderDeclaresTwoSlots()
+        public void OccupiedDestinationAcceptsOneWorkerWhenProviderDeclaresTwoSlots()
         {
             var state = new GameState();
             var provider = new TestBuildingProvider();
             var workers = new WorkerManager(provider, state, new[] { BuildingId.Reception, BuildingId.Restaurant });
             provider.SetWorkerSlotCount(BuildingId.Restaurant, 2);
-            var before = new List<WorkerAssignmentSnapshot>(workers.Assignments);
             var changeCount = 0;
             workers.AssignmentChanged += _ => changeCount++;
 
-            Assert.That(workers.TryReassignWorker(BuildingId.Reception, BuildingId.Restaurant), Is.False);
-            Assert.That(workers.Assignments, Is.EqualTo(before));
-            Assert.That(changeCount, Is.Zero);
+            Assert.That(workers.TryReassignWorker(BuildingId.Reception, BuildingId.Restaurant), Is.True);
+            Assert.That(workers.GetAssignedWorkerCount(BuildingId.Restaurant), Is.EqualTo(2));
+            Assert.That(workers.WorkerCount, Is.EqualTo(2));
+            Assert.That(changeCount, Is.EqualTo(1));
         }
 
         [Test]
-        public void InvalidPrototypeSlotConfigurationIsRejectedDuringInitialization()
+        public void InitialAssignmentWithoutAnAvailableWorkerSlotIsRejected()
         {
-            var provider = new TestBuildingProvider(workerSlotCount: 2);
-            Assert.Throws<InvalidOperationException>(() => new WorkerManager(
+            var provider = new TestBuildingProvider(workerSlotCount: 0);
+            Assert.Throws<ArgumentException>(() => new WorkerManager(
                 provider,
                 new GameState(),
                 new[] { BuildingId.Reception, BuildingId.Restaurant }));

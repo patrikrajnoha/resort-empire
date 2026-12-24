@@ -161,7 +161,8 @@ namespace ResortEmpire.Gameplay.Waves
     /// <summary>Explicit runtime tuning/configuration input; no balancing values are hidden in the engine.</summary>
     public sealed class WaveSimulationConfig
     {
-        public WaveSimulationConfig(double incomingDuration, double utilizationStaffed, double utilizationEmpty)
+        public WaveSimulationConfig(double incomingDuration, double utilizationStaffed, double utilizationEmpty,
+            double secondWorkerGain = 0d, double thirdWorkerGain = 0d)
         {
             if (!IsFiniteNonNegative(incomingDuration))
                 throw new ArgumentOutOfRangeException(nameof(incomingDuration), incomingDuration, "Incoming duration must be finite and non-negative.");
@@ -170,14 +171,27 @@ namespace ResortEmpire.Gameplay.Waves
             if (!IsFinitePositive(utilizationEmpty))
                 throw new ArgumentOutOfRangeException(nameof(utilizationEmpty), utilizationEmpty, "Empty-building utilization must be finite and positive.");
 
+            if ((secondWorkerGain != 0d || thirdWorkerGain != 0d)
+                && (!IsFinitePositive(secondWorkerGain) || !IsFinitePositive(thirdWorkerGain)
+                    || secondWorkerGain >= utilizationStaffed - utilizationEmpty || thirdWorkerGain >= secondWorkerGain
+                    || !IsFinitePositive(utilizationStaffed + secondWorkerGain + thirdWorkerGain)))
+                throw new ArgumentOutOfRangeException(nameof(secondWorkerGain), "Worker gains must be finite, positive and strictly diminishing.");
+
             IncomingDuration = incomingDuration;
             UtilizationStaffed = utilizationStaffed;
             UtilizationEmpty = utilizationEmpty;
+            SecondWorkerGain = secondWorkerGain;
+            ThirdWorkerGain = thirdWorkerGain;
         }
 
         public double IncomingDuration { get; }
         public double UtilizationStaffed { get; }
         public double UtilizationEmpty { get; }
+        public double SecondWorkerGain { get; }
+        public double ThirdWorkerGain { get; }
+
+        public double UtilizationForWorkers(int count) => count <= 0 ? UtilizationEmpty
+            : UtilizationStaffed + (count >= 2 ? SecondWorkerGain : 0d) + (count >= 3 ? ThirdWorkerGain : 0d);
 
         private static bool IsFinitePositive(double value)
         {

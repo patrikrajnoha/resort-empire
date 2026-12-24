@@ -10,6 +10,7 @@ namespace ResortEmpire.Gameplay.Staff
     {
         private readonly IBuildingSnapshotProvider buildingProvider;
         private readonly GameState gameState;
+        private readonly double recruitmentCapRatio;
         private readonly List<WorkerAssignmentSnapshot> assignments = new List<WorkerAssignmentSnapshot>();
         private readonly HashSet<BuildingId> knownOwnedBuildings = new HashSet<BuildingId>();
         private IActiveWaveConfigurationGuard configurationGuard;
@@ -20,17 +21,19 @@ namespace ResortEmpire.Gameplay.Staff
         public WorkerManager(
             IBuildingSnapshotProvider buildingProvider,
             GameState gameState,
-            IEnumerable<BuildingId> initialAssignments)
+            IEnumerable<BuildingId> initialAssignments,
+            double recruitmentCapRatio = 0)
         {
             this.buildingProvider = buildingProvider ?? throw new ArgumentNullException(nameof(buildingProvider));
             this.gameState = gameState ?? throw new ArgumentNullException(nameof(gameState));
+            this.recruitmentCapRatio = recruitmentCapRatio;
             if (initialAssignments == null)
                 throw new ArgumentNullException(nameof(initialAssignments));
 
-            var buildingSnapshots = ReadBuildingSnapshots(requirePrototypeSlots: true);
+            var buildingSnapshots = ReadBuildingSnapshots();
             foreach (var building in buildingSnapshots.Values)
             {
-                if (building.IsOwned)
+                if (building.IsOwned && building.WorkerSlotCount > 0)
                     knownOwnedBuildings.Add(building.BuildingId);
             }
 
@@ -47,14 +50,8 @@ namespace ResortEmpire.Gameplay.Staff
                 assignments.Add(new WorkerAssignmentSnapshot(nextWorkerId++, buildingId));
             }
 
-            var ownedBuildingCount = 0;
-            foreach (var building in buildingSnapshots.Values)
-            {
-                if (building.IsOwned)
-                    ownedBuildingCount++;
-            }
-            if (assignments.Count != Math.Max(0, ownedBuildingCount - 1))
-                throw new ArgumentException("Prototype Worker assignments must leave exactly one owned building unstaffed.", nameof(initialAssignments));
+            if (!IsValidWorkerCount(assignments.Count, knownOwnedBuildings.Count, CountSlots(buildingSnapshots), recruitmentCapRatio))
+                throw new ArgumentException("Initial Worker count exceeds the staffing policy.", nameof(initialAssignments));
 
             RefreshSnapshots(buildingSnapshots);
         }
@@ -65,6 +62,21 @@ namespace ResortEmpire.Gameplay.Staff
         public IReadOnlyList<BuildingId> EmptyOwnedBuildings => emptyOwnedBuildingSnapshot;
         public int WorkerCount => assignments.Count;
 
+        public static bool IsValidWorkerCount(int count, int ownedServiceBuildings, int totalSlots, double recruitmentCapRatio)
+        {
+            var bundled = Math.Max(0, ownedServiceBuildings - 1);
+            var cap = recruitmentCapRatio == 0d ? bundled : (int)Math.Floor(totalSlots * recruitmentCapRatio);
+            return count >= bundled && count <= cap;
+        }
+
+        private static int CountSlots(Dictionary<BuildingId, BuildingSnapshot> buildings)
+        {
+            var total = 0;
+            foreach (var building in buildings.Values)
+                if (building.IsOwned) total += building.WorkerSlotCount;
+            return total;
+        }
+
         /// <summary>Restores stable Worker IDs from a validated between-wave checkpoint.</summary>
         public void RestoreAssignments(IReadOnlyList<WorkerAssignmentSnapshot> restored)
         {
@@ -72,21 +84,24 @@ namespace ResortEmpire.Gameplay.Staff
                 && gameState.CurrentState != GamePhase.UPGRADE)
                 throw new InvalidOperationException("Cannot restore Workers during a wave.");
             if (restored == null) throw new ArgumentNullException(nameof(restored));
-            var buildings = ReadBuildingSnapshots(requirePrototypeSlots: true);
+            var buildings = ReadBuildingSnapshots();
             var ids = new HashSet<int>();
-            var occupied = new HashSet<BuildingId>();
+            var counts = new Dictionary<BuildingId, int>();
             var owned = new HashSet<BuildingId>();
-            foreach (var building in buildings.Values) if (building.IsOwned) owned.Add(building.BuildingId);
+            foreach (var building in buildings.Values)
+                if (building.IsOwned && building.WorkerSlotCount > 0) owned.Add(building.BuildingId);
             var nextId = 1;
             foreach (var worker in restored)
             {
-                if (!ids.Add(worker.WorkerId) || !occupied.Add(worker.BuildingId) || !owned.Contains(worker.BuildingId)
-                    || worker.WorkerId == int.MaxValue)
+                counts.TryGetValue(worker.BuildingId, out var assigned);
+                if (worker.WorkerId <= 0 || worker.WorkerId == int.MaxValue || !ids.Add(worker.WorkerId)
+                    || !owned.Contains(worker.BuildingId) || assigned >= buildings[worker.BuildingId].WorkerSlotCount)
                     throw new ArgumentException("Invalid saved Worker assignments.", nameof(restored));
+                counts[worker.BuildingId] = assigned + 1;
                 nextId = Math.Max(nextId, worker.WorkerId + 1);
             }
-            if (restored.Count != Math.Max(0, owned.Count - 1))
-                throw new ArgumentException("Saved Workers must leave one owned building vacant.", nameof(restored));
+            if (!IsValidWorkerCount(restored.Count, owned.Count, CountSlots(buildings), recruitmentCapRatio))
+                throw new ArgumentException("Saved Worker count exceeds the staffing policy.", nameof(restored));
             assignments.Clear();
             assignments.AddRange(restored);
             knownOwnedBuildings.Clear();
@@ -116,8 +131,26 @@ namespace ResortEmpire.Gameplay.Staff
             return count;
         }
 
-        public bool TryReassignWorker(BuildingId sourceBuildingId, BuildingId destinationBuildingId)
+        public bool TryReassignWorker(BuildingId sourceBuildingId, BuildingId destinationBuildingId) =>
+            TryReassignWorker(sourceBuildingId, destinationBuildingId, null);
+
+        public bool TryReassignWorker(BuildingId sourceBuildingId, BuildingId destinationBuildingId,
+            Func<WorkerAssignmentChange, bool> saveBeforeApply, bool notify = true)
         {
+            if (!TryPlanReassignment(sourceBuildingId, destinationBuildingId, out var change)
+                || (saveBeforeApply != null && !saveBeforeApply(change))) return false;
+
+            var index = assignments.FindIndex(assignment => assignment.WorkerId == change.WorkerId);
+            assignments[index] = new WorkerAssignmentSnapshot(change.WorkerId, destinationBuildingId);
+            RefreshSnapshots(ReadBuildingSnapshots());
+            if (notify) AssignmentChanged?.Invoke(change);
+            return true;
+        }
+
+        public bool TryPlanReassignment(BuildingId sourceBuildingId, BuildingId destinationBuildingId,
+            out WorkerAssignmentChange change)
+        {
+            change = default;
             if (gameState.CurrentState != GamePhase.AWAITING_WAVE
                 && gameState.CurrentState != GamePhase.WAVE_ACTIVE)
                 return false;
@@ -128,9 +161,7 @@ namespace ResortEmpire.Gameplay.Staff
                 && !configurationGuard.IsConfigurationStable)
                 return false;
 
-            var buildingSnapshots = ReadBuildingSnapshots(requirePrototypeSlots: false);
-            if (buildingSnapshots == null)
-                return false;
+            var buildingSnapshots = ReadBuildingSnapshots();
             BuildingSnapshot source;
             BuildingSnapshot destination;
             if (!buildingSnapshots.TryGetValue(sourceBuildingId, out source)
@@ -138,19 +169,14 @@ namespace ResortEmpire.Gameplay.Staff
                 return false;
             if (!source.IsOwned || !destination.IsOwned)
                 return false;
-            if (GetAssignedWorkerCount(sourceBuildingId) <= 0)
-                return false;
-            if (GetAssignedWorkerCount(destinationBuildingId) > 0)
+            if (GetAssignedWorkerCount(destinationBuildingId) >= destination.WorkerSlotCount)
                 return false;
 
             var assignmentIndex = assignments.FindIndex(assignment => assignment.BuildingId == sourceBuildingId);
             if (assignmentIndex < 0)
                 return false;
 
-            var previous = assignments[assignmentIndex];
-            assignments[assignmentIndex] = new WorkerAssignmentSnapshot(previous.WorkerId, destinationBuildingId);
-            RefreshSnapshots(buildingSnapshots);
-            AssignmentChanged?.Invoke(new WorkerAssignmentChange(previous.WorkerId, sourceBuildingId, destinationBuildingId));
+            change = new WorkerAssignmentChange(assignments[assignmentIndex].WorkerId, sourceBuildingId, destinationBuildingId);
             return true;
         }
 
@@ -165,13 +191,12 @@ namespace ResortEmpire.Gameplay.Staff
             if (knownOwnedBuildings.Contains(buildingId))
                 return false;
 
-            var buildingSnapshots = ReadBuildingSnapshots(requirePrototypeSlots: false);
-            if (buildingSnapshots == null)
-                return false;
+            var buildingSnapshots = ReadBuildingSnapshots();
             BuildingSnapshot building;
             if (!buildingSnapshots.TryGetValue(buildingId, out building) || !building.IsOwned)
                 return false;
-            if (building.WorkerSlotCount <= 0 || GetAssignedWorkerCount(buildingId) >= building.WorkerSlotCount)
+            if (building.WorkerSlotCount <= 0 || GetAssignedWorkerCount(buildingId) >= building.WorkerSlotCount
+                || !IsValidWorkerCount(WorkerCount + 1, knownOwnedBuildings.Count + 1, CountSlots(buildingSnapshots), recruitmentCapRatio))
                 return false;
 
             knownOwnedBuildings.Add(buildingId);
@@ -180,7 +205,7 @@ namespace ResortEmpire.Gameplay.Staff
             return true;
         }
 
-        private Dictionary<BuildingId, BuildingSnapshot> ReadBuildingSnapshots(bool requirePrototypeSlots)
+        private Dictionary<BuildingId, BuildingSnapshot> ReadBuildingSnapshots()
         {
             var snapshots = buildingProvider.Buildings;
             if (snapshots == null)
@@ -191,12 +216,6 @@ namespace ResortEmpire.Gameplay.Staff
             {
                 if (result.ContainsKey(snapshot.BuildingId))
                     throw new InvalidOperationException("Building provider returned duplicate building identifiers.");
-                if (snapshot.WorkerSlotCount != 1)
-                {
-                    if (requirePrototypeSlots)
-                        throw new InvalidOperationException("Prototype Worker configuration requires exactly one slot per building.");
-                    return null;
-                }
                 result.Add(snapshot.BuildingId, snapshot);
             }
             return result;
@@ -210,7 +229,7 @@ namespace ResortEmpire.Gameplay.Staff
             var emptyBuildings = new List<BuildingId>();
             foreach (var pair in buildingSnapshots)
             {
-                if (pair.Value.IsOwned && GetAssignedWorkerCount(pair.Key) == 0)
+                if (pair.Value.IsOwned && pair.Value.WorkerSlotCount > 0 && GetAssignedWorkerCount(pair.Key) == 0)
                     emptyBuildings.Add(pair.Key);
             }
             emptyBuildings.Sort();

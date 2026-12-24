@@ -36,13 +36,19 @@ namespace ResortEmpire.Gameplay.Integration
                 RunReputationAmount(a[1], amount => Report(game.TryDebugAddReputation(amount), ReputationStatus())), 1);
             Register("reputation_reload", "", "Reload the QA checkpoint through local disk persistence.", _ =>
                 InSession(() => game.TryDebugReloadReputation()), 0);
+            Register("worker_preset", "", "Open a temporary Level 4/5 Worker-slot scenario.", _ =>
+                InSession(() => game.TryDebugSelectWave(7, workerPreset: true)), 0);
+            Register("worker_status", "", "Show current Worker assignments and slots by building.", _ =>
+                InSession(() => ResortGameplayCommandResult.Success(WorkerStatus())), 0);
+            Register("worker_reload", "", "Round-trip the Worker QA checkpoint through local disk.", _ =>
+                InSession(() => game.TryDebugReloadWorkers()), 0);
             Register("save_schema", "", "Show the running checkpoint schema and supported legacy version.", _ =>
                 InSession(() => ResortGameplayCommandResult.Success(
                     $"Save V{ProgressionSaveData.CurrentVersion}. Supported legacy: V{ProgressionSaveData.LegacyVersion}.")), 0);
             Register("save_migration", "<legacy|unsupported|blocked>", "Probe migration on a disposable checkpoint.", args =>
                 InSession(() => ProbeMigration(args[1])), 1);
             Register("set_buildings_level", "<1-3>", "Set all owned building levels.", a => SetLevel(a, false));
-            Register("set_building_level", "<building_id> <1-3>", "Set one owned building level.", a => SetLevel(a, true));
+            Register("set_building_level", "<building_id> <level>", "Set one owned building level (1–3, or 1–5 in Worker QA).", a => SetLevel(a, true));
             Register("unlock_all", "", "Construct currently eligible buildings.", a => InSession(() =>
                 Report(game.TryDebugUnlockAvailableBuildings(), "Eligible buildings constructed.")), 0);
             Register("wave_status", "", "Show wave and checkpoint state.", _ =>
@@ -56,7 +62,7 @@ namespace ResortEmpire.Gameplay.Integration
                 _ => GameplayMetricsExport.Export(ResortSaveLocation.Root), 0);
             Register("set_workers_max", "", "Check the current staffing limit.", _ => InSession(() =>
                 ResortGameplayCommandResult.Success(
-                    $"All {game.CurrentWorkerAssignments.Count} available workers are assigned. One owned building remains vacant.")), 0);
+                    WorkerStatus())), 0);
             Register("reset_workers", "", "Restore default worker assignments.", _ => InSession(() =>
                 Report(game.TryDebugResetWorkers(), "Default worker assignments restored.")), 0);
             Register("game_speed", "<1-3>", "Set the wave simulation speed.", Speed);
@@ -174,9 +180,9 @@ namespace ResortEmpire.Gameplay.Integration
         private ResortGameplayCommandResult SetLevel(string[] args, bool single)
         {
             if (args.Length != (single ? 3 : 2) || !int.TryParse(args[args.Length - 1], out var level)
-                || level < 1 || level > 3)
+                || level < 1 || level > (single && game?.IsWorkerDebugPreset == true ? 5 : 3))
                 return ResortGameplayCommandResult.Rejected(single
-                    ? "Usage: set_building_level <building_id> <1-3>" : "Usage: set_buildings_level <1-3>");
+                    ? "Usage: set_building_level <building_id> <level>" : "Usage: set_buildings_level <1-3>");
             BuildingId? target = null;
             if (single)
             {
@@ -188,6 +194,15 @@ namespace ResortEmpire.Gameplay.Integration
             }
             return InSession(() => Report(game.TryDebugSetBuildingLevel(target, level),
                 $"{(target.HasValue ? target.ToString() : "Owned buildings")} set to level {level}."));
+        }
+
+        private string WorkerStatus()
+        {
+            var assignments = game.CurrentWorkerAssignments;
+            return $"Workers: {assignments.Count} assigned\n" + string.Join("\n", game.Buildings
+                .Where(building => building.IsOwned && building.WorkerSlotCount > 0)
+                .Select(building => $"{building.BuildingId} Lv{building.Level}: "
+                    + $"{assignments.Count(worker => worker.BuildingId == building.BuildingId)}/{building.WorkerSlotCount}"));
         }
 
         private string WaveStatus()

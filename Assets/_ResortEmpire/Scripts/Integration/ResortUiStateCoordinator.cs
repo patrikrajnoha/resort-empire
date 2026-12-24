@@ -233,10 +233,9 @@ namespace ResortEmpire.Gameplay.Integration
             if (!IsOwned(buildingId))
                 return false;
 
-            var isStaffed = false;
-            foreach (var worker in gameplayFacade.CurrentWorkerAssignments)
-                isStaffed |= worker.BuildingId == buildingId;
-            return OpenWorkerAllocationFor(isStaffed ? (BuildingId?)null : buildingId, buildingId);
+            var context = WorkerAllocationContext.Capture(gameplayFacade, buildingId, buildingId);
+            if (context.Slots(buildingId) == 0) return false;
+            return OpenWorkerAllocationFor(context.Destination, buildingId);
         }
 
         private bool IsOwned(BuildingId buildingId)

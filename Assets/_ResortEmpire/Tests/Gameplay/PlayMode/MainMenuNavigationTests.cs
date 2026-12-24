@@ -1402,6 +1402,95 @@ namespace ResortEmpire.Gameplay.Tests
         }
 
         [UnityTest]
+        public IEnumerator MultipleWorkerAllocationShowsSlotsAndMovesWorkersIntoAStaffedService()
+        {
+            Tap(Menu().NewGameButton);
+            yield return WaitForGameplay();
+            var game = Gameplay();
+            var commands = new DebugCommandManager(game);
+            var preset = commands.ExecuteResult("worker_preset");
+            Assert.That(preset.Succeeded, Is.True, preset.Message);
+            var navigation = UnityEngine.Object.FindAnyObjectByType<ResortUiStateCoordinator>();
+            Assert.That(navigation.OpenWorkerAllocationForService(BuildingId.Reception), Is.True);
+            yield return null;
+            var sheet = SceneComponent<RectTransform>("AssignStaffRestaurant");
+            var texts = sheet.GetComponentsInChildren<TextMeshProUGUI>().ToArray();
+            Assert.That(texts.Select(text => text.text), Does.Contain("1/3 Workers").And.Contain("1/2 Workers"));
+            var save = SaveSlotStorage.CreateActivePersistence(root).Load();
+            var resources = game.Resources;
+            Tap(MoveButton(sheet, BuildingId.Pool));
+            yield return null;
+            Assert.That(texts.Select(text => text.text), Does.Contain("2/3 Workers").And.Contain("0/1 Workers"));
+            Assert.That(texts.Select(text => text.text), Does.Contain("Move worker to Reception"));
+            yield return CaptureWorkerAllocationForQa("worker-allocation-2-of-3");
+            Tap(MoveButton(sheet, BuildingId.Bungalows));
+            yield return null;
+            Assert.That(texts.Select(text => text.text), Does.Contain("3/3 Workers"));
+            yield return CaptureWorkerAllocationForQa("worker-allocation-3-of-3");
+            Assert.That(navigation.CaptureWorkerAllocationContext().Destination, Is.Null);
+            Assert.That(game.CurrentWorkerAssignments.Count(worker => worker.BuildingId == BuildingId.Reception), Is.EqualTo(3));
+            Assert.That(game.Resources, Is.EqualTo(resources));
+            var reload = commands.ExecuteResult("worker_reload");
+            Assert.That(reload.Succeeded, Is.True, reload.Message);
+            Assert.That(game.CurrentWorkerAssignments.Count(worker => worker.BuildingId == BuildingId.Reception), Is.EqualTo(3));
+            Assert.That(SaveSlotStorage.CreateActivePersistence(root).Load().ProfileId, Is.EqualTo(save.ProfileId));
+            Assert.That(commands.Execute("worker_status"), Does.Contain("Reception Lv5: 3/3"));
+
+            Tap(sheet.GetComponentsInChildren<Button>().Single(button => button.name == "CloseButton"));
+            Assert.That(game.TryStartWave().Succeeded, Is.True);
+            game.AdvanceSimulation(10d);
+            Assert.That(game.CurrentPhase, Is.EqualTo(GamePhase.WAVE_ACTIVE));
+            Assert.That(navigation.OpenWorkerAllocationForNeed(NeedType.Food), Is.True);
+            yield return null;
+            Tap(MoveButton(sheet, BuildingId.Reception));
+            yield return null;
+            Assert.That(texts.Select(text => text.text), Does.Contain("2/3 Workers").And.Contain("2/2 Workers"));
+            Assert.That(game.Resources, Is.EqualTo(resources));
+            reload = commands.ExecuteResult("worker_reload");
+            Assert.That(reload.Succeeded, Is.True, reload.Message);
+            Assert.That(game.IsAwaitingWaveResume, Is.True);
+            Assert.That(game.CurrentWorkerAssignments.Count(worker => worker.BuildingId == BuildingId.Restaurant), Is.EqualTo(2));
+        }
+
+        private static IEnumerator CaptureWorkerAllocationForQa(string name)
+        {
+            var directory = Environment.GetEnvironmentVariable("RESORT_WORKER_QA_CAPTURE");
+            if (string.IsNullOrEmpty(directory)) yield break;
+            var camera = Camera.main;
+            if (camera == null) yield break;
+            // Batch Mode has no Game window render target. Render the same UI through its scene camera.
+            var canvases = UnityEngine.Object.FindObjectsByType<Canvas>()
+                .Where(canvas => canvas.isRootCanvas && canvas.renderMode == RenderMode.ScreenSpaceOverlay)
+                .Select(canvas => (Canvas: canvas, Camera: canvas.worldCamera, Distance: canvas.planeDistance))
+                .ToArray();
+            try
+            {
+                foreach (var target in canvases)
+                {
+                    target.Canvas.renderMode = RenderMode.ScreenSpaceCamera;
+                    target.Canvas.worldCamera = camera;
+                    target.Canvas.planeDistance = camera.nearClipPlane + .1f;
+                }
+                yield return null;
+                Canvas.ForceUpdateCanvases();
+                var result = Path.Combine(directory, name + ".png");
+                File.WriteAllText(Path.Combine(directory, name + ".ready"), camera.name);
+                var deadline = Time.realtimeSinceStartup + 25f;
+                while (!File.Exists(result) && Time.realtimeSinceStartup < deadline) yield return null;
+            }
+            finally
+            {
+                foreach (var target in canvases)
+                {
+                    target.Canvas.renderMode = RenderMode.ScreenSpaceOverlay;
+                    target.Canvas.worldCamera = target.Camera;
+                    target.Canvas.planeDistance = target.Distance;
+                }
+                Canvas.ForceUpdateCanvases();
+            }
+        }
+
+        [UnityTest]
         public IEnumerator MovingAWorkerFromForecastRefreshesTheSameTabletAndCompletesSummerPractice()
         {
             Tap(Menu().NewGameButton);

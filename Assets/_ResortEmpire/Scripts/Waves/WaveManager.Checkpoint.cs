@@ -37,7 +37,7 @@ namespace ResortEmpire.Gameplay.Waves
                 || boost.ExpiresAt <= clock.CurrentTime)
                 throw new InvalidOperationException("The service boost is no longer eligible.");
             buildingsById[boost.Building].Boost = boost;
-            SynchronizeWorkerUtilization();
+            RefreshWorkerUtilization();
         }
 
         public ActiveWaveCheckpoint CaptureActiveWave(ServiceBoostCheckpoint? pendingBoost = null, string dismissRushId = null)
@@ -131,7 +131,7 @@ namespace ResortEmpire.Gameplay.Waves
                 Check(IsValidBoost(boost) && !HasUsedServiceBoost(boost.Building));
                 buildingsById[boost.Building].Boost = boost;
             }
-            SynchronizeWorkerUtilization();
+            RefreshWorkerUtilization();
             gameState.TryTransition(GamePhase.WAVE_INCOMING);
             gameState.TryTransition(GamePhase.WAVE_ACTIVE);
         }

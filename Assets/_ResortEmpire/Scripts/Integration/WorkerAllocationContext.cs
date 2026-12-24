@@ -1,98 +1,83 @@
 using System;
 using System.Collections.Generic;
-using System.Collections.ObjectModel;
-using ResortEmpire.Gameplay;
 
 namespace ResortEmpire.Gameplay.Integration
 {
-    /// <summary>
-    /// The one rule S3 uses to decide where MOVE sends a Worker. A fixed target never redirects to a
-    /// different vacancy, even after it becomes staffed. Without a target, the Prototype's single
-    /// vacant building receives the Worker. The focus is the building S3 was opened for.
-    /// </summary>
+    /// <summary>One snapshot of S3's staffing counts, destination and valid sources.</summary>
     public sealed class WorkerAllocationContext
     {
-        private readonly HashSet<BuildingId> staffed;
+        private readonly Dictionary<BuildingId, int> slots;
+        private readonly Dictionary<BuildingId, int> assigned;
 
-        private WorkerAllocationContext(IReadOnlyList<BuildingId> owned, HashSet<BuildingId> staffed,
-            BuildingId? target, BuildingId? focus, bool movesAllowed)
+        private WorkerAllocationContext(Dictionary<BuildingId, int> slots, IEnumerable<BuildingId> assignments,
+            BuildingId? target, BuildingId? focus, GamePhase phase)
         {
-            OwnedBuildings = owned;
-            this.staffed = staffed;
+            this.slots = slots;
+            assigned = new Dictionary<BuildingId, int>();
+            foreach (var building in assignments)
+                assigned[building] = Assigned(building) + 1;
+
+            var owned = new List<BuildingId>(slots.Keys);
+            owned.Sort();
+            OwnedBuildings = owned.AsReadOnly();
             Target = target;
-            Focus = focus.HasValue && Contains(owned, focus.Value) ? focus : null;
-            MovesAllowed = movesAllowed;
+            Focus = focus.HasValue && slots.ContainsKey(focus.Value) ? focus : null;
+            MovesAllowed = phase == GamePhase.AWAITING_WAVE || phase == GamePhase.WAVE_ACTIVE;
+            foreach (var max in slots.Values) HasMultipleSlots |= max > 1;
 
             if (target.HasValue)
             {
-                Destination = Contains(owned, target.Value) && !staffed.Contains(target.Value) ? target : null;
+                Destination = HasFreeSlot(target.Value) ? target : null;
                 return;
             }
+
+            // Keep the Prototype's vacant building as the default. Extra slots can also be selected.
             foreach (var building in owned)
             {
-                if (!staffed.Contains(building))
-                    Destination = building;
+                if (!HasFreeSlot(building)) continue;
+                if (!Destination.HasValue) Destination = building;
+                if (Assigned(building) != 0) continue;
+                Destination = building;
+                break;
             }
         }
 
-        /// <summary>Owned buildings in BuildingId order, one S3 card each.</summary>
         public IReadOnlyList<BuildingId> OwnedBuildings { get; }
         public BuildingId? Target { get; }
-        /// <summary>The service S3 was opened for, or null. Never an unowned building.</summary>
         public BuildingId? Focus { get; }
-        /// <summary>Where MOVE sends a Worker now, or null when no move is possible.</summary>
         public BuildingId? Destination { get; }
-        /// <summary>Moves are free between waves and during the active wave, never while incoming or paused.</summary>
         public bool MovesAllowed { get; }
+        public bool HasMultipleSlots { get; }
 
-        public bool IsStaffed(BuildingId building) => staffed.Contains(building);
+        public int Assigned(BuildingId building) => assigned.TryGetValue(building, out var count) ? count : 0;
+        public int Slots(BuildingId building) => slots.TryGetValue(building, out var count) ? count : 0;
+        public bool IsStaffed(BuildingId building) => Assigned(building) > 0;
+        public bool HasFreeSlot(BuildingId building) => Assigned(building) < Slots(building);
 
-        public bool CanMoveFrom(BuildingId source)
-        {
-            return MovesAllowed && Destination.HasValue && source != Destination.Value
-                && staffed.Contains(source) && Contains(OwnedBuildings, source);
-        }
+        public bool CanMoveFrom(BuildingId source) =>
+            MovesAllowed && Destination.HasValue && source != Destination.Value && Slots(source) > 0 && IsStaffed(source);
 
         public static WorkerAllocationContext Capture(IResortGameplayUiFacade gameplay, BuildingId? target, BuildingId? focus)
         {
-            if (gameplay == null)
-                throw new ArgumentNullException(nameof(gameplay));
-
-            var owned = new List<BuildingId>();
+            if (gameplay == null) throw new ArgumentNullException(nameof(gameplay));
+            var slots = new Dictionary<BuildingId, int>();
             foreach (var building in gameplay.Buildings)
-            {
-                if (building.IsOwned)
-                    owned.Add(building.BuildingId);
-            }
-            var staffed = new List<BuildingId>();
+                if (building.IsOwned && building.WorkerSlotCount > 0)
+                    slots.Add(building.BuildingId, building.WorkerSlotCount);
+            var assignments = new List<BuildingId>();
             foreach (var worker in gameplay.CurrentWorkerAssignments)
-                staffed.Add(worker.BuildingId);
-            return Resolve(owned, staffed, target, focus, gameplay.CurrentPhase);
+                assignments.Add(worker.BuildingId);
+            return new WorkerAllocationContext(slots, assignments, target, focus, gameplay.CurrentPhase);
         }
 
         public static WorkerAllocationContext Resolve(IEnumerable<BuildingId> ownedBuildings, IEnumerable<BuildingId> staffedBuildings,
             BuildingId? target, BuildingId? focus, GamePhase phase)
         {
-            if (ownedBuildings == null)
-                throw new ArgumentNullException(nameof(ownedBuildings));
-            if (staffedBuildings == null)
-                throw new ArgumentNullException(nameof(staffedBuildings));
-
-            var owned = new List<BuildingId>(new HashSet<BuildingId>(ownedBuildings));
-            owned.Sort((left, right) => ((int)left).CompareTo((int)right));
-            var movesAllowed = phase == GamePhase.AWAITING_WAVE || phase == GamePhase.WAVE_ACTIVE;
-            return new WorkerAllocationContext(new ReadOnlyCollection<BuildingId>(owned),
-                new HashSet<BuildingId>(staffedBuildings), target, focus, movesAllowed);
-        }
-
-        private static bool Contains(IReadOnlyList<BuildingId> buildings, BuildingId building)
-        {
-            foreach (var candidate in buildings)
-            {
-                if (candidate == building)
-                    return true;
-            }
-            return false;
+            if (ownedBuildings == null) throw new ArgumentNullException(nameof(ownedBuildings));
+            if (staffedBuildings == null) throw new ArgumentNullException(nameof(staffedBuildings));
+            var slots = new Dictionary<BuildingId, int>();
+            foreach (var building in ownedBuildings) slots[building] = 1;
+            return new WorkerAllocationContext(slots, staffedBuildings, target, focus, phase);
         }
     }
 }

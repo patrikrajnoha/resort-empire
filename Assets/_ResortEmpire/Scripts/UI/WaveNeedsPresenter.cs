@@ -613,7 +613,8 @@ namespace ResortEmpire.UI
 
         private static string DetailFor(NeedStatusSnapshot need, bool showHint)
         {
-            var staffing = need.IsStaffed ? "Worker on duty" : "No worker";
+            var staffing = need.AssignedWorkers == 1 ? "Worker on duty"
+                : need.AssignedWorkers > 1 ? $"{need.AssignedWorkers} Workers on duty" : "No worker";
             if (need.Waiting <= 0) return staffing;
 
             if (showHint && need.Cause == NeedQueueCause.MissingWorker)

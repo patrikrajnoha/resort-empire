@@ -13,6 +13,7 @@ namespace ResortEmpire.Gameplay.Progression
     public sealed class ResortProgressionRuntime : IDisposable
     {
         private readonly ProgressionConfig config;
+        private bool practicedDuringWave;
         private readonly IProgressionPersistence persistence;
         private readonly ResourceManager resources;
         private readonly WaveRewardCalculator calculator;
@@ -22,7 +23,6 @@ namespace ResortEmpire.Gameplay.Progression
         private TutorialMilestone? pendingTutorial;
         private IslandTutorialTip pendingIslandTips;
         private bool pendingTutorialTabletStarted;
-        private bool practicedDuringWave;
         private WaveDefinition activeDefinition;
         private bool executing;
         private Guid energyRewardAttempt;
@@ -64,7 +64,7 @@ namespace ResortEmpire.Gameplay.Progression
                 checkpoint.ResortValue, checkpoint.Reputation));
             calculator = new WaveRewardCalculator(this.config);
             var assignments = ReadWorkers(checkpoint);
-            Workers = new WorkerManager(Buildings, State, Array.ConvertAll(checkpoint.Workers, w => w.BuildingId));
+            Workers = new WorkerManager(Buildings, State, Array.ConvertAll(checkpoint.Workers, w => w.BuildingId), this.config.WorkerRecruitmentCapRatio);
             Workers.RestoreAssignments(assignments);
             Waves = new WaveManager(State, Clock, Buildings, Workers, this.config.SimulationConfig);
             if (checkpoint.ActiveWave != null)
@@ -530,6 +530,7 @@ namespace ResortEmpire.Gameplay.Progression
             if (!resources.CanAffordCoins(cost)) return Reject("Not enough Coins.");
             next.Coins -= cost;
             AddPurchasedBuilding(next, building);
+            if (!WorkerCountFits(next, config)) return Reject("The bundled Worker would exceed the recruitment cap.");
             return CommitBuildingTransaction(next, id, ProgressionTransactionKind.BuildingPurchased);
         });
 
@@ -591,25 +592,31 @@ namespace ResortEmpire.Gameplay.Progression
 
         public bool TryReassignWorker(BuildingId source, BuildingId destination) => Execute(() =>
         {
-            if (State.CurrentState == GamePhase.WAVE_ACTIVE)
+            if (!Workers.TryPlanReassignment(source, destination, out var change))
+                return Reject("Choose a staffed source and an owned destination with a free Worker slot.");
+
+            var active = State.CurrentState == GamePhase.WAVE_ACTIVE;
+            if (active && Buildings.States[(int)source].WorkerSlotCount == 1
+                && Buildings.States[(int)destination].WorkerSlotCount == 1)
             {
+                // The Prototype pair keeps its existing checkpoint cadence.
                 if (!Waves.TryReassignWorker(source, destination)) return Reject("Worker reassignment is not allowed.");
                 if (Tutorial < TutorialMilestone.Completed) practicedDuringWave = true;
                 return true;
             }
-            if (State.CurrentState != GamePhase.AWAITING_WAVE || source == destination)
-                return Reject("Worker reassignment is not allowed.");
+
             var next = CaptureCheckpoint();
-            WorkerSaveData moved = null;
-            foreach (var worker in next.Workers)
-            {
-                if (worker.BuildingId == destination) return Reject("The destination already has a Worker.");
-                if (worker.BuildingId == source) moved = worker;
-            }
-            if (moved == null || !ValidId(destination) || next.Buildings[(int)destination].Level == 0)
-                return Reject("Choose a staffed source and an owned vacant destination.");
-            moved.BuildingId = destination;
+            Array.Find(next.Workers, worker => worker.WorkerId == change.WorkerId).BuildingId = destination;
             if (next.Tutorial < TutorialMilestone.Completed) next.TutorialWorkerPracticed = true;
+            if (active)
+            {
+                // Capture remaining work at the current clock before applying the new staffing rate.
+                if (!Workers.TryReassignWorker(source, destination,
+                    _ => SaveActiveWave(next, Waves.CaptureActiveWave()), notify: false)) return false;
+                Waves.RefreshWorkerUtilization();
+                Publish(WorkerAssignmentChanged, change);
+                return true;
+            }
             if (next.Tutorial < TutorialMilestone.ReadyToStart) next.Tutorial = TutorialMilestone.ReadyToStart;
             return Commit(next);
         });
@@ -670,7 +677,7 @@ namespace ResortEmpire.Gameplay.Progression
             ValidateSave(next, config);
             // Validate the exact post-commit Worker state before touching disk or the live provider.
             var nextBuildings = new BuildingManager(config, next);
-            var nextWorkers = new WorkerManager(nextBuildings, new GameState(next.Phase), Array.ConvertAll(next.Workers, w => w.BuildingId));
+            var nextWorkers = new WorkerManager(nextBuildings, new GameState(next.Phase), Array.ConvertAll(next.Workers, w => w.BuildingId), config.WorkerRecruitmentCapRatio);
             var assignments = ReadWorkers(next);
             nextWorkers.RestoreAssignments(assignments);
             if (!WriteCheckpoint(next)) return false;
@@ -716,19 +723,34 @@ namespace ResortEmpire.Gameplay.Progression
             return preset;
         }
 
-        public bool TryDebugSetBuildingLevel(BuildingId? id, int level) => Execute(() =>
+        public static ProgressionSaveData CreateDebugWorkerPreset(ProgressionConfig config, int wave)
         {
-            if (level < 1 || level > 3 || level > config.Capacities.Length)
-                return Reject("Building level must be 1, 2 or 3.");
+            var preset = CreateDebugWavePreset(config, wave);
+            preset.Buildings[(int)BuildingId.Reception].Level = 5;
+            preset.Buildings[(int)BuildingId.Restaurant].Level = 4;
+            AddPurchasedBuilding(preset, preset.Buildings[(int)BuildingId.Pool]);
+            AddPurchasedBuilding(preset, preset.Buildings[(int)BuildingId.Bungalows]);
+            return preset;
+        }
+
+        public bool TryDebugSetBuildingLevel(BuildingId? id, int level, bool allowStaffingLevels = false) => Execute(() =>
+        {
+            var maximum = allowStaffingLevels ? ProgressionConfig.MaximumStaffingLevel : config.Capacities.Length;
+            if (level < 1 || level > maximum)
+                return Reject($"Building level must be between 1 and {maximum}.");
             if (State.CurrentState != GamePhase.AWAITING_WAVE && State.CurrentState != GamePhase.UPGRADE)
                 return Reject("Building levels can only change between waves.");
             var next = CaptureCheckpoint();
             if (id.HasValue && (!ValidId(id.Value) || next.Buildings[(int)id.Value].Level == 0))
                 return Reject("Choose a valid owned building.");
             foreach (var building in next.Buildings)
-                if (building.Level > 0 && (!id.HasValue || building.BuildingId == id.Value))
-                    building.Level = level;
-            return Commit(next);
+            {
+                if (building.Level == 0 || (id.HasValue && building.BuildingId != id.Value)) continue;
+                if (Workers.GetAssignedWorkerCount(building.BuildingId) > config.WorkerSlots(building.BuildingId, level))
+                    return Reject("Move excess Workers before lowering this building's level.");
+                building.Level = level;
+            }
+            return WorkerCountFits(next, config) ? Commit(next) : Reject("This level change would exceed the recruitment cap.");
         });
 
         public bool TryDebugUnlockAvailableBuildings() => Execute(() =>
@@ -744,7 +766,8 @@ namespace ResortEmpire.Gameplay.Progression
                 AddPurchasedBuilding(next, building);
                 unlocked = true;
             }
-            return unlocked ? Commit(next) : Reject("No eligible unowned buildings.");
+            if (!unlocked) return Reject("No eligible unowned buildings.");
+            return WorkerCountFits(next, config) ? Commit(next) : Reject("The bundled Workers would exceed the recruitment cap.");
         });
 
         public bool TryDebugResetWorkers() => Execute(() =>
@@ -836,6 +859,19 @@ namespace ResortEmpire.Gameplay.Progression
             return data;
         }
 
+        private static bool WorkerCountFits(ProgressionSaveData data, ProgressionConfig config)
+        {
+            var owned = 0;
+            var totalSlots = 0;
+            foreach (var building in data.Buildings)
+            {
+                var slots = config.WorkerSlots(building.BuildingId, building.Level);
+                if (slots > 0) owned++;
+                totalSlots += slots;
+            }
+            return WorkerManager.IsValidWorkerCount(data.Workers.Length, owned, totalSlots, config.WorkerRecruitmentCapRatio);
+        }
+
         public static void ValidateSave(ProgressionSaveData data, ProgressionConfig config)
         {
             if (data == null || (data.Version != ProgressionSaveData.LegacyVersion
@@ -856,24 +892,27 @@ namespace ResortEmpire.Gameplay.Progression
             Check(data.PendingFirstWaveCoinAdvance >= 0 && (data.PendingFirstWaveCoinAdvance == 0
                 || completed >= 1 && completed < WaveRewardCalculator.CoinAdvanceRepaymentWave),
                 "Invalid pending Wave 1 Coin advance.");
-            var owned = 0;
             for (var i = 0; i < 5; i++)
             {
                 var b = data.Buildings[i];
-                Check(b != null && b.BuildingId == (BuildingId)i && b.Level >= 0 && b.Level <= 3 && b.LastBaseDemand >= 0, "Invalid saved building.");
+                Check(b != null && b.BuildingId == (BuildingId)i && b.Level >= 0 && b.Level <= ProgressionConfig.MaximumStaffingLevel && b.LastBaseDemand >= 0, "Invalid saved building.");
                 Check(b.LastOfferedUpgradeLevel == 0 || (b.Level > 0 && b.LastOfferedUpgradeLevel >= 2
                     && b.LastOfferedUpgradeLevel <= config.Capacities.Length), "Invalid saved upgrade offer history.");
                 Check(i >= 3 || b.Level > 0, "A starting building is missing.");
                 Check(b.Level > 0 || (!b.HasDebuted && b.LastBaseDemand == 0), "Unowned building has wave history.");
                 Check(i < 3 || b.Level == 0 || completed >= config.UnlockWaves[i], "A building was purchased before its unlock.");
-                if (b.Level > 0) owned++;
             }
-            Check(data.Workers.Length == owned - 1, "Worker count must leave one owned building empty.");
+            Check(WorkerCountFits(data, config), "Saved Worker count exceeds the staffing policy.");
             var ids = new HashSet<int>();
-            var occupied = new HashSet<BuildingId>();
+            var counts = new int[data.Buildings.Length];
             foreach (var worker in data.Workers)
+            {
                 Check(worker != null && worker.WorkerId > 0 && worker.WorkerId < int.MaxValue && ids.Add(worker.WorkerId)
-                    && ValidId(worker.BuildingId) && data.Buildings[(int)worker.BuildingId].Level > 0 && occupied.Add(worker.BuildingId), "Invalid saved Worker.");
+                    && ValidId(worker.BuildingId), "Invalid saved Worker.");
+                var building = (int)worker.BuildingId;
+                Check(++counts[building] <= config.WorkerSlots(worker.BuildingId, data.Buildings[building].Level),
+                    "Saved Workers exceed a building's slot count.");
+            }
             if (data.Phase == GamePhase.AWAITING_WAVE) Check(data.Result == null, "Awaiting wave cannot contain an unconsumed result.");
             else
             {
