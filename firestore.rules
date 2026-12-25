@@ -6,8 +6,15 @@ service cloud.firestore {
       return request.auth != null && request.auth.uid == userId;
     }
     match /players/{userId}/saves/{slotId} {
-      allow read, create, update: if isOwner(userId);
+      allow read: if isOwner(userId) && slotId in ['slot-1', 'slot-2', 'slot-3'];
+      allow create, update: if isOwner(userId) && slotId in ['slot-1', 'slot-2', 'slot-3']
+        && request.resource.data.ownerUid == userId && request.resource.data.slotId == slotId;
       allow delete: if false;
+    }
+    match /players/{userId}/saves/_connection_test {
+      allow read: if isOwner(userId);
+      allow create, update: if isOwner(userId) && request.resource.data.keys().hasOnly(['kind', 'nonce'])
+        && request.resource.data.kind == 'connection_test' && request.resource.data.nonce is string;
     }
     match /players/{userId}/devices/{deviceId} {
       allow read, create, update: if isOwner(userId);

@@ -70,8 +70,10 @@ namespace ResortEmpire.Gameplay.Integration
             gameplay = FindAnyObjectByType<ResortGameplayBootstrap>();
             commands = new DebugCommandManager(gameplay, togglePerformanceMetrics: TogglePerformanceReadout,
                 copyToClipboard: text => GUIUtility.systemCopyBuffer = text);
-            output.enableAutoSizing = true;
-            executeButton.onClick.AddListener(() => Run(input.text));
+            output.textWrappingMode = TextWrappingModes.Normal;
+            output.richText = false;
+            executeButton.onClick.AddListener(() => SubmitConsole(input.text));
+            input.onSubmit.AddListener(SubmitConsole);
             coinsButton.onClick.AddListener(() => Act("add_coins 100", "ResourceFeedback"));
             energyButton.onClick.AddListener(() => Act("add_energy 50", "ResourceFeedback"));
             statusButton.onClick.AddListener(() => Run("wave_status"));

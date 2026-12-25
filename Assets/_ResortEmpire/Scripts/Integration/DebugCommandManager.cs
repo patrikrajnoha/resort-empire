@@ -42,6 +42,10 @@ namespace ResortEmpire.Gameplay.Integration
                 InSession(() => ResortGameplayCommandResult.Success(WorkerStatus())), 0);
             Register("worker_reload", "", "Round-trip the Worker QA checkpoint through local disk.", _ =>
                 InSession(() => game.TryDebugReloadWorkers()), 0);
+            Register("cloud_conflict", "<scenario>", "Run an offline cloud recovery policy scenario.", RunCloudDiagnostic);
+            Register("cloud_recovery_status", "", "Show the last offline cloud QA result and list scenarios.", args =>
+                args.Length == 1 ? ResortGameplayCommandResult.Success(CloudRecoveryDiagnostics.Status(lastCloudDiagnostic))
+                    : CloudRecoveryDiagnostics.Failure("status", "Usage: cloud_recovery_status"));
             Register("save_schema", "", "Show the running checkpoint schema and supported legacy version.", _ =>
                 InSession(() => ResortGameplayCommandResult.Success(
                     $"Save V{ProgressionSaveData.CurrentVersion}. Supported legacy: V{ProgressionSaveData.LegacyVersion}.")), 0);
@@ -81,6 +85,25 @@ namespace ResortEmpire.Gameplay.Integration
             commands.Add(name, (syntax, description, args =>
                 argumentCount.HasValue && args.Length != argumentCount.Value + 1
                     ? ResortGameplayCommandResult.Rejected("Usage: " + syntax) : run(args)));
+        }
+
+        private string lastCloudDiagnostic;
+
+        private ResortGameplayCommandResult RunCloudDiagnostic(string[] args)
+        {
+            var scenario = args.Length > 1 ? args[1] : "none";
+            ResortGameplayCommandResult result;
+            try
+            {
+                result = args.Length == 2 ? CloudRecoveryDiagnostics.Run(scenario, game?.ProgressionConfiguration)
+                    : CloudRecoveryDiagnostics.Failure(scenario, "Usage: cloud_conflict <scenario>. Run cloud_recovery_status for the list.");
+            }
+            catch (Exception e)
+            {
+                result = CloudRecoveryDiagnostics.Failure(scenario, "Diagnostic error: " + e.Message);
+            }
+            lastCloudDiagnostic = result.Message;
+            return result;
         }
 
         public string Execute(string line) => ExecuteResult(line).Message;

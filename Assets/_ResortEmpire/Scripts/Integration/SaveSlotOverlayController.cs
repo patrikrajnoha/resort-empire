@@ -48,6 +48,7 @@ namespace ResortEmpire.Gameplay.Integration
         private bool hasSafeAreaParent;
         private Button newGameAction, loadAction, deleteAction, restoreCloudAction;
         private bool cloudRestorePending;
+        private FirebaseTrackingService.CloudRecoveryTicket cloudTicket;
         private int selectedSlot = 1;
         private PendingAction pendingAction;
 
@@ -132,6 +133,7 @@ namespace ResortEmpire.Gameplay.Integration
 
         public void Close()
         {
+            cloudTicket = null;
             pendingAction = PendingAction.None;
             var wasOpen = isOpen;
             isOpen = false;
@@ -387,45 +389,69 @@ namespace ResortEmpire.Gameplay.Integration
             RefreshConfirmationButtons();
         }
 
-        private void RequestCloudRestore()
+        private async void RequestCloudRestore()
         {
             if (!CanAct() || pauseLoad || pendingAction != PendingAction.None) return;
             var tracker = FindAnyObjectByType<FirebaseTrackingService>();
             if (tracker == null)
             {
-                message.text = "Cloud saves are unavailable.";
+                message.text = "Cloud saves are unavailable. You can load the local save.";
                 return;
             }
-            if (HasCloudConflict(tracker, selectedSlot))
+
+            var slot = selectedSlot;
+            cloudRestorePending = true;
+            message.text = "Checking cloud save for Slot " + slot + "…";
+            RefreshConfirmationButtons();
+            FirebaseTrackingService.CloudRecoveryTicket ticket = null;
+            try
             {
-                message.text = "Slot " + selectedSlot + " has a sync conflict. Both versions were kept.";
+                ticket = await tracker.PrepareCloudRecoveryAsync(slot, configuration,
+                    () => this != null && isOpen && !pauseLoad && selectedSlot == slot);
+            }
+            catch (Exception exception) { Debug.LogWarning("[Cloud Save] " + exception.Message, this); }
+            finally { cloudRestorePending = false; }
+
+            if (this == null || !isOpen) return;
+            cloudTicket = ticket;
+            if (ticket == null)
+            {
+                message.text = tracker.LastCloudError ?? "Cloud recovery is unavailable. You can load the local save.";
+                Refresh();
                 return;
             }
+
             pendingAction = PendingAction.RestoreCloud;
-            message.text = "Restore Slot " + selectedSlot + " from the cloud? Existing local data will be backed up first.";
+            message.text = ticket.NeedsPublication
+                ? "The cloud save was deleted. Publish this local copy of Slot " + slot + " to the cloud?"
+                : ticket.IsIdentical ? "The saves match. Sync Slot " + slot + " without replacing it?"
+                : "Restore Slot " + slot + " from the cloud? Your local save will be backed up first.";
             RefreshConfirmationButtons();
         }
 
         private async void RestoreCloudSlot()
         {
             var tracker = FindAnyObjectByType<FirebaseTrackingService>();
-            if (tracker == null) { message.text = "Cloud saves are unavailable."; Refresh(); return; }
-            var slot = selectedSlot;
+            var ticket = cloudTicket;
+            cloudTicket = null;
+            if (tracker == null || ticket == null) { message.text = "Review the cloud save again."; Refresh(); return; }
+            var slot = ticket.Slot;
             cloudRestorePending = true;
             message.text = "Checking cloud save for Slot " + slot + "…";
             RefreshConfirmationButtons();
             var restored = false;
             try
             {
-                restored = await tracker.RestoreCloudSaveFromMenuAsync(slot, configuration,
+                restored = await tracker.ApplyPreparedCloudRecoveryAsync(ticket, configuration,
                     () => this != null && isOpen && !pauseLoad && selectedSlot == slot);
             }
             catch (Exception exception) { Debug.LogWarning("[Cloud Save] " + exception.Message, this); }
             finally { cloudRestorePending = false; }
             if (this == null || !isOpen) return;
-            message.text = restored ? "Slot " + slot + " restored from the cloud."
-                : HasCloudConflict(tracker, slot) ? "Slot " + slot + " has a sync conflict. Both versions were kept."
-                : "This cloud save could not be restored.";
+            message.text = restored
+                ? ticket.NeedsPublication ? "Slot " + slot + " queued for cloud upload."
+                    : ticket.IsIdentical ? "Matching Slot " + slot + " synchronized." : "Slot " + slot + " restored from the cloud."
+                : (tracker.LastCloudError ?? "Cloud recovery failed.") + " You can load the local save.";
             Refresh();
         }
 
@@ -472,6 +498,7 @@ namespace ResortEmpire.Gameplay.Integration
 
         private void CancelPendingAction()
         {
+            cloudTicket = null;
             pendingAction = PendingAction.None;
             message.text = "Cancelled.";
             RefreshConfirmationButtons();
@@ -571,10 +598,12 @@ namespace ResortEmpire.Gameplay.Integration
                 if (visible)
                 {
                     confirmationMessage.text = message.text;
-                    confirmationTitle.text = pendingAction == PendingAction.RestoreCloud ? "RESTORE CLOUD SAVE?"
+                    confirmationTitle.text = pendingAction == PendingAction.RestoreCloud
+                        ? cloudTicket?.NeedsPublication == true ? "PUBLISH LOCAL SAVE?" : "SYNC CLOUD SAVE?"
                         : pendingAction == PendingAction.Load ? "UNSAVED PROGRESS"
                         : pendingAction == PendingAction.Delete ? "DELETE SAVE?" : "NEW GAME";
-                    confirmCaption.text = pendingAction == PendingAction.RestoreCloud ? "RESTORE"
+                    confirmCaption.text = pendingAction == PendingAction.RestoreCloud
+                        ? cloudTicket?.NeedsPublication == true ? "PUBLISH" : cloudTicket?.IsIdentical == true ? "SYNC" : "RESTORE"
                         : pendingAction == PendingAction.Load ? "SAVE & LOAD"
                         : pendingAction == PendingAction.Delete ? "DELETE" : "START NEW";
                 }

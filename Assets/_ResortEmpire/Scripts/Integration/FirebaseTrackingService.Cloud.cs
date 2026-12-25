@@ -23,7 +23,9 @@ namespace ResortEmpire.Gameplay.Integration
             public int Slot;
             public string Revision, Parent, Hash, Payload, ProfileId;
             public bool Deleted, Attempted, Conflicted;
-            public string ConflictingRevision;
+            public string ConflictingRevision, ConflictReason;
+            public CloudCheckpoint RetainedRemote;
+            public bool ConfirmedTombstone;
         }
         private bool cloudOperation;
         public string LastCloudError { get; private set; }
@@ -49,10 +51,11 @@ namespace ResortEmpire.Gameplay.Integration
             if (state.CloudHashes == null) state.CloudHashes = new string[3];
             if (state.CloudRevisions == null) state.CloudRevisions = new string[3];
             if (state.CloudAcknowledged == null) state.CloudAcknowledged = new string[3];
+            if (state.CloudProfiles == null) state.CloudProfiles = new string[3];
             if (state.CloudSeen == null) state.CloudSeen = new bool[3];
             if (state.CloudPending == null) state.CloudPending = new List<CloudItem>();
             if (state.CloudHashes.Length != 3 || state.CloudRevisions.Length != 3
-                || state.CloudAcknowledged.Length != 3 || state.CloudSeen.Length != 3)
+                || state.CloudAcknowledged.Length != 3 || state.CloudSeen.Length != 3 || state.CloudProfiles.Length != 3)
                 throw new InvalidDataException("Invalid cloud revision state; outbox preserved.");
         }
 
@@ -78,7 +81,7 @@ namespace ResortEmpire.Gameplay.Integration
                 catch (FileNotFoundException) { exists = false; }
                 catch (DirectoryNotFoundException) { exists = false; }
                 if (!exists && !state.CloudSeen[index]) continue;
-                string payload = null, hash = "deleted", profile = null;
+                string payload = null, hash = "deleted", profile = state.CloudProfiles[index];
                 if (exists)
                 {
                     payload = AtomicCheckpointFile.ReadText(file);
@@ -87,12 +90,14 @@ namespace ResortEmpire.Gameplay.Integration
                         || data.Buildings == null || data.Workers == null || data.ClaimedRewardIds == null)
                     { Debug.LogWarning("[Cloud Save] Synchronization failed: invalid local slot " + slot); continue; }
                     profile = data.ProfileId;
+                    state.CloudProfiles[index] = profile;
                     hash = CloudPayloadChecksum(payload);
                 }
                 if (state.CloudHashes[index] == hash) continue;
                 var item = new CloudItem { Slot = slot, Revision = Guid.NewGuid().ToString("N"),
                     Parent = state.CloudRevisions[index], Hash = hash, Payload = payload, ProfileId = profile, Deleted = !exists };
                 if (!sending && state.CloudPending.Count > 0 && !state.CloudPending[state.CloudPending.Count - 1].Attempted
+                    && !state.CloudPending[state.CloudPending.Count - 1].Conflicted
                     && state.CloudPending[state.CloudPending.Count - 1].Slot == slot)
                 {
                     item.Parent = state.CloudPending[state.CloudPending.Count - 1].Parent;
@@ -141,6 +146,8 @@ namespace ResortEmpire.Gameplay.Integration
         private async Task SendCloudPending(FirebaseFirestore db, DocumentReference player, string uid)
         {
             var conflictedSlots = new HashSet<int>();
+            var configuration = FindAnyObjectByType<ResortGameplayBootstrap>()?.ProgressionConfiguration
+                ?? FindAnyObjectByType<MainMenuController>()?.CloudSaveConfiguration;
             for (var i = 0; i < state.CloudPending.Count && !outboxWritePending && identity.AuthenticatedUid == uid;)
             {
                 var item = state.CloudPending[i];
@@ -152,7 +159,15 @@ namespace ResortEmpire.Gameplay.Integration
                     Debug.LogWarning("[Cloud Save] Synchronization failed: slot " + item.Slot + " exceeds the safe Firestore payload limit; kept locally.");
                     conflictedSlots.Add(item.Slot); i++; continue;
                 }
+                if (!item.Deleted && configuration != null)
+                    ValidateCloudPayload(item.Payload, item.Hash, item.ProfileId, configuration);
                 if (!item.Attempted) { item.Attempted = true; Persist(); }
+                var confirmedPath = item.ConfirmedTombstone ? SaveSlotStorage.GetSlotPath(ResortSaveLocation.Root, item.Slot) : null;
+                if (confirmedPath != null && !CloudSaveProtocol.LocalMatches(confirmedPath, item.Payload))
+                {
+                    RecordUploadConflict(item, null, "The confirmed local checkpoint changed.");
+                    conflictedSlots.Add(item.Slot); i++; continue;
+                }
                 var reference = player.Collection("saves").Document("slot-" + item.Slot);
                 var values = new Dictionary<string, object> {
                     {"schemaVersion", 1}, {"revision", item.Revision}, {"parentRevision", item.Parent ?? ""},
@@ -160,39 +175,52 @@ namespace ResortEmpire.Gameplay.Integration
                     {"deviceId", state.DeviceId}, {"checksum", item.Hash}, {"deleted", item.Deleted},
                     {"updatedAt", FieldValue.ServerTimestamp} };
                 if (!item.Deleted) values["payload"] = item.Payload;
-                string conflictingRevision = null;
-                var accepted = await db.RunTransactionAsync(async transaction => {
+                var acknowledged = state.CloudAcknowledged[item.Slot - 1];
+                var outcome = await db.RunTransactionAsync(async transaction =>
+                {
                     var remote = await transaction.GetSnapshotAsync(reference);
                     if (identity.AuthenticatedUid != uid) throw new InvalidOperationException("Player session changed.");
-                    var current = remote.Exists && remote.TryGetValue("revision", out string r) ? r : null;
-                    if (remote.Exists && (!remote.TryGetValue("ownerUid", out string remoteOwner) || remoteOwner != uid
-                        || !remote.TryGetValue("slotId", out string remoteSlot) || remoteSlot != "slot-" + item.Slot))
-                    { conflictingRevision = current; return false; }
-                    if (!CanApplyCloudRevision(remote.Exists, current, item.Parent, item.Revision))
-                    { conflictingRevision = current; return false; }
-                    if (current == item.Revision)
+                    CloudCheckpoint head = null;
+                    CloudUploadDecision decision;
+                    try
                     {
-                        if (!remote.TryGetValue("checksum", out string remoteHash) || remoteHash != item.Hash
-                            || !remote.TryGetValue("deleted", out bool remoteDeleted) || remoteDeleted != item.Deleted)
-                        { conflictingRevision = current; return false; }
-                        return true;
+                        head = ReadCloudCheckpoint(remote, uid, item.Slot);
+                        if (head != null && !head.Deleted && head.Profile != item.ProfileId)
+                            return (Decision: CloudUploadDecision.Divergent, Head: (CloudCheckpoint)null, Reason: "Cloud profile does not match the local save.");
+                        if (configuration != null && head != null && !head.Deleted)
+                            ValidateCloudPayload(head.Payload, head.Hash, head.Profile, configuration);
+                        var equivalent = head != null && (head.Revision == item.Revision
+                            ? head.Hash == item.Hash && head.Payload == item.Payload
+                            : !item.Deleted && CloudSaveProtocol.Equivalent(head, item.Payload, item.ProfileId, configuration));
+                        decision = CloudSaveProtocol.DecideUpload(head, acknowledged, item.Parent, item.Revision,
+                            item.Deleted, equivalent, item.ConfirmedTombstone);
                     }
-                    transaction.Set(reference, values, SetOptions.Overwrite);
-                    return true;
+                    catch (Exception exception) when (IsCheckpointValidationError(exception))
+                    {
+                        return (Decision: CloudUploadDecision.Divergent, Head: (CloudCheckpoint)null, Reason: "Cloud checkpoint validation failed.");
+                    }
+                    if (decision == CloudUploadDecision.Write)
+                    {
+                        if (confirmedPath != null && !CloudSaveProtocol.LocalMatches(confirmedPath, item.Payload))
+                            return (Decision: CloudUploadDecision.Divergent, Head: head, Reason: "The confirmed local checkpoint changed.");
+                        if (item.Deleted) values["profileId"] = head.Profile;
+                        transaction.Set(reference, values, SetOptions.Overwrite);
+                    }
+                    return (Decision: decision, Head: head, Reason: (string)null);
                 });
-                if (!accepted)
+                if (outboxWritePending || identity.AuthenticatedUid != uid) return;
+                if (outcome.Decision == CloudUploadDecision.ForgetUnpublished)
                 {
-                    LastCloudError = "Conflict detected for slot " + item.Slot;
-                    item.Conflicted = true;
-                    item.ConflictingRevision = conflictingRevision;
-                    Persist();
-                    Debug.LogWarning("[Cloud Save] Conflict detected (slot " + item.Slot + "); local and cloud versions preserved.");
+                    AcknowledgeCloudUpload(item, i, null);
+                    continue;
+                }
+                if (outcome.Decision != CloudUploadDecision.Write && outcome.Decision != CloudUploadDecision.Reconcile)
+                {
+                    RecordUploadConflict(item, outcome.Head, outcome.Reason ?? DescribeUploadConflict(outcome.Decision));
                     conflictedSlots.Add(item.Slot); i++; continue;
                 }
-                if (outboxWritePending || identity.AuthenticatedUid != uid) return;
-                state.CloudAcknowledged[item.Slot - 1] = item.Revision;
-                state.CloudPending.RemoveAt(i);
-                Persist();
+                AcknowledgeCloudUpload(item, i, outcome.Decision == CloudUploadDecision.Reconcile
+                    ? outcome.Head.Revision : item.Revision);
                 LastCloudError = null;
                 Debug.Log("[Cloud Save] Upload successful (slot " + item.Slot + ")");
                 }
@@ -205,6 +233,55 @@ namespace ResortEmpire.Gameplay.Integration
                     i++;
                 }
             }
+        }
+
+        private void RecordUploadConflict(CloudItem item, CloudCheckpoint remote, string reason)
+        {
+            item.Conflicted = true;
+            item.ConflictingRevision = remote?.Revision;
+            item.ConflictReason = reason;
+            item.RetainedRemote = remote;
+            Persist();
+            LastCloudError = "Conflict detected for slot " + item.Slot + ". " + reason;
+            Debug.LogWarning("[Cloud Save] " + LastCloudError);
+        }
+
+        private static string DescribeUploadConflict(CloudUploadDecision decision) => decision switch
+        {
+            CloudUploadDecision.Deleted => "The cloud save was deleted. Local progress is available offline.",
+            CloudUploadDecision.Missing => "The previously known cloud save is missing. Local progress is available offline.",
+            _ => "The revisions diverged. Local progress is available offline."
+        };
+
+        private void AcknowledgeCloudUpload(CloudItem item, int pendingIndex, string revision)
+        {
+            var index = item.Slot - 1;
+            state.CloudAcknowledged[index] = revision;
+            if (state.CloudRevisions[index] == item.Revision) state.CloudRevisions[index] = revision;
+            state.CloudPending.RemoveAt(pendingIndex);
+            var nextIndex = state.CloudPending.FindIndex(pendingIndex, entry => entry.Slot == item.Slot);
+            var next = nextIndex < 0 ? null : state.CloudPending[nextIndex];
+            if (next != null && !next.Attempted && next.Parent == item.Revision) next.Parent = revision;
+            Persist();
+        }
+
+        private static bool IsCheckpointValidationError(Exception exception) => exception is InvalidDataException
+            || exception is ArgumentException || exception is InvalidOperationException || exception is UnauthorizedAccessException;
+
+        private static CloudCheckpoint ReadCloudCheckpoint(DocumentSnapshot remote, string uid, int slot)
+        {
+            if (!remote.Exists) return null;
+            if (!remote.TryGetValue("schemaVersion", out long schema) || schema != 1
+                || !remote.TryGetValue("ownerUid", out string owner) || !remote.TryGetValue("slotId", out string slotId)
+                || !remote.TryGetValue("revision", out string revision) || !remote.TryGetValue("parentRevision", out string parent)
+                || !remote.TryGetValue("deviceId", out string device) || !remote.TryGetValue("profileId", out string profile)
+                || !remote.TryGetValue("checksum", out string checksum) || !remote.TryGetValue("deleted", out bool deleted))
+                throw new InvalidDataException("Cloud save envelope is incomplete or unsupported.");
+            remote.TryGetValue("payload", out string payload);
+            var head = new CloudCheckpoint { Owner = owner, Slot = slotId, Revision = revision, Parent = parent,
+                Profile = profile, Device = device, Hash = checksum, Deleted = deleted, Payload = payload };
+            head.ValidateEnvelope(uid, slot);
+            return head;
         }
 
         private sealed class ValidationPersistence : IProgressionPersistence
@@ -267,7 +344,7 @@ namespace ResortEmpire.Gameplay.Integration
         }
 
         private async Task<bool> DownloadCloudSlot(int slot, bool restore, bool userConfirmed,
-            ProgressionConfig menuConfiguration = null, Func<bool> menuIsOpen = null)
+            ProgressionConfig menuConfiguration = null, Func<bool> menuIsOpen = null, CloudRecoveryTicket ticket = null)
         {
             if (slot < 1 || slot > SaveSlotStorage.SlotCount || state == null || state.RestoreSlot != 0
                 || blocked || outboxWritePending || cloudOperation || sending
@@ -294,22 +371,17 @@ namespace ResortEmpire.Gameplay.Integration
                     || state.CloudPending.Exists(x => x.Slot == slot)))
                     throw new InvalidOperationException("Local changes are pending; restore has been blocked.");
                 cloudOperation = true;
-                var remote = await Firestore.Collection("players").Document(uid)
-                    .Collection("saves").Document("slot-" + slot).GetSnapshotAsync(Source.Server);
-                if (identity.AuthenticatedUid != uid || !remote.Exists) throw new InvalidDataException("Cloud slot or authenticated session unavailable.");
-                if (!remote.TryGetValue("ownerUid", out string owner) || owner != uid
-                    || !remote.TryGetValue("slotId", out string slotId) || slotId != "slot-" + slot
-                    || !remote.TryGetValue("schemaVersion", out long version) || version != 1
-                    || !remote.TryGetValue("deleted", out bool deleted) || deleted
-                    || !remote.TryGetValue("revision", out string revision) || !Guid.TryParseExact(revision, "N", out _)
-                    || !remote.TryGetValue("parentRevision", out string parentRevision)
-                    || (!string.IsNullOrEmpty(parentRevision) && !Guid.TryParseExact(parentRevision, "N", out _))
-                    || !remote.TryGetValue("deviceId", out string deviceId) || !Guid.TryParseExact(deviceId, "N", out _)
-                    || !remote.TryGetValue("profileId", out string profile)
-                    || !remote.TryGetValue("checksum", out string checksum)
-                    || !remote.TryGetValue("payload", out string payload))
-                    throw new InvalidDataException("Cloud save metadata is invalid or the slot is deleted.");
-                var data = ValidateCloudPayload(payload, checksum, profile, configuration);
+                var reference = CloudSlot(uid, slot);
+                var head = ReadCloudCheckpoint(await reference.GetSnapshotAsync(Source.Server), uid, slot);
+                if (identity.AuthenticatedUid != uid || head == null || head.Deleted)
+                    throw new InvalidDataException("Cloud slot or authenticated session unavailable. Local progress was kept.");
+                if (ticket != null)
+                {
+                    if (ticket.Root != root || ticket.ActiveSlot != SaveSlotStorage.GetActiveSlot(root))
+                        throw new InvalidOperationException("The active slot changed. Review the slot again.");
+                    RequireTicket(ticket, head, slotPath);
+                }
+                var data = ValidateCloudPayload(head.Payload, head.Hash, head.Profile, configuration);
                 Debug.Log("[Cloud Save] Download successful (slot " + slot + ")");
                 if (!restore) return true;
                 // Recheck local state after the network round trip; never overwrite unsaved or diverged work.
@@ -322,17 +394,19 @@ namespace ResortEmpire.Gameplay.Integration
                 var active = !fromMenu && activeSlot == slot;
                 if (active && game.HasUnsavedProgressForCloudRestore())
                     throw new InvalidOperationException("Active gameplay contains unsaved progress.");
-                var existed = File.Exists(slotPath);
+                var localPayload = CloudSaveProtocol.ReadLocal(slotPath);
+                var existed = localPayload != null;
+                var localRevision = state.CloudRevisions[slot - 1];
+                var acknowledged = state.CloudAcknowledged[slot - 1];
                 if (active && !existed) throw new InvalidOperationException("The running gameplay save is missing; restore cancelled.");
                 if (!existed && SaveSlotStorage.GetSnapshotPath(root, slot) != slotPath)
                     throw new InvalidOperationException("Load the local legacy save once before restoring this slot.");
                 if (existed)
                 {
-                    var localPayload = AtomicCheckpointFile.ReadText(slotPath);
                     var local = JsonFileProgressionPersistence.Deserialize(localPayload);
-                    if (local == null || !IsExistingRestoreLineageSafe(local.ProfileId, profile,
+                    if (!IsExistingRestoreLineageSafe(local.ProfileId, head.Profile,
                         CloudPayloadChecksum(localPayload), state.CloudHashes[slot - 1],
-                        state.CloudAcknowledged[slot - 1], state.CloudRevisions[slot - 1], revision, parentRevision))
+                        acknowledged, localRevision, head.Revision, head.Parent))
                         throw new InvalidOperationException("Local profile or revision relationship is uncertain; restore blocked.");
                 }
                 else if (state.CloudSeen[slot - 1] || !string.IsNullOrEmpty(state.CloudRevisions[slot - 1]))
@@ -345,34 +419,53 @@ namespace ResortEmpire.Gameplay.Integration
                     throw new InvalidOperationException("Explicit player confirmation is required.");
 #endif
                 }
-                if (identity.AuthenticatedUid != uid || outboxWritePending || !CanRestoreInContext() || ResortSaveLocation.Root != root
-                    || state.CloudPending.Exists(x => x.Slot == slot)
+                var current = ReadCloudCheckpoint(await reference.GetSnapshotAsync(Source.Server), uid, slot);
+                if (identity.AuthenticatedUid != uid || state.Owner != uid || outboxWritePending || !CanRestoreInContext()
+                    || ResortSaveLocation.Root != root || state.CloudPending.Exists(x => x.Slot == slot)
+                    || localRevision != state.CloudRevisions[slot - 1] || acknowledged != state.CloudAcknowledged[slot - 1]
                     || SaveSlotStorage.GetActiveSlot(root) != activeSlot
                     || (!fromMenu && !game.IsUsingLocalSaveSlot(root, activeSlot))
                     || (active && game.HasUnsavedProgressForCloudRestore())
-                    || File.Exists(slotPath) != existed
-                    || (!existed && SaveSlotStorage.GetSnapshotPath(root, slot) != slotPath)
-                    || (existed && CloudPayloadChecksum(AtomicCheckpointFile.ReadText(slotPath)) != state.CloudHashes[slot - 1]))
+                    || (!existed && SaveSlotStorage.GetSnapshotPath(root, slot) != slotPath))
                     throw new InvalidOperationException("Local state changed during confirmation; restore cancelled.");
-                var backup = existed ? slotPath + ".cloud-backup-" + Guid.NewGuid().ToString("N") : null;
-                if (backup != null) AtomicCheckpointFile.WriteBytes(backup, AtomicCheckpointFile.ReadBytes(slotPath), overwrite: false);
-                // Persist the intended revision before replacement so a restart can distinguish a restored save from a local edit.
-                state.RestoreSlot = slot;
-                state.RestoreHash = CloudPayloadChecksum(JsonUtility.ToJson(data, true));
-                state.RestoreRevision = revision;
-                Persist();
-                new JsonFileProgressionPersistence(slotPath).Save(data);
-                if (active && !game.TryReloadProgression(SaveSlotStorage.CreatePersistence(root, slot)))
+                var same = existed && CloudSaveProtocol.Equivalent(head, localPayload, head.Profile, configuration);
+                return AtomicCheckpointFile.WithPath(slotPath, () =>
                 {
-                    AtomicCheckpointFile.WriteBytes(slotPath, AtomicCheckpointFile.ReadBytes(backup));
-                    game.TryReloadProgression(SaveSlotStorage.CreatePersistence(root, slot));
-                    throw new InvalidOperationException("The downloaded save could not be loaded; the original local save was restored.");
-                }
-                restored = true;
-                FinishRestoreIntent(true);
-                Persist();
-                Debug.Log("[Cloud Save] Restore successful (slot " + slot + ")");
-                return true;
+                    CloudSaveProtocol.RequireUnchanged(head, current, slotPath, localPayload);
+                    if (same)
+                    {
+                        var index = slot - 1;
+                        state.CloudHashes[index] = CloudPayloadChecksum(localPayload);
+                        state.CloudRevisions[index] = head.Revision;
+                        state.CloudAcknowledged[index] = head.Revision;
+                        state.CloudProfiles[index] = head.Profile;
+                        state.CloudSeen[index] = true;
+                        Persist();
+                        Debug.Log("[Cloud Save] Identical checkpoint reconciled (slot " + slot + ")");
+                        return true;
+                    }
+
+                    var backup = existed ? slotPath + ".cloud-backup-" + Guid.NewGuid().ToString("N") : null;
+                    if (backup != null) AtomicCheckpointFile.WriteBytes(backup, AtomicCheckpointFile.ReadBytes(slotPath), overwrite: false);
+                    // An intent is published before replacement. Restart only acknowledges matching installed bytes.
+                    state.RestoreSlot = slot;
+                    state.RestoreHash = CloudPayloadChecksum(JsonUtility.ToJson(data, true));
+                    state.RestoreRevision = head.Revision;
+                    Persist();
+                    new JsonFileProgressionPersistence(slotPath).Save(data);
+                    if (active && !game.TryReloadProgression(SaveSlotStorage.CreatePersistence(root, slot)))
+                    {
+                        AtomicCheckpointFile.WriteBytes(slotPath, AtomicCheckpointFile.ReadBytes(backup));
+                        game.TryReloadProgression(SaveSlotStorage.CreatePersistence(root, slot));
+                        throw new InvalidOperationException("The downloaded save could not be loaded; the original local save was restored.");
+                    }
+                    restored = true;
+                    state.CloudProfiles[slot - 1] = head.Profile;
+                    FinishRestoreIntent(true);
+                    Persist();
+                    Debug.Log("[Cloud Save] Restore successful (slot " + slot + ")");
+                    return true;
+                });
             }
             catch (Exception e)
             {
