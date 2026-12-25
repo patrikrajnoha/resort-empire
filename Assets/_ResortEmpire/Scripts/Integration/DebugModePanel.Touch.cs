@@ -77,7 +77,25 @@ namespace ResortEmpire.Gameplay.Integration
                 Caption("ConsoleToggle", expand ? "Hide Console" : "Show Console");
                 if (!expand) input.DeactivateInputField();
             });
-            Bind("ConsoleHelp", () => Run("help"));
+            Bind("ConsoleHelp", () => SubmitConsole("help"));
+        }
+
+        private void SubmitConsole(string command)
+        {
+            input.DeactivateInputField();
+            var result = commands.ExecuteResult(command);
+            output.color = result.Succeeded ? DarkText : new Color32(143, 49, 39, 255);
+            Publish(result);
+            scroll.StopMovement();
+            Canvas.ForceUpdateCanvases();
+            var range = scroll.content.rect.height - scroll.viewport.rect.height;
+            if (range <= 0f) return;
+            var outputTop = scroll.content.InverseTransformPoint(
+                output.rectTransform.TransformPoint(new Vector3(0f, output.rectTransform.rect.yMax))).y;
+            var offset = scroll.content.rect.yMax - outputTop;
+            var visibleOffset = (1f - scroll.verticalNormalizedPosition) * range;
+            if (offset >= visibleOffset + scroll.viewport.rect.height - output.fontSize)
+                scroll.verticalNormalizedPosition = 1f - Mathf.Clamp01((offset - output.fontSize) / range);
         }
 
         private void OpenTouchPanel()

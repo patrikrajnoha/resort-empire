@@ -3,6 +3,7 @@ using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Net;
 using System.Net.Sockets;
 using System.Reflection;
@@ -151,6 +152,7 @@ namespace ResortEmpire.Gameplay.Tests
                         Assert.That(await WithTimeout(restored), Is.True, tracker.LastCloudError);
                         Assert.That(SaveSlotStorage.CreatePersistence(root, 2).Load().ClaimedRewardIds, Is.EqualTo(final.ClaimedRewardIds));
                         Assert.That(SaveSlotStorage.GetActiveSlot(root), Is.EqualTo(1));
+                        await VerifyConflictRecovery(tracker, db, slot.Parent, root, config);
 
                         SaveSlotStorage.SetActiveSlot(root, 2);
                         Assert.That(SaveSlotStorage.TryDeleteInactiveSlot(root, 1), Is.True);
@@ -180,6 +182,67 @@ namespace ResortEmpire.Gameplay.Tests
                     UnityEngine.Object.DestroyImmediate(trackerObject);
                 }
             }
+        }
+
+        private static async Task VerifyConflictRecovery(FirebaseTrackingService tracker, FirebaseFirestore db,
+            CollectionReference cloudSlots, string root, ProgressionConfig config)
+        {
+            var slot = cloudSlots.Document("slot-2");
+            var remote = await WithTimeout(slot.GetSnapshotAsync(Source.Server));
+            var original = File.ReadAllText(SaveSlotStorage.GetSlotPath(root, 2));
+            var record = remote.ToDictionary();
+            var common = remote.GetValue<string>("revision");
+            var local = new JsonFileProgressionPersistence(SaveSlotStorage.GetSlotPath(root, 2)).Load();
+            var expectedRewards = local.ClaimedRewardIds.ToArray();
+            local.Coins += 10;
+            var payload = JsonUtility.ToJson(local, true);
+            record["payload"] = payload;
+            record["checksum"] = FirebaseTrackingService.CloudPayloadChecksum(payload);
+            record["parentRevision"] = common;
+            record["revision"] = Guid.NewGuid().ToString("N");
+            await WithTimeout(slot.SetAsync(record));
+
+            var stale = await WithTimeout(tracker.PrepareCloudRecoveryAsync(2, config, () => true));
+            Assert.That(stale, Is.Not.Null, tracker.LastCloudError);
+            Assert.That(stale.IsIdentical, Is.False);
+            record["revision"] = Guid.NewGuid().ToString("N");
+            await WithTimeout(slot.SetAsync(record));
+            Assert.That(await WithTimeout(tracker.ApplyPreparedCloudRecoveryAsync(stale, config, () => true)), Is.False);
+            Assert.That(File.ReadAllText(SaveSlotStorage.GetSlotPath(root, 2)), Is.EqualTo(original));
+
+            var current = await WithTimeout(tracker.PrepareCloudRecoveryAsync(2, config, () => true));
+            Assert.That(current, Is.Not.Null, tracker.LastCloudError);
+            Assert.That(await WithTimeout(tracker.ApplyPreparedCloudRecoveryAsync(current, config, () => true)),
+                Is.True, tracker.LastCloudError);
+            var installed = new JsonFileProgressionPersistence(SaveSlotStorage.GetSlotPath(root, 2)).Load();
+            Assert.That(installed.Coins, Is.EqualTo(local.Coins));
+            Assert.That(installed.ClaimedRewardIds, Is.EqualTo(expectedRewards));
+
+            var illegal = cloudSlots.Document("slot-4").SetAsync(record);
+            await Task.WhenAny(illegal, Task.Delay(15000));
+            Assert.That(illegal.IsFaulted, Is.True, "An authenticated client must not write an unrelated slot path.");
+            var unrelated = db.Collection("players").Document("another-emulator-player")
+                .Collection("saves").Document("slot-1").GetSnapshotAsync(Source.Server);
+            await Task.WhenAny(unrelated, Task.Delay(15000));
+            Assert.That(unrelated.IsFaulted, Is.True, "The authenticated client must not read another player's slot.");
+
+            record["parentRevision"] = record["revision"];
+            record["revision"] = Guid.NewGuid().ToString("N");
+            record["deleted"] = true;
+            record["checksum"] = "deleted";
+            record.Remove("payload");
+            await WithTimeout(slot.SetAsync(record));
+            var tombstone = await WithTimeout(tracker.PrepareCloudRecoveryAsync(2, config, () => true));
+            Assert.That(tombstone, Is.Not.Null, tracker.LastCloudError);
+            Assert.That(tombstone.NeedsPublication, Is.True);
+            Assert.That(await WithTimeout(tracker.ApplyPreparedCloudRecoveryAsync(tombstone, config, () => true)),
+                Is.True, tracker.LastCloudError);
+            await WithTimeout(Send(tracker, db, tombstone.Head.Owner));
+            var published = await WithTimeout(slot.GetSnapshotAsync(Source.Server));
+            Assert.That(published.GetValue<string>("parentRevision"), Is.EqualTo(tombstone.Head.Revision));
+            Assert.That(published.GetValue<bool>("deleted"), Is.False);
+            Assert.That(published.GetValue<string>("checksum"), Is.EqualTo(
+                FirebaseTrackingService.CloudPayloadChecksum(File.ReadAllText(SaveSlotStorage.GetSlotPath(root, 2)))));
         }
 
         private static void RequireEmulator()
@@ -246,7 +309,15 @@ namespace ResortEmpire.Gameplay.Tests
                 Assert.That(remote, Is.EqualTo(winningRevision));
                 var server1 = await WithTimeout(dbA.Collection("players").Document(uid).Collection("saves").Document("slot-1").GetSnapshotAsync(Source.Server));
                 Assert.That(server1.GetValue<string>("revision"), Is.EqualTo(winningRevision));
-                Assert.That(File.ReadAllText((string)ServiceType.GetField("path", PrivateInstance).GetValue(losing)), Does.Contain(losingRevision));
+                var outboxJson = File.ReadAllText((string)ServiceType.GetField("path", PrivateInstance).GetValue(losing));
+                Assert.That(outboxJson, Does.Contain(losingRevision));
+                var stateAfterRestart = JsonUtility.FromJson(outboxJson, StateType);
+                var retained = ((IList)StateType.GetField("CloudPending").GetValue(stateAfterRestart))
+                    .Cast<object>().Single(item => (string)ItemType.GetField("Revision").GetValue(item) == losingRevision);
+                var retainedRemote = (CloudCheckpoint)ItemType.GetField("RetainedRemote").GetValue(retained);
+                Assert.That(retainedRemote.Revision, Is.EqualTo(winningRevision));
+                Assert.That(retainedRemote.Payload, Is.EqualTo(server1.GetValue<string>("payload")));
+                Assert.That(ItemType.GetField("Payload").GetValue(retained), Is.EqualTo(conflictA ? payloadA : payloadB));
                 var losingRoot = Path.GetDirectoryName((string)ServiceType.GetField("path", PrivateInstance).GetValue(losing));
                 using (ResortSaveLocation.Redirect(losingRoot))
                 {

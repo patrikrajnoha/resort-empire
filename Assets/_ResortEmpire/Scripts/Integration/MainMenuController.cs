@@ -56,6 +56,7 @@ namespace ResortEmpire.Gameplay.Integration
         public string ContinueDetail => continueDetail == null ? null : continueDetail.text;
         public string Message => messageRow != null && messageRow.activeSelf && messageText != null ? messageText.text : null;
         public MainMenuSaveSummary Summary => summary;
+        internal Progression.ProgressionConfig CloudSaveConfiguration => economy?.CreateRuntimeConfig();
 
         private void Awake()
         {

@@ -36,9 +36,9 @@ namespace ResortEmpire.Gameplay.Tests
         private int gameplayLoads;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
-        private static void KeepBatchNavigationTestsOffline()
+        private static void KeepLocalNavigationTestsOffline()
         {
-            if (!Application.isBatchMode || Environment.GetEnvironmentVariable(LocalTestRunFlag) != "1") return;
+            if (Environment.GetEnvironmentVariable(LocalTestRunFlag) != "1") return;
             var service = UnityEngine.Object.FindAnyObjectByType<FirebaseInitializationService>();
             if (service != null) service.gameObject.SetActive(false);
         }
@@ -47,7 +47,7 @@ namespace ResortEmpire.Gameplay.Tests
         public void DisableCloudTracking()
         {
             tracking = UnityEngine.Object.FindAnyObjectByType<FirebaseTrackingService>();
-            if (Application.isBatchMode && Environment.GetEnvironmentVariable(LocalTestRunFlag) == "1")
+            if (Environment.GetEnvironmentVariable(LocalTestRunFlag) == "1")
                 Assert.That(tracking, Is.Null, "The Firebase service must be disabled before starting the local navigation tests.");
             trackingWasEnabled = tracking != null && tracking.enabled;
             if (trackingWasEnabled) tracking.enabled = false;
@@ -557,6 +557,91 @@ namespace ResortEmpire.Gameplay.Tests
         private sealed class ClipboardWaveOutcome
         {
             public int servedNeeds;
+        }
+
+        [UnityTest]
+        public IEnumerator DeveloperConsoleShowsOfflineCloudDiagnosticResultsWithoutTouchingTheSave()
+        {
+            if (Environment.GetEnvironmentVariable(LocalTestRunFlag) != "1")
+                Assert.Ignore("This check uses the isolated offline Play Mode run.");
+
+            Assert.That(UnityEngine.Object.FindAnyObjectByType<FirebaseInitializationService>(), Is.Null);
+            Tap(Menu().NewGameButton);
+            yield return WaitForGameplay();
+            Assert.That(Gameplay().TryAdvanceTutorial(TutorialMilestone.Skipped).Succeeded, Is.True);
+            yield return null;
+            var slot = SaveSlotStorage.GetSlotPath(root, 1);
+            var original = File.ReadAllText(slot);
+            Tap(SceneComponent<Button>("PauseButton"));
+            yield return null;
+            Tap(SceneComponent<Button>("SettingsButton"));
+            yield return null;
+            Tap(SceneComponent<Button>("DeveloperModeButton"));
+            yield return null;
+            Tap(SceneComponent<Button>("TabDiagnostics"));
+            yield return null;
+            Tap(SceneComponent<Button>("ConsoleToggle"));
+            yield return null;
+
+            var panel = UnityEngine.Object.FindAnyObjectByType<DebugModePanel>();
+            var capture = Environment.GetEnvironmentVariable("RESORT_CLOUD_CONSOLE_CAPTURE");
+            var expected = new (string Input, string State)[]
+            {
+                ("cloud_recovery_status", "ready"),
+                ("cloud_conflict identical", "Identical"),
+                ("cloud_conflict local_ahead", "Local ahead"),
+                ("cloud_conflict cloud_ahead", "Cloud ahead"),
+                ("cloud_conflict divergent", "Divergent"),
+                ("cloud_conflict invalid", "Invalid checkpoint"),
+                ("cloud_conflict interrupted", "Interrupted acknowledgement"),
+                ("cloud_conflict unauthorized", "Unauthorized owner"),
+                ("cloud_conflict missing", "Known cloud checkpoint missing"),
+                ("cloud_conflict deleted", "Deleted cloud checkpoint"),
+                ("cloud_conflict stale", "Stale recovery"),
+            };
+
+            foreach (var (command, state) in expected)
+            {
+                panel.input.text = command;
+                if (command.EndsWith("identical", StringComparison.Ordinal))
+                    panel.input.onSubmit.Invoke(panel.input.text);
+                else
+                    Tap(panel.executeButton);
+                yield return null;
+
+                Assert.That(panel.output.isActiveAndEnabled, Is.True, command);
+                var output = panel.output.text;
+                Assert.That(output, Does.StartWith("SIMULATED ").And.Contain(" - PASS").And.Contain("State: " + state), command);
+                Assert.That(output, Does.Contain("Revisions: local ").And.Contain(" | cloud "), command);
+                Assert.That(output, Does.Contain("Decision: ").And.Contain("Local preserved: yes").And.Contain("Sync/recovery blocked: "), command);
+                Assert.That(File.ReadAllText(slot), Is.EqualTo(original), command);
+
+                if (capture != null)
+                {
+                    var name = command.Replace("cloud_conflict ", "").Replace("cloud_recovery_status", "status");
+                    File.WriteAllText(Path.Combine(capture, name + ".txt"), output);
+                    if (name == "divergent")
+                    {
+                        var ready = Path.Combine(capture, "mcp-ready");
+                        File.WriteAllText(ready, output);
+                        var deadline = Time.realtimeSinceStartup + 50f;
+                        while (!File.Exists(ready + ".done") && Time.realtimeSinceStartup < deadline) yield return null;
+                    }
+                    ScreenCapture.CaptureScreenshot(Path.Combine(capture, name + ".png"));
+                    for (var i = 0; i < 4; i++) yield return null;
+                }
+            }
+
+            panel.input.text = "cloud_conflict";
+            Tap(panel.executeButton);
+            Assert.That(panel.output.text, Does.Contain("FAIL").And.Contain("Usage: cloud_conflict <scenario>"));
+            panel.input.text = "cloud_conflict unknown";
+            Tap(panel.executeButton);
+            Assert.That(panel.output.text, Does.Contain("FAIL").And.Contain("Unknown scenario"));
+            panel.input.text = "cloud_recovery_status";
+            Tap(panel.executeButton);
+            Assert.That(panel.output.text, Does.Contain("SIMULATED unknown - FAIL").And.Contain("Offline, in-memory only"));
+            Assert.That(File.ReadAllText(slot), Is.EqualTo(original));
         }
 
         [UnityTest]
@@ -2804,6 +2889,35 @@ namespace ResortEmpire.Gameplay.Tests
             Assert.That(SceneComponent<Button>("Pool Purchase Marker").isActiveAndEnabled, Is.True);
             Assert.That(GameObject.Find("Bungalows Purchase Marker"), Is.Null);
             Assert.That(SceneComponent<Image>("BungalowsLockedSprite").sprite.name, Does.StartWith("bungalows-level-02"));
+        }
+
+        [UnityTest]
+        public IEnumerator OfflineCloudRecoveryKeepsTheNumberedLocalSaveLoadable()
+        {
+            if (!Application.isBatchMode || Environment.GetEnvironmentVariable(LocalTestRunFlag) != "1")
+                Assert.Ignore("This check uses the isolated offline Play Mode run.");
+            Assert.That(MainMenuSaves.TryCreateNewGame(root, 1, Economy(), out var error), Is.True, error);
+            yield return LoadMainMenu();
+            var path = SaveSlotStorage.GetSlotPath(root, 1);
+            var original = File.ReadAllText(path);
+            Tap(Menu().SettingsButton);
+            yield return null;
+            Tap(Menu().SaveFilesButton);
+            yield return null;
+            Tap(SceneComponent<Button>("RestoreCloud"));
+            Assert.That(SceneComponent<TextMeshProUGUI>("Message").text, Does.Contain("Cloud saves are unavailable"));
+            Assert.That(File.ReadAllText(path), Is.EqualTo(original));
+            Assert.That(SceneComponent<Button>("Load").IsInteractable(), Is.True);
+            var capture = Environment.GetEnvironmentVariable("RESORT_CLOUD_QA_SIGNAL");
+            if (!string.IsNullOrEmpty(capture))
+            {
+                File.WriteAllText(capture, "Offline Save Manager retains the local Load action.");
+                var deadline = Time.realtimeSinceStartup + 20f;
+                while (!File.Exists(capture + ".done") && Time.realtimeSinceStartup < deadline) yield return null;
+            }
+            Tap(SceneComponent<Button>("Load"));
+            yield return WaitForGameplay();
+            Assert.That(Gameplay().ProfileId, Is.EqualTo(JsonUtility.FromJson<ProgressionSaveData>(original).ProfileId));
         }
 
         [UnityTest]

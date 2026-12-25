@@ -39,6 +39,7 @@ namespace ResortEmpire.Gameplay.Integration
             public string[] CloudHashes = new string[3];
             public string[] CloudRevisions = new string[3];
             public string[] CloudAcknowledged = new string[3];
+            public string[] CloudProfiles = new string[3];
             public bool[] CloudSeen = new bool[3];
             public List<CloudItem> CloudPending = new List<CloudItem>();
             public int RestoreSlot;

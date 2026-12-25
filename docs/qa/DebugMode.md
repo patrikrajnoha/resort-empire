@@ -48,3 +48,9 @@ For Save V2, use `save_schema`, then run `save_migration legacy`, `save_migratio
 To extend the registry, call `Register` in `DebugCommandManager` with the command name, parameter syntax, description and handler. Help entries come from the registry.
 
 Verify F1–F3 change owned building art and capacity and refresh an open Building Info panel. Check locked buildings and try the shortcuts while typing and while either overlay is open. Verify F9 blocks background clicks, R loads the QA preset and F9 still opens after R. Try invalid values, complete a wave twice, verify rewards can be claimed once, test speed while paused and check the shortcuts in a production build.
+
+## Cloud save QA
+
+Open the SCRUM-78 worktree in Unity and enter a resort in Play Mode. Open **Pause → Settings → Developer Mode → Diagnostics → Show Console**. Tap **Execute** after typing a command, or press **Enter** while the command field is focused.
+
+Use `cloud_recovery_status` to list the scenarios and display the most recent simulation result. Run `cloud_conflict <scenario>`, for example `cloud_conflict divergent`. The output shows the simulated local and cloud revisions, detected state, policy decision, whether the local fixture was preserved, which operations were blocked, and PASS or FAIL. A Firebase session warning does not affect the simulation. The commands use in-memory fixtures and the loaded resort's economy configuration. They never call Firebase or read player save slots. See the [SCRUM-78 QA report](SCRUM-78-SaveConflicts.md) for the emulator procedure.
