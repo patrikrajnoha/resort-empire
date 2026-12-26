@@ -27,6 +27,7 @@ namespace ResortEmpire
         [SerializeField, Min(0.01f)] private float maxOrthographicSize = 6.5f;
         [SerializeField, Min(0.001f)] private float zoomSensitivity = 1.35f;
         [SerializeField, Min(0f)] private float zoomSmoothTime = 0.18f;
+        [SerializeField, Min(0.001f)] private float pinchZoomSensitivity = 1.1f;
 
         [Header("Pan")]
         [SerializeField, Min(0f)] private float panSensitivity = 1.45f;
@@ -35,7 +36,6 @@ namespace ResortEmpire
         [SerializeField, Min(0f)] private float maxPanInertiaSpeed = 10f;
         [SerializeField, Min(0.001f)] private float panVelocitySmoothingTime = 0.05f;
         [SerializeField, Min(0f)] private float touchDragDeadzonePixels = 6f;
-        [SerializeField, Min(0f)] private float pinchZoomDeadzonePixels = 3f;
 
         [Header("Edge resistance")]
         [SerializeField, Min(0f)] private float edgeRubberBandDistance = 0.4f;
@@ -65,6 +65,7 @@ namespace ResortEmpire
 
         private readonly List<RaycastResult> raycastResults = new List<RaycastResult>(8);
         private Camera targetCamera;
+        private int appliedFrameRate = -1;
         private Bounds worldBounds;
         private bool hasWorldBounds;
         private Transform worldCanvasTransform;
@@ -80,11 +81,15 @@ namespace ResortEmpire
         private bool zoomOutHeld;
         private bool panInputThisFrame;
         private int previousTouchCount;
+        private int previousFirstTouchId = -1;
+        private int previousSecondTouchId = -1;
+        private TouchControl previousSingleTouch;
         private bool singleTouchDragging;
         private Vector2 singleTouchStartPosition;
         private Vector2 previousSingleTouchPosition;
-        private Vector2 previousPinchCenter;
+        private Vector2 pinchPivot;
         private float previousPinchDistance;
+        private bool mousePressActive;
         private bool mouseDragging;
         private bool mouseDragStarted;
         private bool mouseTapEligible;
@@ -127,6 +132,7 @@ namespace ResortEmpire
                 return;
             }
 
+            ApplyDefaultFrameRate();
             configuredMaxOrthographicSize = maxOrthographicSize;
             Canvas worldCanvas = boundsSource.GetComponentInParent<Canvas>();
             worldCanvasTransform = worldCanvas != null ? worldCanvas.transform : boundsSource.transform;
@@ -168,6 +174,7 @@ namespace ResortEmpire
         {
             buildingSelection = FindAnyObjectByType<UI.BuildingSelectionController>();
             ResetGestureState();
+            mousePressActive = false;
             mouseDragging = false;
             mouseDragStarted = false;
             mouseTapEligible = false;
@@ -189,6 +196,24 @@ namespace ResortEmpire
         private void OnDestroy()
         {
             UnbindFromGameplay();
+            if (appliedFrameRate > 0 && Application.targetFrameRate == appliedFrameRate)
+                Application.targetFrameRate = -1;
+        }
+
+        private void ApplyDefaultFrameRate()
+        {
+            if (Application.targetFrameRate != -1)
+                return;
+
+            if (Application.isMobilePlatform)
+                appliedFrameRate = 60;
+#if UNITY_EDITOR
+            else if (!Application.isBatchMode && QualitySettings.vSyncCount == 0)
+                appliedFrameRate = 120;
+#endif
+
+            if (appliedFrameRate > 0)
+                Application.targetFrameRate = appliedFrameRate;
         }
 
         private void BindToGameplay()
@@ -337,6 +362,7 @@ namespace ResortEmpire
         private void ClearShotGesture()
         {
             ResetGestureState();
+            mousePressActive = false;
             mouseDragging = mouseDragStarted = mouseTapEligible = false;
             lastTapTime = -1f;
             panVelocity = cameraPositionVelocity = Vector3.zero;
@@ -352,12 +378,11 @@ namespace ResortEmpire
 
             if (active)
             {
-                if (!wavePresentationZoomActive)
-                {
-                    zoomBeforeWavePresentation = targetZoomValue;
-                    wavePresentationZoomActive = true;
-                }
+                if (wavePresentationZoomActive)
+                    return;
 
+                zoomBeforeWavePresentation = targetZoomValue;
+                wavePresentationZoomActive = true;
                 targetZoomValue = Mathf.Clamp(
                     activeWaveOrthographicSize,
                     minOrthographicSize,
@@ -401,7 +426,17 @@ namespace ResortEmpire
 
         private void Update()
         {
-            if (ResortEmpire.Gameplay.Integration.DebugModalState.BlocksInput) return;
+            if (DebugModalState.BlocksInput)
+            {
+                gestureBlocked = true;
+                touchTapEligible = false;
+                lastTapTime = -1f;
+                var mouse = Mouse.current;
+                mousePressActive = mouse != null && (mouse.leftButton.isPressed || mouse.middleButton.isPressed);
+                mouseDragging = mouseDragStarted = mouseTapEligible = false;
+                panVelocity = Vector3.zero;
+                return;
+            }
             if (targetCamera == null || boundsSource == null)
                 return;
 
@@ -434,11 +469,13 @@ namespace ResortEmpire
                 return;
             }
 
-            bool touchWasHandled = UpdateTouchInput();
-            if (!touchWasHandled && enableMouseFallback)
-                UpdateMouseInput();
-            if (enableKeyboardFallback)
-                UpdateKeyboardInput();
+            if (!UpdateTouchInput())
+            {
+                if (enableMouseFallback)
+                    UpdateMouseInput();
+                if (enableKeyboardFallback)
+                    UpdateKeyboardInput();
+            }
 
             ApplyPanInertia();
             if (!panInputThisFrame)
@@ -462,26 +499,11 @@ namespace ResortEmpire
                     Mathf.Infinity,
                     Time.unscaledDeltaTime);
 
-                // During a smoothed zoom the target position can reach an edge
-                // before the rendered camera reaches the new zoom value. Keep
-                // the actually rendered camera inside the background as well,
-                // otherwise a short black strip can appear at the edge.
-                bool targetIsOutsideBounds = IsOutsideCameraBounds(
-                    targetCameraPosition,
+                // The in-flight position must fit the rendered zoom even when
+                // the target position only fits at the final zoom.
+                targetCamera.transform.position = ClampCameraPosition(
+                    targetCamera.transform.position,
                     targetCamera.orthographicSize);
-                if (!targetIsOutsideBounds)
-                {
-                    Vector3 safeCameraPosition = ClampCameraPosition(
-                        targetCamera.transform.position,
-                        targetCamera.orthographicSize);
-                    if ((safeCameraPosition - targetCamera.transform.position).sqrMagnitude <= 0.000001f)
-                        return;
-
-                    targetCamera.transform.position = safeCameraPosition;
-                    targetCameraPosition = safeCameraPosition;
-                    cameraPositionVelocity = Vector3.zero;
-                    panVelocity = Vector3.zero;
-                }
             }
             else
             {
@@ -585,6 +607,10 @@ namespace ResortEmpire
             Vector2 secondPosition = Vector2.zero;
             int firstPointerId = -1;
             int secondPointerId = -1;
+            TouchControl firstTouch = null;
+            Vector2 releasePosition = previousSingleTouchPosition;
+            bool touchEnded = false;
+            bool touchCanceled = false;
 
             var touchscreen = Touchscreen.current;
             if (touchscreen != null)
@@ -592,18 +618,36 @@ namespace ResortEmpire
                 for (int i = 0; i < touchscreen.touches.Count; i++)
                 {
                     var touch = touchscreen.touches[i];
+                    int pointerId = touch.touchId.ReadValue();
                     if (!touch.press.isPressed)
+                    {
+                        if (touch == previousSingleTouch && pointerId == previousFirstTouchId)
+                        {
+                            var phase = touch.phase.ReadValue();
+                            if (phase == UnityEngine.InputSystem.TouchPhase.Ended)
+                            {
+                                touchEnded = true;
+                                releasePosition = touch.position.ReadValue();
+                            }
+                            else if (phase == UnityEngine.InputSystem.TouchPhase.Canceled)
+                            {
+                                touchCanceled = true;
+                            }
+                        }
+
                         continue;
+                    }
 
                     if (touchCount == 0)
                     {
                         firstPosition = touch.position.ReadValue();
-                        firstPointerId = touch.touchId.ReadValue();
+                        firstPointerId = pointerId;
+                        firstTouch = touch;
                     }
                     else if (touchCount == 1)
                     {
                         secondPosition = touch.position.ReadValue();
-                        secondPointerId = touch.touchId.ReadValue();
+                        secondPointerId = pointerId;
                     }
 
                     touchCount++;
@@ -613,64 +657,84 @@ namespace ResortEmpire
 #if ENABLE_LEGACY_INPUT_MANAGER
             // Unity Remote 5 may populate the legacy touch API even when the
             // new Input System has a Touchscreen device but no active touches.
-            if (touchCount == 0 && Input.touchCount > 0)
+            if (touchCount == 0 && !touchEnded && !touchCanceled && Input.touchCount > 0)
             {
-                int legacyTouchCount = Mathf.Min(Input.touchCount, 2);
-                for (int i = 0; i < legacyTouchCount; i++)
+                for (int i = 0; i < Input.touchCount; i++)
                 {
                     Touch touch = Input.GetTouch(i);
-                    if (i == 0)
+                    if (touch.phase == UnityEngine.TouchPhase.Ended || touch.phase == UnityEngine.TouchPhase.Canceled)
+                    {
+                        if (previousTouchCount == 1 && previousSingleTouch == null && touch.fingerId == previousFirstTouchId)
+                        {
+                            touchEnded = touch.phase == UnityEngine.TouchPhase.Ended;
+                            releasePosition = touch.position;
+                        }
+
+                        continue;
+                    }
+
+                    if (touchCount == 0)
                     {
                         firstPosition = touch.position;
                         firstPointerId = touch.fingerId;
                     }
-                    else
+                    else if (touchCount == 1)
                     {
                         secondPosition = touch.position;
                         secondPointerId = touch.fingerId;
                     }
-                }
 
-                touchCount = legacyTouchCount;
+                    touchCount++;
+                }
             }
 #endif
 
             if (touchCount == 0)
             {
-                if (previousTouchCount == 1 && touchTapEligible && !gestureBlocked && !singleTouchDragging)
-                    RegisterTap(singleTouchStartPosition, previousSingleTouchPosition);
+                bool hadTouch = previousTouchCount > 0;
+                if (touchEnded && !touchCanceled && previousTouchCount == 1
+                    && touchTapEligible && !gestureBlocked && !singleTouchDragging)
+                    RegisterTap(singleTouchStartPosition, releasePosition);
 
                 ResetGestureState();
-                return false;
+                return hadTouch;
             }
 
-            if (touchCount != previousTouchCount)
+            bool firstWasTracked = WasTouchTracked(firstPointerId);
+            bool secondWasTracked = WasTouchTracked(secondPointerId);
+            if (touchCount != previousTouchCount || !firstWasTracked || (touchCount == 2 && !secondWasTracked))
             {
-                if (previousTouchCount == 0) touchTapEligible = touchCount == 1;
-                if (touchCount > 1)
+                // Keep UI ownership when fingers move off a panel or are lifted.
+                gestureBlocked = gestureBlocked || touchCount > 2
+                    || (!firstWasTracked && IsPointerBlocked(firstPosition, firstPointerId))
+                    || (touchCount == 2 && !secondWasTracked && IsPointerBlocked(secondPosition, secondPointerId));
+                touchTapEligible = previousTouchCount == 0 && touchCount == 1 && !gestureBlocked;
+                if (!touchTapEligible)
                 {
-                    touchTapEligible = false;
+                    lastTapTime = -1f;
                     buildingSelection?.CancelPendingTap();
                 }
-                gestureBlocked = IsPointerBlocked(firstPosition, firstPointerId)
-                    || (touchCount > 1 && IsPointerBlocked(secondPosition, secondPointerId));
+
+                singleTouchDragging = touchCount == 1 && previousTouchCount == 2 && firstWasTracked;
                 previousTouchCount = touchCount;
+                previousFirstTouchId = firstPointerId;
+                previousSecondTouchId = secondPointerId;
+                previousSingleTouch = touchCount == 1 ? firstTouch : null;
+                mousePressActive = mouseDragging = mouseDragStarted = mouseTapEligible = false;
+                panVelocity = Vector3.zero;
 
                 if (!gestureBlocked)
                 {
                     if (touchCount == 1)
                     {
                         singleTouchStartPosition = firstPosition;
-                        singleTouchDragging = false;
                         previousSingleTouchPosition = firstPosition;
                     }
                     else
                     {
-                        previousPinchCenter = GetTouchCenter(firstPosition, secondPosition);
-                        previousPinchDistance = GetTouchDistance(firstPosition, secondPosition);
+                        pinchPivot = (firstPosition + secondPosition) * 0.5f;
+                        previousPinchDistance = Vector2.Distance(firstPosition, secondPosition);
                     }
-
-                    panVelocity = Vector3.zero;
                 }
 
                 return true;
@@ -681,38 +745,82 @@ namespace ResortEmpire
 
             if (touchCount == 1)
             {
-                Vector2 position = firstPosition;
+                Vector2 previousPosition = previousSingleTouchPosition;
                 if (!singleTouchDragging)
                 {
-                    if (Vector2.Distance(position, singleTouchStartPosition) < touchDragDeadzonePixels)
-                    {
-                        previousSingleTouchPosition = position;
+                    Vector2 drag = firstPosition - singleTouchStartPosition;
+                    if (drag.sqrMagnitude <= touchDragDeadzonePixels * touchDragDeadzonePixels)
                         return true;
-                    }
 
+                    previousPosition = singleTouchStartPosition + drag.normalized * touchDragDeadzonePixels;
                     singleTouchDragging = true;
+                    lastTapTime = -1f;
                     buildingSelection?.CancelPendingTap();
                 }
 
-                Vector2 delta = position - previousSingleTouchPosition;
-                previousSingleTouchPosition = position;
-                PanByScreenDelta(delta);
+                PanWithPointer(previousPosition, firstPosition);
+                previousSingleTouchPosition = firstPosition;
             }
             else
             {
-                Vector2 center = GetTouchCenter(firstPosition, secondPosition);
-                float distance = GetTouchDistance(firstPosition, secondPosition);
-                float previousDistance = Mathf.Max(previousPinchDistance, 1f);
-
-                if (Mathf.Abs(distance - previousDistance) >= pinchZoomDeadzonePixels)
-                    ZoomAroundScreenPoint(distance / previousDistance, center);
-                PanByScreenDelta(center - previousPinchCenter);
-
-                previousPinchCenter = center;
+                float distance = Vector2.Distance(firstPosition, secondPosition);
+                float normalizedDelta = (distance - previousPinchDistance) / Mathf.Max(targetCamera.pixelHeight, 1);
                 previousPinchDistance = distance;
+                float factor = Mathf.Exp(-normalizedDelta * pinchZoomSensitivity);
+                if (targetCamera.orthographic)
+                    ZoomOrthographicAt(pinchPivot, factor);
+                else
+                    ZoomAroundScreenPoint(1f / factor, pinchPivot);
             }
 
             return true;
+        }
+
+        private bool WasTouchTracked(int pointerId)
+        {
+            return (previousTouchCount > 0 && pointerId == previousFirstTouchId)
+                || (previousTouchCount > 1 && pointerId == previousSecondTouchId);
+        }
+
+        private void PanWithPointer(Vector2 previousPoint, Vector2 currentPoint)
+        {
+            if (!IsFinite(previousPoint) || !IsFinite(currentPoint) || previousPoint == currentPoint)
+                return;
+
+            if (!targetCamera.orthographic)
+            {
+                PanByScreenDelta(currentPoint - previousPoint);
+                panVelocity = Vector3.zero;
+                return;
+            }
+
+            float zoom = targetCamera.orthographicSize;
+            Vector3 worldDelta = GetOrthographicScreenOffset(previousPoint, zoom)
+                - GetOrthographicScreenOffset(currentPoint, zoom);
+            SetPointerPose(targetCamera.transform.position + worldDelta, zoom);
+        }
+
+        private void ZoomOrthographicAt(Vector2 pivot, float factor)
+        {
+            float oldZoom = targetCamera.orthographicSize;
+            float newZoom = Mathf.Clamp(oldZoom * factor, minOrthographicSize, maxOrthographicSize);
+            if (!IsFinite(pivot) || !IsFinite(newZoom) || Mathf.Approximately(oldZoom, newZoom))
+                return;
+
+            Vector3 worldDelta = GetOrthographicScreenOffset(pivot, oldZoom)
+                - GetOrthographicScreenOffset(pivot, newZoom);
+            SetPointerPose(targetCamera.transform.position + worldDelta, newZoom);
+        }
+
+        private void SetPointerPose(Vector3 position, float size)
+        {
+            targetZoomValue = size;
+            targetCameraPosition = ClampCameraPosition(position, size);
+            targetCamera.orthographicSize = size;
+            targetCamera.transform.position = targetCameraPosition;
+            cameraPositionVelocity = edgeReturnVelocity = panVelocity = Vector3.zero;
+            zoomValueVelocity = 0f;
+            panInputThisFrame = true;
         }
 
         private void UpdateMouseInput()
@@ -726,8 +834,9 @@ namespace ResortEmpire
             bool middlePressed = mouse.middleButton.isPressed;
             bool pressed = leftPressed || middlePressed;
 
-            if (pressed && !mouseDragging)
+            if (pressed && !mousePressActive)
             {
+                mousePressActive = true;
                 mouseDragging = !IsPointerBlocked(position, -1);
                 mouseDragStarted = false;
                 mouseTapEligible = leftPressed;
@@ -740,6 +849,7 @@ namespace ResortEmpire
                 if (mouseDragging && mouseTapEligible && !mouseDragStarted)
                     RegisterTap(mouseDragStartPosition, position);
 
+                mousePressActive = false;
                 mouseDragging = false;
                 mouseDragStarted = false;
                 mouseTapEligible = false;
@@ -749,17 +859,17 @@ namespace ResortEmpire
             {
                 if (!mouseDragStarted)
                 {
-                    if (Vector2.Distance(position, mouseDragStartPosition) < touchDragDeadzonePixels)
-                    {
-                        previousMousePosition = position;
+                    Vector2 drag = position - mouseDragStartPosition;
+                    if (drag.sqrMagnitude <= touchDragDeadzonePixels * touchDragDeadzonePixels)
                         return;
-                    }
 
+                    previousMousePosition = mouseDragStartPosition + drag.normalized * touchDragDeadzonePixels;
                     mouseDragStarted = true;
+                    lastTapTime = -1f;
                     buildingSelection?.CancelPendingTap();
                 }
 
-                PanByScreenDelta(position - previousMousePosition);
+                PanWithPointer(previousMousePosition, position);
                 previousMousePosition = position;
             }
 
@@ -785,8 +895,10 @@ namespace ResortEmpire
             {
                 buildingSelection?.CancelPendingTap();
                 float scrollSteps = Mathf.Abs(scroll) > 10f ? scroll / 120f : scroll;
-                float ratio = Mathf.Pow(1.15f, scrollSteps * mouseScrollSensitivity);
-                ZoomAroundScreenPoint(ratio, position);
+                if (targetCamera.orthographic)
+                    ZoomOrthographicAt(position, Mathf.Pow(1.1f, -scrollSteps * mouseScrollSensitivity));
+                else
+                    ZoomAroundScreenPoint(Mathf.Pow(1.15f, scrollSteps * mouseScrollSensitivity), position);
             }
         }
 
@@ -881,27 +993,7 @@ namespace ResortEmpire
 
             if (targetCamera.orthographic)
             {
-                float oldZoom = targetZoomValue;
-                float newZoom = Mathf.Clamp(
-                    oldZoom / Mathf.Pow(ratio, zoomSensitivity),
-                    minOrthographicSize,
-                    maxOrthographicSize);
-
-                if (Mathf.Approximately(oldZoom, newZoom))
-                    return;
-
-                Vector3 worldBefore = GetWorldPointAtOrthographicSize(
-                    screenPoint,
-                    targetCamera.orthographicSize,
-                    targetCamera.transform.position);
-                Vector3 worldAfter = GetWorldPointAtOrthographicSize(
-                    screenPoint,
-                    newZoom,
-                    targetCamera.transform.position);
-
-                targetCameraPosition += worldBefore - worldAfter;
-                targetZoomValue = newZoom;
-                targetCameraPosition = ClampCameraPosition(targetCameraPosition, targetZoomValue);
+                ZoomOrthographicAt(screenPoint, Mathf.Pow(ratio, -zoomSensitivity));
             }
             else
             {
@@ -1079,11 +1171,6 @@ namespace ResortEmpire
             return Mathf.Clamp(value, min, max);
         }
 
-        private bool IsOutsideCameraBounds(Vector3 position, float zoomValue)
-        {
-            return (ClampCameraPosition(position, zoomValue) - position).sqrMagnitude > 0.000001f;
-        }
-
         private Vector3 ClampCameraPosition(Vector3 position, float zoomValue)
         {
             if (!hasWorldBounds)
@@ -1176,18 +1263,13 @@ namespace ResortEmpire
             return targetCamera.ScreenToWorldPoint(new Vector3(screenPoint.x, screenPoint.y, depth));
         }
 
-        private Vector3 GetWorldPointAtOrthographicSize(Vector2 screenPoint, float orthographicSize, Vector3 cameraPosition)
+        private Vector3 GetOrthographicScreenOffset(Vector2 screenPoint, float orthographicSize)
         {
             Rect pixelRect = targetCamera.pixelRect;
             float normalizedX = ((screenPoint.x - pixelRect.xMin) / Mathf.Max(pixelRect.width, 1f) - 0.5f) * 2f;
             float normalizedY = ((screenPoint.y - pixelRect.yMin) / Mathf.Max(pixelRect.height, 1f) - 0.5f) * 2f;
-            float depth = Vector3.Dot(worldBounds.center - cameraPosition, targetCamera.transform.forward);
-            depth = Mathf.Max(depth, 0.01f);
-
-            return cameraPosition
-                + targetCamera.transform.right * (normalizedX * orthographicSize * targetCamera.aspect)
-                + targetCamera.transform.up * (normalizedY * orthographicSize)
-                + targetCamera.transform.forward * depth;
+            return targetCamera.transform.right * (normalizedX * orthographicSize * targetCamera.aspect)
+                + targetCamera.transform.up * (normalizedY * orthographicSize);
         }
 
         private float GetPerspectiveDistance()
@@ -1212,21 +1294,13 @@ namespace ResortEmpire
             targetCamera.transform.position = focus + direction * currentDistance;
         }
 
-        private static Vector2 GetTouchCenter(Vector2 first, Vector2 second)
-        {
-            return (first + second) * 0.5f;
-        }
-
-        private static float GetTouchDistance(Vector2 first, Vector2 second)
-        {
-            return Vector2.Distance(first, second);
-        }
-
         private void ResetGestureState()
         {
             previousTouchCount = 0;
+            previousSingleTouch = null;
             gestureBlocked = false;
             singleTouchDragging = false;
+            touchTapEligible = false;
             edgeReturnVelocity = Vector3.zero;
         }
 
