@@ -92,6 +92,13 @@ namespace ResortEmpire.UI
             var easedTime = Mathf.SmoothStep(0f, 1f, normalizedTime);
             boatRoot.anchoredPosition = Vector2.LerpUnclamped(startPosition, dockPosition, easedTime);
 
+            // SmoothStep's relative speed rises and falls as 4t(1-t).
+            // Finish fading the wake before docking, while the boat is still moving.
+            float speed = 4f * normalizedTime * (1f - normalizedTime);
+            float braking = Mathf.InverseLerp(0.60f, 0.86f, normalizedTime);
+            float wakeFade = 1f - Mathf.SmoothStep(0f, 1f, braking);
+            boatIdleAnimation?.SetSplashIntensity(speed * speed * wakeFade);
+
             if (normalizedTime >= 1f && state.CompleteArrival())
             {
                 PlaceAtDock();
@@ -189,6 +196,7 @@ namespace ResortEmpire.UI
             boatRoot.anchoredPosition = startPosition;
             boatRoot.localRotation = dockRotation;
             elapsed = 0f;
+            boatIdleAnimation?.SetSplashIntensity(0f);
             boatIdleAnimation?.SetMoving(true);
         }
 
