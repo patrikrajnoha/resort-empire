@@ -55,7 +55,7 @@ MonoBehaviour:
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 6478683732162483706}
-  m_Enabled: 1
+  m_Enabled: 0
   m_EditorHideFlags: 0
   m_Script: {fileID: 11500000, guid: fe87c0e1cc204ed48ad3b37840f39efc, type: 3}
   m_Name: 
@@ -93,14 +93,21 @@ MonoBehaviour:
   videoClip: {fileID: 32900000, guid: 744414892ddb8c84f9cc096697ae10f1, type: 3}
   fallbackImage: {fileID: 4167033748367761643}
   videoImage: {fileID: 4167033748367761642}
+  loopBridgeTexture: {fileID: 2800000, guid: dbb83bb543d3b4944a9f997cbbc70e5b, type: 3}
+  useShaderOcean: 1
+  shaderOceanMaterial: {fileID: 2100000, guid: 00fc6c0b9064e0f4db5f97981f1b7588, type: 2}
+  shaderOceanUvRect:
+    serializedVersion: 2
+    x: 0.0715332
+    y: 0.119377
+    width: 0.8569336
+    height: 0.761246
   videoUvRect:
     serializedVersion: 2
     x: 0
-    y: 0
+    y: -0.05172414
     width: 1
-    height: 1
-  renderTextureWidth: 3072
-  renderTextureHeight: 2048
+    height: 1.1034483
   playOnEnable: 1
   pauseWhenApplicationIsPaused: 1
 --- !u!328 &7399866557909949654
@@ -190,12 +197,12 @@ MonoBehaviour:
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 7400000000000000001}
-  m_Enabled: 0
+  m_Enabled: 1
   m_EditorHideFlags: 0
   m_Script: {fileID: 11500000, guid: 1344c3c82d62a2a41a3576d8abb8e3ea, type: 3}
   m_Name:
   m_EditorClassIdentifier: UnityEngine.UI::UnityEngine.UI.RawImage
-  m_Material: {fileID: 0}
+  m_Material: {fileID: 2100000, guid: 00fc6c0b9064e0f4db5f97981f1b7588, type: 2}
   m_Color: {r: 1, g: 1, b: 1, a: 1}
   m_RaycastTarget: 0
   m_RaycastPadding: {x: 0, y: 0, z: 0, w: 0}
@@ -203,13 +210,13 @@ MonoBehaviour:
   m_OnCullStateChanged:
     m_PersistentCalls:
       m_Calls: []
-  m_Texture: {fileID: 0}
+  m_Texture: {fileID: 2800000, guid: 63ece32dd5534e70bc330543dafb3601, type: 3}
   m_UVRect:
     serializedVersion: 2
-    x: 0
-    y: 0
-    width: 1
-    height: 1
+    x: 0.0715332
+    y: 0.119377
+    width: 0.8569336
+    height: 0.761246
 --- !u!114 &4167033748367761643
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -217,7 +224,7 @@ MonoBehaviour:
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 7400000000000000001}
-  m_Enabled: 1
+  m_Enabled: 0
   m_EditorHideFlags: 0
   m_Script: {fileID: 11500000, guid: fe87c0e1cc204ed48ad3b37840f39efc, type: 3}
   m_Name:

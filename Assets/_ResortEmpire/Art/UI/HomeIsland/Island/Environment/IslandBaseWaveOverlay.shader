@@ -50,13 +50,14 @@ Shader "ResortEmpire/UI/Island Base Wave Overlay"
             };
 
             sampler2D _MainTex;
+            float4 _MainTex_TexelSize;
             fixed4 _Color;
             fixed4 _WaveColor;
             fixed _Intensity;
             fixed _Speed;
             fixed _Distortion;
             fixed _Scale;
-            float _OceanCyclePhase;
+            float _OceanElapsedCycles;
 
             v2f vert(appdata_t input)
             {
@@ -67,31 +68,39 @@ Shader "ResortEmpire/UI/Island Base Wave Overlay"
                 return output;
             }
 
-            fixed FoamMask(fixed4 sample)
-            {
-                fixed luminance = dot(sample.rgb, fixed3(0.299, 0.587, 0.114));
-                fixed maximum = max(sample.r, max(sample.g, sample.b));
-                fixed minimum = min(sample.r, min(sample.g, sample.b));
-                fixed saturation = maximum - minimum;
-                fixed bright = smoothstep(0.70, 0.94, luminance);
-                fixed neutral = 1.0 - smoothstep(0.10, 0.30, saturation);
-                return bright * neutral * sample.a;
-            }
-
             fixed4 frag(v2f input) : SV_Target
             {
-                float time = _OceanCyclePhase * _Speed;
                 float2 uv = input.texcoord;
-                float2 phase = uv * _Scale * 6.2831853;
-                float2 movement = float2(
-                    sin(phase.y + time * 6.2831853) + 0.5 * sin(phase.x * 0.63 - time * 4.1),
-                    cos(phase.x - time * 5.1) + 0.5 * cos(phase.y * 0.71 + time * 3.7));
-                float2 animatedUv = saturate(uv + movement * _Distortion);
+                float time = _OceanElapsedCycles * _Speed * 6.2831853;
+                float2 coast = (uv - float2(0.5, 0.5)) * float2(1.0, 1.18);
+                float2 outward = normalize(coast + float2(0.0001, 0.0001));
+                float along = uv.x * 2.1 - uv.y * 1.6;
+                float tide = sin(time + along);
+                float swell = sin(time * 0.73 - uv.x * 7.0 + uv.y * 5.0) * 0.22;
+                float2 drift = outward * _Distortion * (0.72 * tide + swell);
 
-                fixed foam = FoamMask(tex2D(_MainTex, animatedUv));
-                fixed shimmer = 0.78 + 0.22 * sin((uv.x + uv.y) * _Scale * 3.1415926 + time * 6.2831853);
-                fixed alpha = saturate(foam * _Intensity * shimmer * input.color.a);
-                return fixed4(_WaveColor.rgb, _WaveColor.a * alpha);
+                // Deform each painted crest independently instead of sliding a
+                // fixed ring. Slowly changing phases keep the wash irregular.
+                float warpX = sin(uv.y * 52.0 + 1.4 * sin(uv.x * 17.0 - time * 0.61) + time * 0.74);
+                float warpY = sin(uv.x * 43.0 + 1.2 * sin(uv.y * 19.0 + time * 0.56) - time * 0.63);
+                float2 curl = float2(warpX, warpY) * (_Distortion * 0.28);
+                float2 animatedUv = saturate(uv - drift + curl);
+                fixed4 foam = tex2D(_MainTex, animatedUv);
+
+                // Gently filter the extracted mask so fine diagonal edges do
+                // not look like hard pixels at the camera's different zooms.
+                float2 texel = _MainTex_TexelSize.xy * 0.8;
+                fixed alphaA = tex2D(_MainTex, saturate(animatedUv + texel)).a;
+                fixed alphaB = tex2D(_MainTex, saturate(animatedUv - texel)).a;
+                fixed softened = foam.a * 0.60 + (alphaA + alphaB) * 0.20;
+                fixed wash = tex2D(_MainTex, saturate(uv - drift * 0.46 - curl * 0.55)).a;
+                float pattern = sin(uv.x * 47.0 + uv.y * 24.0 + time * 0.51) *
+                                sin(uv.y * 41.0 - uv.x * 20.0 - time * 0.43);
+                fixed breakup = lerp(0.68, 1.0, smoothstep(-0.65, 0.55, pattern));
+                fixed pulse = 0.91 + 0.09 * sin(time + along - 0.6);
+                fixed alpha = saturate((softened * 0.88 * breakup + wash * 0.12) * _Intensity * pulse);
+                fixed3 color = lerp(foam.rgb, _WaveColor.rgb, 0.55) * input.color.rgb;
+                return fixed4(color, alpha * _WaveColor.a * input.color.a);
             }
             ENDCG
         }

@@ -22,6 +22,9 @@ namespace ResortEmpire.UI
         private float restRotationZ;
         private float splashElapsed;
         private int splashFrameIndex = -1;
+        private bool splashStyleCaptured;
+        private Color splashBaseColor;
+        private Vector3 splashBaseScale;
 
         public bool IsMoving => isMoving;
 
@@ -78,6 +81,25 @@ namespace ResortEmpire.UI
             ApplyWaveVisibility();
             ApplySplashPose();
             ApplyShadowPose();
+        }
+
+        internal void SetSplashIntensity(float intensity)
+        {
+            if (boatWave == null)
+                return;
+
+            if (!splashStyleCaptured)
+            {
+                splashBaseColor = boatWave.color;
+                splashBaseScale = boatWave.rectTransform.localScale;
+                splashStyleCaptured = true;
+            }
+
+            intensity = Mathf.Clamp01(intensity);
+            var color = splashBaseColor;
+            color.a *= intensity;
+            boatWave.color = color;
+            boatWave.rectTransform.localScale = splashBaseScale * Mathf.Lerp(0.6f, 1f, intensity);
         }
 
         private void CacheReferences()

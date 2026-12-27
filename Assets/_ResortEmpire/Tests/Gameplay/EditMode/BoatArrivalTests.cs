@@ -171,6 +171,60 @@ namespace ResortEmpire.Gameplay.Tests
             Assert.That(arrivals, Is.EqualTo(2));
         }
 
+        [Test]
+        public void WakeFadesWithBoatSpeedAndStaysQuietWhenDocked()
+        {
+            var idleType = System.Type.GetType("ResortEmpire.UI.BoatIdleAnimation, Assembly-CSharp");
+            Assert.That(idleType, Is.Not.Null);
+            var splashObject = new GameObject("Splash", typeof(RectTransform), typeof(CanvasRenderer), typeof(UnityEngine.UI.Image));
+            splashObject.transform.SetParent(boatRect.parent, false);
+            var splash = splashObject.GetComponent<UnityEngine.UI.Image>();
+            splash.color = new Color(1f, 1f, 1f, 0.8f);
+            splash.rectTransform.localScale = new Vector3(1.2f, 0.8f, 1f);
+            var texture = new Texture2D(2, 2);
+            var sprite = Sprite.Create(texture, new Rect(0f, 0f, 2f, 2f), Vector2.one * 0.5f);
+            try
+            {
+                var idle = boatObject.AddComponent(idleType);
+                idleType.GetField("boatWave", BindingFlags.Instance | BindingFlags.NonPublic).SetValue(idle, splash);
+                idleType.GetField("splashFrames", BindingFlags.Instance | BindingFlags.NonPublic).SetValue(idle, new[] { sprite });
+                animationType.GetField("boatIdleAnimation", BindingFlags.Instance | BindingFlags.NonPublic).SetValue(animation, idle);
+
+                Assert.That(bootstrap.TryStartWave().Succeeded, Is.True);
+                bootstrap.AdvanceSimulation(0.01d);
+                Assert.That(splash.enabled, Is.True);
+                Assert.That(splash.color.a, Is.EqualTo(0f).Within(0.001f));
+
+                Sail(1.25f); // Halfway through the default 2.5-second arrival.
+                var peakAlpha = splash.color.a;
+                var peakScale = splash.rectTransform.localScale.x;
+                Assert.That(peakAlpha, Is.GreaterThan(0.7f));
+                Assert.That(peakScale, Is.EqualTo(1.2f).Within(0.05f));
+
+                Sail(0.5f); // The boat has started braking.
+                Assert.That(splash.color.a, Is.GreaterThan(0f));
+                Assert.That(splash.color.a, Is.LessThan(peakAlpha));
+                Sail(0.5f); // The wake is already gone, before docking.
+                Assert.That(Get<bool>("IsMoving"), Is.True);
+                Assert.That(splash.color.a, Is.EqualTo(0f).Within(0.001f));
+                Assert.That(splash.rectTransform.localScale.x, Is.LessThan(peakScale * 0.7f));
+
+                SetApplicationPaused(true);
+                Assert.That(splash.enabled, Is.False);
+                SetApplicationPaused(false);
+                Assert.That(splash.enabled, Is.True);
+                Assert.That(splash.color.a, Is.EqualTo(0f).Within(0.001f));
+                Sail(0.4f);
+                Assert.That(splash.enabled, Is.False, "A docked boat has no moving wake.");
+            }
+            finally
+            {
+                Object.DestroyImmediate(splashObject);
+                Object.DestroyImmediate(sprite);
+                Object.DestroyImmediate(texture);
+            }
+        }
+
         private void SetApplicationPaused(bool paused)
         {
             // Unity sends OnApplicationPause only in Play Mode, so call the bootstrap's handler directly.
