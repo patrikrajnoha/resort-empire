@@ -3634,7 +3634,6 @@ MonoBehaviour:
   maxPanInertiaSpeed: 10
   panVelocitySmoothingTime: 0.05
   touchDragDeadzonePixels: 6
-  pinchZoomDeadzonePixels: 3
   edgeRubberBandDistance: 0.4
   edgeRubberBandStrength: 0.35
   edgeReturnSmoothTime: 0.12
