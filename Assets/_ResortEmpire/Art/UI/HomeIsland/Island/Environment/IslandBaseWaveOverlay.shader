@@ -97,8 +97,12 @@ Shader "ResortEmpire/UI/Island Base Wave Overlay"
                 float pattern = sin(uv.x * 47.0 + uv.y * 24.0 + time * 0.51) *
                                 sin(uv.y * 41.0 - uv.x * 20.0 - time * 0.43);
                 fixed breakup = lerp(0.68, 1.0, smoothstep(-0.65, 0.55, pattern));
-                fixed pulse = 0.91 + 0.09 * sin(time + along - 0.6);
-                fixed alpha = saturate((softened * 0.88 * breakup + wash * 0.12) * _Intensity * pulse);
+                // Foam patches slowly appear and dissolve at different points
+                // around the coast instead of pulsing the whole island together.
+                float localPhase = time * 0.72 + uv.x * 13.0 - uv.y * 11.0
+                    + 0.9 * sin(uv.x * 23.0 + uv.y * 19.0);
+                fixed presence = smoothstep(-0.65, 0.65, sin(localPhase));
+                fixed alpha = saturate((softened * 0.88 * breakup + wash * 0.12) * _Intensity * presence);
                 fixed3 color = lerp(foam.rgb, _WaveColor.rgb, 0.55) * input.color.rgb;
                 return fixed4(color, alpha * _WaveColor.a * input.color.a);
             }
