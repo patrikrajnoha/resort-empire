@@ -1,7 +1,7 @@
 {
     "name": "ResortEmpire.Gameplay.Progression",
     "rootNamespace": "ResortEmpire.Gameplay.Progression",
-    "references": ["ResortEmpire.Gameplay", "ResortEmpire.Gameplay.Waves", "ResortEmpire.Gameplay.Staff"],
+    "references": ["ResortEmpire.Gameplay", "ResortEmpire.Gameplay.Waves", "ResortEmpire.Gameplay.Staff", "ResortEmpire.Gameplay.Vip"],
     "autoReferenced": true,
     "noEngineReferences": true
 }

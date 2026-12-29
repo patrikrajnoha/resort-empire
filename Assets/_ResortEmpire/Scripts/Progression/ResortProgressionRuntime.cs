@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using ResortEmpire.Gameplay.Staff;
+using ResortEmpire.Gameplay.Vip;
 using ResortEmpire.Gameplay.Waves;
 
 namespace ResortEmpire.Gameplay.Progression
@@ -10,7 +11,7 @@ namespace ResortEmpire.Gameplay.Progression
     /// Composes the real simulation and between-wave transactions. Candidate save data is detached;
     /// the wallet, building provider, Workers and phase are published only after durable replacement.
     /// </summary>
-    public sealed class ResortProgressionRuntime : IDisposable
+    public sealed partial class ResortProgressionRuntime : IDisposable
     {
         private readonly ProgressionConfig config;
         private bool practicedDuringWave;
@@ -28,7 +29,9 @@ namespace ResortEmpire.Gameplay.Progression
         private Guid energyRewardAttempt;
         private double energyVideoRemaining;
 
-        public ResortProgressionRuntime(ProgressionConfig config, IProgressionPersistence persistence)
+        /// <param name="vipContent">VIP guest content. VIP visits are disabled when this or <paramref name="vipRules"/> is null.</param>
+        public ResortProgressionRuntime(ProgressionConfig config, IProgressionPersistence persistence,
+            VipContentConfig vipContent = null, VipVisitRules vipRules = null)
         {
             this.config = (config ?? throw new ArgumentNullException(nameof(config))).Copy();
             this.persistence = persistence ?? throw new ArgumentNullException(nameof(persistence));
@@ -72,6 +75,7 @@ namespace ResortEmpire.Gameplay.Progression
                 activeDefinition = GetNextWave(checkpoint.ActiveWave.UsesScriptedProgression);
                 Waves.RestoreActiveWave(activeDefinition, checkpoint.ActiveWave);
             }
+            InitializeVip(vipContent, vipRules);
             // Validate and restore the whole checkpoint before publishing a migration or a repaired profile.
             if (loaded == null || checkpoint.Version == ProgressionSaveData.LegacyVersion
                 || savedOffer != checkpoint.Result?.OfferedUpgradeLevel || savedTutorial != checkpoint.Tutorial
@@ -244,9 +248,15 @@ namespace ResortEmpire.Gameplay.Progression
             if (next.ClaimedWaves == 1 && next.Tutorial != TutorialMilestone.Skipped)
                 next.Tutorial = TutorialMilestone.Completed;
             PrepareUpgradeOffer(next);
-            if (!Commit(next)) return false;
+            var vipBefore = PrepareVipAvailability(next, out var vipChanged);
+            if (!Commit(next))
+            {
+                if (vipBefore != null) vip.Restore(vipBefore);
+                return false;
+            }
             PublishTransaction(ProgressionTransactionKind.WaveRewardClaimed, next.ClaimedWaves, null, before);
             Publish(WaveResultReady, CurrentWaveResult);
+            if (vipChanged) Publish(VipVisitChanged, CurrentVipVisit);
             return true;
         });
 
@@ -316,7 +326,7 @@ namespace ResortEmpire.Gameplay.Progression
             || Resources.Coins != checkpoint.Coins || Resources.Energy != checkpoint.Energy
             || Resources.ResortValue != checkpoint.ResortValue || Resources.Reputation != checkpoint.Reputation
             || WorkerAssignmentsChangedSinceCheckpoint()
-            || TutorialWorkerPracticed != checkpoint.TutorialWorkerPracticed
+            || TutorialWorkerPracticed != checkpoint.TutorialWorkerPracticed || vipUnsaved
             || (IsActiveWavePhase
                 && (checkpoint.ActiveWave == null || checkpoint.ActiveWave.ClockTime != Clock.CurrentTime));
 
@@ -662,6 +672,8 @@ namespace ResortEmpire.Gameplay.Progression
             next.TutorialWorkerPracticed = TutorialWorkerPracticed;
             next.SeenIslandTutorialTips = SeenIslandTutorialTips;
             next.ActiveWave = null;
+            // Without VIP configuration (save slot previews, validation) the saved VIP state is kept unchanged.
+            if (vip != null) next.Vip = vip.Capture();
             next.Coins = Resources.Coins;
             next.Energy = Resources.Energy;
             next.ResortValue = Resources.ResortValue;
@@ -808,6 +820,7 @@ namespace ResortEmpire.Gameplay.Progression
                 return Reject(PersistenceDiagnostic);
             }
             PersistenceDiagnostic = null;
+            vipUnsaved = false;
             return true;
         }
 
