@@ -3,20 +3,32 @@ using System.Linq;
 
 namespace ResortEmpire.Gameplay.Vip
 {
-    /// <summary>One request of a visit, with its configuration and progress.</summary>
+    /// <summary>One request of a visit, with its configuration and processing progress.</summary>
     public readonly struct VipRequestState
     {
-        public VipRequestState(VipRequestDefinition definition, bool completed, double quality)
+        internal VipRequestState(VipRequestDefinition definition, VipRequestProgressData progress)
         {
             Definition = definition;
-            Completed = completed;
-            Quality = quality;
+            Completed = progress?.Completed == true;
+            Quality = progress?.Quality ?? 0;
+            InProgress = progress?.InProgress == true;
+            RemainingSeconds = progress?.RemainingSeconds ?? 0;
+            Fixed = progress?.Fixed == true;
+            SpedUp = progress?.SpedUp == true;
         }
 
         /// <summary>Shared configuration. Treat it as read-only.</summary>
         public VipRequestDefinition Definition { get; }
         public bool Completed { get; }
+        /// <summary>The quality reached, capped by the readiness at start. 0 until completed.</summary>
         public double Quality { get; }
+        public bool InProgress { get; }
+        public double RemainingSeconds { get; }
+        /// <summary>Processing progress from 0 to 1, for the Request Board.</summary>
+        public double Progress => Completed ? 1 : InProgress && Definition.ProcessingSeconds > 0
+            ? System.Math.Clamp(1 - RemainingSeconds / Definition.ProcessingSeconds, 0, 1) : 0;
+        public bool Fixed { get; }
+        public bool SpedUp { get; }
     }
 
     /// <summary>
@@ -40,8 +52,8 @@ namespace ResortEmpire.Gameplay.Vip
                 ? 0 : System.Math.Max(0, guest.VisitDurationSeconds - data.VisitElapsed);
             EndReason = data.EndReason;
             Requests = data.Requests.Length == 0
-                ? guest.Requests.Select(request => new VipRequestState(request, false, 0)).ToArray()
-                : data.Requests.Select(progress => new VipRequestState(guest.GetRequest(progress.RequestId), progress.Completed, progress.Quality)).ToArray();
+                ? guest.Requests.Select(request => new VipRequestState(request, null)).ToArray()
+                : data.Requests.Select(progress => new VipRequestState(guest.GetRequest(progress.RequestId), progress)).ToArray();
         }
 
         public string VisitId { get; }

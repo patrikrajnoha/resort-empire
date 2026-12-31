@@ -5,15 +5,16 @@ using System.Linq;
 namespace ResortEmpire.Gameplay.Vip
 {
     /// <summary>
-    /// Request state from readiness. Missing means a consumable is short, so the request cannot be served
-    /// until the shortage is resolved. Quality restrictions are tracked separately, so a request can be
-    /// Ready and restricted at the same time. In-progress tracking belongs to request processing.
+    /// The processing state of one VIP request. Missing means a consumable has not been provided, so
+    /// the request cannot start. Quality restrictions are tracked separately, so a request can be Ready
+    /// and restricted at the same time.
     /// </summary>
     public enum VipRequestReadinessState
     {
         Missing = 0,
         Ready = 1,
-        Completed = 2
+        Completed = 2,
+        InProgress = 3
     }
 
     public enum VipRequirementKind
@@ -26,7 +27,7 @@ namespace ResortEmpire.Gameplay.Vip
         Building = 3,
         Manager = 4,
         Specialist = 5,
-        /// <summary>A requirement the game does not recognize. It always limits quality.</summary>
+        /// <summary>A requirement the game does not recognize. It always limits quality, or blocks service when it is consumable.</summary>
         Unknown = 6
     }
 
@@ -46,47 +47,55 @@ namespace ResortEmpire.Gameplay.Vip
         }
 
         public VipRequirementKind Kind { get; }
-        /// <summary>For example "Spa not built", "Butler not hired" or "Needs 2 more Materials".</summary>
+        /// <summary>For example "Spa not built", "Butler not hired" or "Needs 2 Materials".</summary>
         public string Reason { get; }
         public VipVenue Venue { get; }
         public VipStaffRole Role { get; }
         public string DecorId { get; }
-        /// <summary>For Materials: the amount this request needs.</summary>
+        /// <summary>For Materials: the amount Fix costs.</summary>
         public int Required { get; }
-        /// <summary>For Materials: the amount still available to this request after earlier requests reserved theirs.</summary>
+        /// <summary>For Materials: the current balance.</summary>
         public int Available { get; }
         public bool IsConsumable => Kind == VipRequirementKind.Materials || Kind == VipRequirementKind.Decor;
         public override string ToString() => Reason;
     }
 
-    /// <summary>Readiness of one request. Both the Preview (S6) and the Request Board (S7) read this.</summary>
+    /// <summary>State and readiness of one request. Both the Preview (S6) and the Request Board (S7) read this.</summary>
     public sealed class VipRequestReadiness
     {
         internal VipRequestReadiness(VipRequestDefinition definition, VipRequestReadinessState state,
-            IReadOnlyList<VipMissingRequirement> shortages, IReadOnlyList<VipMissingRequirement> restrictions, double qualityCap)
+            IReadOnlyList<VipMissingRequirement> shortages, IReadOnlyList<VipMissingRequirement> restrictions,
+            double qualityCap, int materials)
         {
             Definition = definition;
             State = state;
             ConsumableShortages = shortages;
             QualityRestrictions = restrictions;
             QualityCap = qualityCap;
+            FixMaterialsCost = shortages.Where(item => item.Kind == VipRequirementKind.Materials).Sum(item => item.Required);
+            CanFix = FixMaterialsCost > 0 && materials >= FixMaterialsCost;
         }
 
         /// <summary>Shared configuration. Treat it as read-only.</summary>
         public VipRequestDefinition Definition { get; }
         public string RequestId => Definition.Id;
         public VipRequestReadinessState State { get; }
-        /// <summary>Missing Materials and decor. When not empty, the request is Missing (unless already completed).</summary>
+        /// <summary>Materials and decor that have not been provided. When not empty, the request is Missing.</summary>
         public IReadOnlyList<VipMissingRequirement> ConsumableShortages { get; }
         /// <summary>Missing buildings, Managers and Specialists, plus unknown requirements. They lower <see cref="QualityCap"/>.</summary>
         public IReadOnlyList<VipMissingRequirement> QualityRestrictions { get; }
-        /// <summary>The highest quality (0 to 1) this request can reach with the current resort. 1 means no limit.</summary>
+        /// <summary>
+        /// The highest quality (0 to 1) this request can reach. It is locked when the request starts. Before
+        /// that, it follows the current resort. 1 means no limit.
+        /// </summary>
         public double QualityCap { get; }
+        /// <summary>The Materials a Fix costs. 0 when there is nothing to fix with Materials.</summary>
+        public int FixMaterialsCost { get; }
+        /// <summary>True when Fix is possible and affordable. Decor, buildings and staff cannot be fixed with Materials.</summary>
+        public bool CanFix { get; }
 
         public bool IsReady => State == VipRequestReadinessState.Ready;
         public bool IsQualityRestricted => QualityRestrictions.Count > 0;
-        public int MaterialsShortage => ConsumableShortages
-            .Where(item => item.Kind == VipRequirementKind.Materials).Sum(item => item.Required - item.Available);
 
         public IEnumerable<VipVenue> MissingVenues => QualityRestrictions.Where(item => item.Kind == VipRequirementKind.Building).Select(item => item.Venue);
         public IEnumerable<VipStaffRole> MissingManagers => QualityRestrictions.Where(item => item.Kind == VipRequirementKind.Manager).Select(item => item.Role);
@@ -113,10 +122,11 @@ namespace ResortEmpire.Gameplay.Vip
         public IReadOnlyList<VipRequestReadiness> Requests { get; }
 
         public int MissingRequestCount => Requests.Count(request => request.State == VipRequestReadinessState.Missing);
+        public int ReadyRequestCount => Requests.Count(request => request.IsReady);
         public int RestrictedRequestCount => Requests.Count(request => request.State != VipRequestReadinessState.Completed && request.IsQualityRestricted);
-        /// <summary>True when every open request is Ready with no quality restriction.</summary>
+        /// <summary>True when every request that has not started is Ready with no quality restriction.</summary>
         public bool IsFullyPrepared => Requests.All(request => request.State == VipRequestReadinessState.Completed
-            || (request.IsReady && !request.IsQualityRestricted));
+            || request.State == VipRequestReadinessState.InProgress || (request.IsReady && !request.IsQualityRestricted));
 
         public VipRequestReadiness Get(string requestId) =>
             Requests.FirstOrDefault(request => string.Equals(request.RequestId, requestId, StringComparison.Ordinal))
@@ -124,50 +134,52 @@ namespace ResortEmpire.Gameplay.Vip
     }
 
     /// <summary>
-    /// The single readiness rule used before acceptance (S6) and during request management (S7). It only
+    /// The single readiness rule, used before acceptance (S6) and during request management (S7). It only
     /// reads the resort. It never hires staff, buys buildings or spends Materials.
     /// </summary>
     public static class VipReadinessEvaluator
     {
         /// <summary>
-        /// Evaluates every request of <paramref name="guest"/>. Materials are reserved in board order for
-        /// requests that are not completed, so two requests never count the same Materials.
+        /// Evaluates every request of <paramref name="guest"/>. A request that needs Materials stays Missing
+        /// until the player pays for it with Fix. Materials are never taken automatically.
         /// </summary>
-        /// <param name="completedRequestIds">Requests already completed during the visit. They need no consumables.</param>
+        /// <param name="progress">Saved progress of an accepted visit (fixed, in progress, completed). Null before acceptance.</param>
         public static VipVisitReadiness Evaluate(VipGuestDefinition guest, VipResortState resort,
-            IEnumerable<string> completedRequestIds = null)
+            IEnumerable<VipRequestProgressData> progress = null)
         {
             if (guest == null) throw new ArgumentNullException(nameof(guest));
             if (resort == null) throw new ArgumentNullException(nameof(resort));
-            var completed = new HashSet<string>(completedRequestIds ?? Enumerable.Empty<string>(), StringComparer.Ordinal);
-            var materialsLeft = resort.Materials;
+            var progressById = (progress ?? Enumerable.Empty<VipRequestProgressData>())
+                .Where(item => item != null && item.RequestId != null)
+                .GroupBy(item => item.RequestId, StringComparer.Ordinal)
+                .ToDictionary(group => group.Key, group => group.First(), StringComparer.Ordinal);
             var requests = new List<VipRequestReadiness>();
             foreach (var request in guest.Requests ?? Array.Empty<VipRequestDefinition>())
             {
                 if (request == null) continue;
-                var isCompleted = completed.Contains(request.Id);
-                var shortages = isCompleted ? new List<VipMissingRequirement>() : Consumables(request, resort, ref materialsLeft);
+                progressById.TryGetValue(request.Id ?? string.Empty, out var saved);
+                var started = saved != null && (saved.Completed || saved.InProgress);
+                var shortages = started ? new List<VipMissingRequirement>() : Consumables(request, resort, saved?.Fixed == true);
                 var restrictions = Restrictions(request, resort);
-                var cap = restrictions.Count == 0 ? 1d : RestrictedCap(request.UnpreparedQualityCap);
-                var state = isCompleted ? VipRequestReadinessState.Completed
+                var cap = started ? saved.QualityCap : restrictions.Count == 0 ? 1d : RestrictedCap(request.UnpreparedQualityCap);
+                var state = saved?.Completed == true ? VipRequestReadinessState.Completed
+                    : saved?.InProgress == true ? VipRequestReadinessState.InProgress
                     : shortages.Count > 0 ? VipRequestReadinessState.Missing : VipRequestReadinessState.Ready;
-                requests.Add(new VipRequestReadiness(request, state, shortages, restrictions, cap));
+                requests.Add(new VipRequestReadiness(request, state, shortages, restrictions, cap, resort.Materials));
             }
             return new VipVisitReadiness(guest, requests);
         }
 
-        private static List<VipMissingRequirement> Consumables(VipRequestDefinition request, VipResortState resort, ref int materialsLeft)
+        private static List<VipMissingRequirement> Consumables(VipRequestDefinition request, VipResortState resort, bool isFixed)
         {
             var shortages = new List<VipMissingRequirement>();
             var required = request.MaterialsRequired;
             if (required < 0)
                 shortages.Add(new VipMissingRequirement(VipRequirementKind.Unknown, "Invalid Materials requirement"));
-            else if (required > 0)
-            {
-                if (materialsLeft >= required) materialsLeft -= required;
-                else shortages.Add(new VipMissingRequirement(VipRequirementKind.Materials,
-                    $"Needs {required - materialsLeft} more Materials", required: required, available: materialsLeft));
-            }
+            else if (required > 0 && !isFixed)
+                shortages.Add(new VipMissingRequirement(VipRequirementKind.Materials,
+                    resort.Materials >= required ? $"Needs {required} Materials" : $"Needs {required} Materials (you have {resort.Materials})",
+                    required: required, available: resort.Materials));
 
             if (request.RequiredDecor == null)
                 shortages.Add(new VipMissingRequirement(VipRequirementKind.Unknown, "Decor requirements unavailable"));

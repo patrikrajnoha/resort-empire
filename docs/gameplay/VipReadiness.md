@@ -6,29 +6,31 @@ One shared evaluation says how well the resort is prepared for a VIP visit. The 
 
 | Kind | What it covers | Effect when missing |
 |---|---|---|
-| **Consumable** | Materials and decor | The request is **MISSING** and cannot be served until the shortage is resolved (for example, with Fix). |
+| **Consumable** | Materials and decor | The request is **MISSING** and cannot start. Materials are resolved with **Fix**, which the player pays explicitly (SCRUM-66). Missing decor cannot be fixed with Materials. |
 | **Roster** | Required building (including **Spa**), Managers, Specialists | The request stays **READY** but its **quality cap** drops to its configured `UnpreparedQualityCap`. Roster gaps never block Accept or completing the visit. |
 
 - **Separate from state:** quality restrictions are not a request state. A request can be READY and restricted at the same time.
-- **Readable reasons:** every gap has a reason the player can read, for example "Spa not built", "Chef not hired", "Butler not hired", "Needs 2 more Materials" or "Decor 'wedding_arch' not placed".
+- **Readable reasons:** every gap has a reason the player can read, for example "Spa not built", "Chef not hired", "Butler not hired", "Needs 2 Materials (you have 1)" or "Decor 'wedding_arch' not placed".
 - **No new currency:** Materials are the only consumable currency.
-- **Shared Materials:** Materials are reserved request by request in board order, so two requests never count the same Materials. Completed requests reserve nothing.
+- **Never automatic:** a request that needs Materials stays MISSING until the player pays its Fix, even when the balance covers it. `CanFix` tells the UI whether the balance covers the cost. Each Fix is paid once and saved with the request.
 - **Unknown requirements:** an unknown venue or role, a missing list, or an invalid cap is treated as missing. It never grants full quality. An invalid cap becomes 0.
 - **Read only:** the evaluation never hires staff, buys buildings or spends Materials.
+
+Processing, Fix, Serve All and Speed Up are described in [VipRequestProcessing.md](VipRequestProcessing.md).
 
 ## API
 
 | What | Where |
 |---|---|
-| Evaluation rule (pure C#) | `Scripts/Vip/VipReadiness.cs`: `VipReadinessEvaluator.Evaluate(guest, resortState, completedRequestIds)` |
+| Evaluation rule (pure C#) | `Scripts/Vip/VipReadiness.cs`: `VipReadinessEvaluator.Evaluate(guest, resortState, requestProgress)` |
 | Resort input | `Scripts/Vip/VipResortState.cs` |
 | Current visit | `ResortProgressionRuntime.EvaluateVipReadiness()`, `CaptureVipResortState()`, `Materials` |
 | Scene access for S6/S7 | `ResortGameplayBootstrap.CurrentVipReadiness` |
 
 Per request (`VipRequestReadiness`):
-- `State`: Missing, Ready or Completed.
-- `ConsumableShortages` and `MaterialsShortage`.
-- `QualityRestrictions` and `QualityCap`, the value the VIP satisfaction calculation should use.
+- `State`: Missing, Ready, InProgress or Completed.
+- `ConsumableShortages`, `FixMaterialsCost` and `CanFix`.
+- `QualityRestrictions` and `QualityCap`, the value the VIP satisfaction calculation should use. Once a request starts, its cap is locked, so later roster changes do not change it.
 - `MissingVenues`, `MissingManagers`, `MissingSpecialists`.
 - `ShortageSummary` and `RestrictionSummary`, which match the UI fields `ConsumableShortage` and `QualityRestriction`.
 

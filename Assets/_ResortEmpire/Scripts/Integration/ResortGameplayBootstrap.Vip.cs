@@ -23,6 +23,8 @@ namespace ResortEmpire.Gameplay.Integration
 
         public event Action<VipVisitSnapshot> VipVisitChanged;
         public event Action<VipVisitResult> VipVisitCompleted;
+        /// <summary>Raised once when a VIP request finishes processing. Arguments: the visit id and the request.</summary>
+        public event Action<string, VipRequestState> VipRequestCompleted;
 
         public ResortGameplayCommandResult TryAcceptVipVisit(string visitId) =>
             ProgressionCommand(() => progression.TryAcceptVipVisit(visitId));
@@ -34,8 +36,16 @@ namespace ResortEmpire.Gameplay.Integration
             ProgressionCommand(() => progression.TryFinishVipVisit(visitId));
         public ResortGameplayCommandResult TryCloseVipResult(string visitId) =>
             ProgressionCommand(() => progression.TryCloseVipResult(visitId));
-        public ResortGameplayCommandResult TryRecordVipRequestCompleted(string visitId, string requestId, double quality) =>
-            ProgressionCommand(() => progression.TryRecordVipRequestCompleted(visitId, requestId, quality));
+        public ResortGameplayCommandResult TryStartVipRequest(string visitId, string requestId) =>
+            ProgressionCommand(() => progression.TryStartVipRequest(visitId, requestId));
+        public ResortGameplayCommandResult TryServeAllVipRequests(string visitId) =>
+            ProgressionCommand(() => progression.TryServeAllVipRequests(visitId));
+        public ResortGameplayCommandResult TryFixVipRequest(string visitId, string requestId) =>
+            ProgressionCommand(() => progression.TryFixVipRequest(visitId, requestId));
+        public ResortGameplayCommandResult TrySpeedUpVipRequest(string visitId, string requestId) =>
+            ProgressionCommand(() => progression.TrySpeedUpVipRequest(visitId, requestId));
+        /// <summary>The Energy cost of a VIP request Speed Up, or null when the runtime is not configured.</summary>
+        public int? VipSpeedUpCost => progression?.VipSpeedUpCost;
 
         private void ReadVipDependencies(IResortVipDependencySource source)
         {
@@ -67,5 +77,12 @@ namespace ResortEmpire.Gameplay.Integration
 
         private void HandleVipVisitChanged(VipVisitSnapshot visit) => Notify(VipVisitChanged, visit);
         private void HandleVipVisitCompleted(VipVisitResult result) => Notify(VipVisitCompleted, result);
+        private void HandleVipRequestCompleted(string visitId, VipRequestState request)
+        {
+            if (VipRequestCompleted == null) return;
+            foreach (Action<string, VipRequestState> handler in VipRequestCompleted.GetInvocationList())
+                try { handler(visitId, request); }
+                catch (Exception exception) { Debug.LogException(exception, this); }
+        }
     }
 }

@@ -39,23 +39,20 @@ namespace ResortEmpire.Gameplay.Progression
         }
 
         /// <summary>
-        /// Readiness of the current visit for both S6 (before Accept) and S7 (during the visit), or null
-        /// when no visit exists. Completed requests no longer need consumables.
+        /// Request states (Missing, Ready, In progress, Completed) with shortages and quality limits of the
+        /// current visit. S6 reads it before Accept and S7 during the visit. Null when no visit exists.
         /// </summary>
-        public VipVisitReadiness EvaluateVipReadiness()
-        {
-            var visit = vip?.Current;
-            if (visit == null) return null;
-            var completed = new List<string>();
-            foreach (var request in visit.Requests)
-                if (request.Completed) completed.Add(request.Definition.Id);
-            return VipReadinessEvaluator.Evaluate(visit.Guest, CaptureVipResortState(), completed);
-        }
+        public VipVisitReadiness EvaluateVipReadiness() => vip?.EvaluateReadiness(CaptureVipResortState());
+
+        /// <summary>The Energy cost of one VIP request Speed Up. It uses the existing Speed Up tuning.</summary>
+        public int VipSpeedUpCost => config.EnergyBoostCost;
 
         /// <summary>Raised after the VIP visit status changes. The value is null when no visit remains.</summary>
         public event Action<VipVisitSnapshot> VipVisitChanged;
         /// <summary>Raised once when a visit completes. Not raised again when a completed visit is restored.</summary>
         public event Action<VipVisitResult> VipVisitCompleted;
+        /// <summary>Raised once when a request finishes processing. Arguments: the visit id and the completed request.</summary>
+        public event Action<string, VipRequestState> VipRequestCompleted;
 
         public bool TryAcceptVipVisit(string visitId) => VipCommand(() => vip.TryAccept(visitId));
         public bool TryPostponeVipVisit(string visitId) => VipCommand(() => vip.TryPostpone(visitId, ClaimedWaves));
@@ -63,9 +60,47 @@ namespace ResortEmpire.Gameplay.Progression
         public bool TryFinishVipVisit(string visitId) => VipCommand(() => vip.TryFinish(visitId));
         public bool TryCloseVipResult(string visitId) => VipCommand(() => vip.TryCloseResult(visitId, ClaimedWaves));
 
-        /// <summary>For VIP request processing: records a finished request with its quality in [0, 1].</summary>
-        public bool TryRecordVipRequestCompleted(string visitId, string requestId, double quality) =>
-            VipCommand(() => vip.TryRecordRequestCompleted(visitId, requestId, quality));
+        /// <summary>Starts one Ready request. Missing roster requirements limit its quality but never block it.</summary>
+        public bool TryStartVipRequest(string visitId, string requestId) =>
+            VipCommand(() => vip.TryStartRequest(visitId, requestId, CaptureVipResortState()));
+
+        /// <summary>Serve All: starts every Ready request with one save. Missing requests are skipped.</summary>
+        public bool TryServeAllVipRequests(string visitId) =>
+            VipCommand(() => vip.StartReadyRequests(visitId, CaptureVipResortState()) > 0);
+
+        /// <summary>
+        /// Fix: pays a Missing request's Materials. The Materials deduction and the fixed request are saved
+        /// together. If either fails, nothing changes, so a Fix is never charged twice.
+        /// </summary>
+        public bool TryFixVipRequest(string visitId, string requestId) => Execute(() =>
+        {
+            if (vip == null) return Reject("VIP visits are not configured.");
+            var before = vip.Capture();
+            var status = vip.Status;
+            var completed = CompletedVipRequests();
+            var materialsBefore = Materials;
+            if (!vip.TryFixRequest(visitId, requestId, CaptureVipResortState(), out var cost)) return Reject(vip.LastError);
+            if (!SaveVipSpend(before, next => next.Materials -= cost)) return false;
+            PublishTransaction(ProgressionTransactionKind.VipRequestFixed, 0, null, Resources, materialsBefore);
+            PublishVipChange(status, completed);
+            return true;
+        });
+
+        /// <summary>Speed Up: spends Energy to shorten an in-progress request, using the existing Speed Up tuning. Once per request.</summary>
+        public bool TrySpeedUpVipRequest(string visitId, string requestId) => Execute(() =>
+        {
+            if (vip == null) return Reject("VIP visits are not configured.");
+            if (Resources.Energy < config.EnergyBoostCost) return Reject("Speed Up needs " + config.EnergyBoostCost + " Energy.");
+            var before = vip.Capture();
+            var status = vip.Status;
+            var completed = CompletedVipRequests();
+            var resourcesBefore = Resources;
+            if (!vip.TrySpeedUpRequest(visitId, requestId, config.EnergyBoostTimeReduction)) return Reject(vip.LastError);
+            if (!SaveVipSpend(before, next => next.Energy -= config.EnergyBoostCost)) return false;
+            PublishTransaction(ProgressionTransactionKind.VipRequestSpedUp, 0, null, resourcesBefore);
+            PublishVipChange(status, completed);
+            return true;
+        });
 
         /// <summary>
         /// Moves the VIP arrival and visit timers forward. Status changes are saved right away. If saving
@@ -75,6 +110,7 @@ namespace ResortEmpire.Gameplay.Progression
         {
             if (vip == null || executing) return;
             var before = vip.Status;
+            var completed = CompletedVipRequests();
             if (!vip.Advance(elapsedSeconds)) return;
             executing = true;
             try
@@ -83,7 +119,7 @@ namespace ResortEmpire.Gameplay.Progression
                 if (!PersistVipState()) vipUnsaved = true;
             }
             finally { executing = false; }
-            PublishVipChange(before);
+            PublishVipChange(before, completed);
         }
 
         private void InitializeVip(VipContentConfig content, VipVisitRules rules)
@@ -110,15 +146,59 @@ namespace ResortEmpire.Gameplay.Progression
             if (vip == null) return Reject("VIP visits are not configured.");
             var before = vip.Capture();
             var status = vip.Status;
+            var completed = CompletedVipRequests();
             if (!change()) return Reject(vip.LastError);
             if (!PersistVipState())
             {
                 vip.Restore(before);
                 return false;
             }
-            PublishVipChange(status);
+            PublishVipChange(status, completed);
             return true;
         });
+
+        /// <summary>
+        /// Saves a VIP change together with a resource deduction. Spending is only allowed when the
+        /// checkpoint can be written immediately, so resources and VIP state never disagree.
+        /// </summary>
+        private bool SaveVipSpend(VipVisitSaveData vipBefore, Action<ProgressionSaveData> spend)
+        {
+            var next = CaptureCheckpoint();
+            spend(next);
+            bool saved;
+            if (IsCheckpointPhase(State.CurrentState)) saved = Commit(next);
+            else if (IsActiveWavePhase && Waves.IsConfigurationStable)
+            {
+                // Commit publishes resource changes itself. The active-wave save does not.
+                saved = SaveActiveWave(next, Waves.CaptureActiveWave());
+                if (saved && next.Energy != Resources.Energy)
+                {
+                    resources.Apply(new ResourceSnapshot(next.Coins, next.Energy, next.ResortValue, next.Reputation));
+                    Publish(ResourcesChanged, Resources);
+                }
+            }
+            else saved = Reject("The resort is busy with a wave transition. Try again in a moment.");
+            if (!saved) vip.Restore(vipBefore);
+            return saved;
+        }
+
+        private void Publish<T1, T2>(Action<T1, T2> handlers, T1 first, T2 second)
+        {
+            if (handlers == null) return;
+            foreach (Action<T1, T2> handler in handlers.GetInvocationList())
+                try { handler(first, second); }
+                catch (Exception exception) { NotificationDiagnostic = exception.Message; }
+        }
+
+        private HashSet<string> CompletedVipRequests()
+        {
+            var completed = new HashSet<string>(StringComparer.Ordinal);
+            var visit = vip?.Current;
+            if (visit != null)
+                foreach (var request in visit.Requests)
+                    if (request.Completed) completed.Add(request.Definition.Id);
+            return completed;
+        }
 
         private bool PersistVipState()
         {
@@ -129,9 +209,14 @@ namespace ResortEmpire.Gameplay.Progression
             return true;
         }
 
-        private void PublishVipChange(VipVisitStatus before)
+        private void PublishVipChange(VipVisitStatus before, HashSet<string> completedBefore)
         {
-            Publish(VipVisitChanged, CurrentVipVisit);
+            var visit = CurrentVipVisit;
+            if (visit != null)
+                foreach (var request in visit.Requests)
+                    if (request.Completed && !completedBefore.Contains(request.Definition.Id))
+                        Publish(VipRequestCompleted, visit.VisitId, request);
+            Publish(VipVisitChanged, visit);
             if (before != VipVisitStatus.Completed && vip.Status == VipVisitStatus.Completed)
                 Publish(VipVisitCompleted, CurrentVipResult);
         }

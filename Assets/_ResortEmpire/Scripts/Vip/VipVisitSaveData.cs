@@ -92,6 +92,15 @@ namespace ResortEmpire.Gameplay.Vip
     public sealed class VipRequestProgressData
     {
         public string RequestId;
+        /// <summary>The request's Materials were paid with Fix. Saved with the Materials deduction, so a Fix is never charged twice.</summary>
+        public bool Fixed;
+        public bool InProgress;
+        /// <summary>Processing time left while <see cref="InProgress"/>. 0 otherwise.</summary>
+        public double RemainingSeconds;
+        /// <summary>Energy Speed Up was used. Each request can be sped up once.</summary>
+        public bool SpedUp;
+        /// <summary>The quality cap when the request started. It is final for that service run. 0 until started.</summary>
+        public double QualityCap;
         public bool Completed;
         /// <summary>The achieved quality in [0, 1]. Always 0 for an unfinished request.</summary>
         public double Quality;

@@ -35,82 +35,93 @@ namespace ResortEmpire.Gameplay.Tests
         private static VipResortState Resort(int materials = 3, VipVenue[] venues = null, VipStaffRole[] staff = null, string[] decor = null) =>
             new VipResortState(venues ?? AllVenues, staff ?? new[] { VipStaffRole.Chef, VipStaffRole.Butler }, materials, decor ?? new[] { "arch" });
 
-        private static VipVisitReadiness Evaluate(VipResortState resort, params string[] completed) =>
-            VipReadinessEvaluator.Evaluate(Guest(), resort, completed);
+        private static VipRequestProgressData Progress(string id, bool isFixed = false, bool inProgress = false, bool completed = false,
+            double cap = 0) => new VipRequestProgressData
+        {
+            RequestId = id, Fixed = isFixed, InProgress = inProgress, RemainingSeconds = inProgress ? 5 : 0,
+            Completed = completed, QualityCap = cap, Quality = completed ? cap : 0
+        };
+
+        /// <summary>The Materials of both Materials requests are already paid with Fix.</summary>
+        private static readonly VipRequestProgressData[] Fixed = { Progress("dinner", isFixed: true), Progress("suite", isFixed: true) };
+
+        private static VipVisitReadiness Evaluate(VipResortState resort, params VipRequestProgressData[] progress) =>
+            VipReadinessEvaluator.Evaluate(Guest(), resort, progress);
 
         [Test]
         public void FullyPreparedResortHasEveryRequestReadyWithoutLimits()
         {
-            var readiness = Evaluate(Resort());
+            var readiness = Evaluate(Resort(), Fixed);
 
             Assert.That(readiness.IsFullyPrepared, Is.True);
             Assert.That(readiness.Requests.All(request => request.IsReady && request.QualityCap == 1), Is.True);
             Assert.That(readiness.MissingRequestCount, Is.Zero);
-            Assert.That(readiness.RestrictedRequestCount, Is.Zero);
+            Assert.That(readiness.ReadyRequestCount, Is.EqualTo(4));
         }
 
         [Test]
-        public void MissingMaterialsAreAConsumableShortageThatMakesTheRequestMissing()
+        public void UnpaidMaterialsAreAConsumableShortageThatMakesTheRequestMissing()
         {
             var dinner = Evaluate(Resort(materials: 1)).Get("dinner");
 
             Assert.That(dinner.State, Is.EqualTo(VipRequestReadinessState.Missing));
             Assert.That(dinner.ConsumableShortages.Single().Kind, Is.EqualTo(VipRequirementKind.Materials));
             Assert.That(dinner.ConsumableShortages.Single().IsConsumable, Is.True);
-            Assert.That(dinner.MaterialsShortage, Is.EqualTo(1));
-            Assert.That(dinner.ShortageSummary, Is.EqualTo("Needs 1 more Materials"));
+            Assert.That(dinner.FixMaterialsCost, Is.EqualTo(2));
+            Assert.That(dinner.CanFix, Is.False, "1 Materials cannot pay a 2 Materials Fix.");
+            Assert.That(dinner.ShortageSummary, Is.EqualTo("Needs 2 Materials (you have 1)"));
             Assert.That(dinner.IsQualityRestricted, Is.False, "A consumable shortage is not a quality restriction.");
         }
 
         [Test]
-        public void RequestsDoNotCountTheSameMaterialsTwice()
+        public void MaterialsAreNeverTakenAutomatically()
         {
-            var readiness = Evaluate(Resort(materials: 2));
+            var readiness = Evaluate(Resort(materials: 100));
 
-            Assert.That(readiness.Get("dinner").IsReady, Is.True, "The first request on the board reserves its Materials.");
-            Assert.That(readiness.Get("suite").State, Is.EqualTo(VipRequestReadinessState.Missing));
-            Assert.That(readiness.Get("suite").MaterialsShortage, Is.EqualTo(1));
+            Assert.That(readiness.Get("dinner").State, Is.EqualTo(VipRequestReadinessState.Missing));
+            Assert.That(readiness.Get("dinner").CanFix, Is.True);
+            Assert.That(readiness.Get("dinner").ShortageSummary, Is.EqualTo("Needs 2 Materials"));
+            Assert.That(readiness.Get("suite").CanFix, Is.True);
         }
 
         [Test]
-        public void ResolvingTheShortageMakesTheRequestReady()
+        public void FixedMaterialsMakeTheRequestReady()
         {
-            var resort = Resort(materials: 0);
-            Assert.That(Evaluate(resort).MissingRequestCount, Is.EqualTo(2));
+            var readiness = Evaluate(Resort(materials: 0), Fixed);
 
-            var restocked = Evaluate(resort.WithMaterials(3));
-
-            Assert.That(restocked.Get("dinner").IsReady, Is.True);
-            Assert.That(restocked.Get("suite").IsReady, Is.True);
-            Assert.That(restocked.MissingRequestCount, Is.Zero);
+            Assert.That(readiness.Get("dinner").IsReady, Is.True);
+            Assert.That(readiness.Get("suite").IsReady, Is.True);
+            Assert.That(readiness.Get("dinner").FixMaterialsCost, Is.Zero);
         }
 
         [Test]
-        public void MissingDecorIsAConsumableShortage()
+        public void MissingDecorIsAConsumableShortageThatMaterialsCannotFix()
         {
-            var party = Evaluate(Resort(decor: Array.Empty<string>())).Get("party");
+            var party = Evaluate(Resort(materials: 100, decor: Array.Empty<string>())).Get("party");
 
             Assert.That(party.State, Is.EqualTo(VipRequestReadinessState.Missing));
             Assert.That(party.ConsumableShortages.Single().Kind, Is.EqualTo(VipRequirementKind.Decor));
             Assert.That(party.ShortageSummary, Is.EqualTo("Decor 'arch' not placed"));
+            Assert.That(party.CanFix, Is.False);
         }
 
         [Test]
         public void MissingManagerKeepsTheRequestReadyButLimitsQuality()
         {
-            var dinner = Evaluate(Resort(staff: new[] { VipStaffRole.Butler })).Get("dinner");
+            var dinner = Evaluate(Resort(staff: new[] { VipStaffRole.Butler }), Fixed).Get("dinner");
 
             Assert.That(dinner.State, Is.EqualTo(VipRequestReadinessState.Ready));
             Assert.That(dinner.IsQualityRestricted, Is.True);
             Assert.That(dinner.QualityCap, Is.EqualTo(0.5));
             Assert.That(dinner.MissingManagers, Is.EqualTo(new[] { VipStaffRole.Chef }));
             Assert.That(dinner.RestrictionSummary, Is.EqualTo("Chef not hired"));
+            Assert.That(dinner.CanFix, Is.False, "Staff cannot be fixed with Materials.");
         }
 
         [Test]
         public void MissingSpecialistLimitsQuality()
         {
-            var suite = Evaluate(Resort(staff: new[] { VipStaffRole.Chef })).Get("suite");
+            var suite = Evaluate(Resort(staff: new[] { VipStaffRole.Chef }), Fixed).Get("suite");
 
             Assert.That(suite.IsReady, Is.True);
             Assert.That(suite.QualityCap, Is.EqualTo(0.5));
@@ -128,6 +139,7 @@ namespace ResortEmpire.Gameplay.Tests
             Assert.That(massage.QualityCap, Is.EqualTo(0.5));
             Assert.That(massage.MissingVenues, Is.EqualTo(new[] { VipVenue.Spa }));
             Assert.That(massage.RestrictionSummary, Is.EqualTo("Spa not built"));
+            Assert.That(massage.CanFix, Is.False, "A building cannot be fixed with Materials.");
         }
 
         [Test]
@@ -142,13 +154,15 @@ namespace ResortEmpire.Gameplay.Tests
         }
 
         [Test]
-        public void CompletedRequestsNeedNoMoreMaterials()
+        public void StartedRequestsKeepTheirLockedCapAndNeedNoConsumables()
         {
-            var readiness = Evaluate(Resort(materials: 1), "dinner");
+            var readiness = Evaluate(Resort(materials: 0, staff: Array.Empty<VipStaffRole>()),
+                Progress("dinner", completed: true, cap: 0.5), Progress("suite", inProgress: true, cap: 0.75));
 
             Assert.That(readiness.Get("dinner").State, Is.EqualTo(VipRequestReadinessState.Completed));
             Assert.That(readiness.Get("dinner").ConsumableShortages, Is.Empty);
-            Assert.That(readiness.Get("suite").IsReady, Is.True, "Materials are no longer reserved for a completed request.");
+            Assert.That(readiness.Get("suite").State, Is.EqualTo(VipRequestReadinessState.InProgress));
+            Assert.That(readiness.Get("suite").QualityCap, Is.EqualTo(0.75), "The cap is locked when the request starts.");
         }
 
         [Test]
@@ -162,12 +176,13 @@ namespace ResortEmpire.Gameplay.Tests
             guest.Requests[3].Venue = VipVenue.Unset;
             guest.Requests[3].MaterialsRequired = -1;
 
-            var readiness = VipReadinessEvaluator.Evaluate(guest, Resort());
+            var readiness = VipReadinessEvaluator.Evaluate(guest, Resort(), Fixed);
 
             Assert.That(readiness.Requests.All(request => request.IsQualityRestricted && request.QualityCap < 1), Is.True);
             Assert.That(readiness.Get("dinner").QualityRestrictions.Single().Kind, Is.EqualTo(VipRequirementKind.Unknown));
             Assert.That(readiness.Get("party").QualityCap, Is.Zero, "An invalid cap never becomes full quality.");
             Assert.That(readiness.Get("party").State, Is.EqualTo(VipRequestReadinessState.Missing), "An invalid Materials amount blocks service.");
+            Assert.That(readiness.Get("party").CanFix, Is.False);
         }
 
         [Test]
@@ -222,14 +237,16 @@ namespace ResortEmpire.Gameplay.Tests
             {
                 Offer(game);
                 Assert.That(game.Materials, Is.Zero);
-                Assert.That(game.EvaluateVipReadiness().Get("bonus").MaterialsShortage, Is.EqualTo(3));
+                Assert.That(game.EvaluateVipReadiness().Get("bonus").FixMaterialsCost, Is.EqualTo(3));
+                Assert.That(game.EvaluateVipReadiness().Get("bonus").CanFix, Is.False);
             }
 
             disk.Data.Materials = 5;
             using var restocked = Game(disk, content);
 
             Assert.That(restocked.Materials, Is.EqualTo(5));
-            Assert.That(restocked.EvaluateVipReadiness().Get("bonus").IsReady, Is.True);
+            Assert.That(restocked.EvaluateVipReadiness().Get("bonus").CanFix, Is.True);
+            Assert.That(restocked.EvaluateVipReadiness().Get("bonus").State, Is.EqualTo(VipRequestReadinessState.Missing));
             Assert.That(restocked.Materials, Is.EqualTo(5), "Evaluation never spends Materials.");
         }
 
@@ -243,7 +260,7 @@ namespace ResortEmpire.Gameplay.Tests
             Assert.That(game.EvaluateVipReadiness().RestrictedRequestCount, Is.EqualTo(4));
 
             Assert.That(game.TryAcceptVipVisit(id), Is.True, game.LastCommandError);
-            Assert.That(game.TryRecordVipRequestCompleted(id, "bonus", 0.5), Is.True, game.LastCommandError);
+            VipTestFixtures.Serve(game, id, "bonus");
             Assert.That(game.TryFinishVipVisit(id), Is.True, game.LastCommandError);
 
             Assert.That(game.CurrentVipResult.CompletedMainRequests, Is.Zero);
@@ -274,7 +291,7 @@ namespace ResortEmpire.Gameplay.Tests
             using var game = Game(new TestProgressionPersistence());
             var id = Offer(game);
             Assert.That(game.TryAcceptVipVisit(id), Is.True);
-            Assert.That(game.TryRecordVipRequestCompleted(id, "second", 0.5), Is.True);
+            VipTestFixtures.Serve(game, id, "second");
 
             var readiness = game.EvaluateVipReadiness();
 
