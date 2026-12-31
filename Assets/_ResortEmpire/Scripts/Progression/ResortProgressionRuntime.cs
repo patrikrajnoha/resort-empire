@@ -582,8 +582,10 @@ namespace ResortEmpire.Gameplay.Progression
             return true;
         }
 
-        private void PublishTransaction(ProgressionTransactionKind kind, int waveId, BuildingId? id, ResourceSnapshot before) =>
-            Publish(TransactionCommitted, new ProgressionTransaction(kind, waveId, id, before, Resources));
+        private void PublishTransaction(ProgressionTransactionKind kind, int waveId, BuildingId? id, ResourceSnapshot before,
+            int? materialsBefore = null) =>
+            Publish(TransactionCommitted, new ProgressionTransaction(kind, waveId, id, before, Resources,
+                materialsBefore ?? Materials, Materials));
 
         private bool TryPrepareUpgrade(ProgressionSaveData next, BuildingId id)
         {

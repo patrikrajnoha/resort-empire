@@ -454,6 +454,7 @@ namespace ResortEmpire.Gameplay.Integration
             progression.WorkerAssignmentChanged += HandleWorkerAssignmentChanged;
             progression.VipVisitChanged += HandleVipVisitChanged;
             progression.VipVisitCompleted += HandleVipVisitCompleted;
+            progression.VipRequestCompleted += HandleVipRequestCompleted;
             var debugSession = false;
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
             debugSession = IsDebugSession;
@@ -925,6 +926,7 @@ namespace ResortEmpire.Gameplay.Integration
                 progression.WorkerAssignmentChanged -= HandleWorkerAssignmentChanged;
                 progression.VipVisitChanged -= HandleVipVisitChanged;
                 progression.VipVisitCompleted -= HandleVipVisitCompleted;
+                progression.VipRequestCompleted -= HandleVipRequestCompleted;
                 progression.Dispose();
                 progression = null;
             }

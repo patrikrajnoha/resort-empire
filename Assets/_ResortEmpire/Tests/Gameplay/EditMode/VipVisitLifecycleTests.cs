@@ -36,6 +36,23 @@ namespace ResortEmpire.Gameplay.Tests
             GuestOrder = new[] { VipGuestType.TravelBlogger, VipGuestType.WeddingCouple, VipGuestType.Investor, VipGuestType.Influencer }
         };
 
+        /// <summary>A resort with every venue and role, and enough Materials for any Fix.</summary>
+        public static VipResortState FullResort(int materials = 0) => new VipResortState(
+            (VipVenue[])Enum.GetValues(typeof(VipVenue)), (VipStaffRole[])Enum.GetValues(typeof(VipStaffRole)), materials);
+
+        /// <summary>Starts a request and runs it to completion (test requests take 10 seconds).</summary>
+        public static void Serve(VipVisitManager vip, string visitId, string requestId, VipResortState resort = null)
+        {
+            Assert.That(vip.TryStartRequest(visitId, requestId, resort ?? FullResort()), Is.True, vip.LastError);
+            vip.Advance(10);
+        }
+
+        public static void Serve(ResortProgressionRuntime game, string visitId, string requestId)
+        {
+            Assert.That(game.TryStartVipRequest(visitId, requestId), Is.True, game.LastCommandError);
+            game.AdvanceVip(10);
+        }
+
         public static VipVisitManager Manager(VipContentConfig content = null, VipVisitRules rules = null, VipVisitSaveData saved = null) =>
             new VipVisitManager(content ?? Content(), rules ?? Rules(), Profile, saved);
 
@@ -182,13 +199,13 @@ namespace ResortEmpire.Gameplay.Tests
             var vip = Offered(out var id, VipTestFixtures.Content(arrivalNotice: 5));
             Assert.That(vip.TryFinish(id), Is.False, "An offer cannot be finished.");
             Assert.That(vip.TryCloseResult(id, 1), Is.False);
-            Assert.That(vip.TryRecordRequestCompleted(id, "first", 1), Is.False);
+            Assert.That(vip.TryStartRequest(id, "first", VipTestFixtures.FullResort()), Is.False);
             Assert.That(vip.TryAccept("someone-else"), Is.False, "Stale visit ids are rejected.");
 
             Assert.That(vip.TryAccept(id), Is.True);
             Assert.That(vip.TryPostpone(id, 1), Is.False);
             Assert.That(vip.TryDecline(id, 1), Is.False);
-            Assert.That(vip.TryRecordRequestCompleted(id, "first", 1), Is.False, "Requests wait until the VIP has arrived.");
+            Assert.That(vip.TryStartRequest(id, "first", VipTestFixtures.FullResort()), Is.False, "Requests wait until the VIP has arrived.");
             Assert.That(vip.TryFinish(id), Is.False);
             Assert.That(vip.LastError, Is.Not.Empty);
         }
@@ -197,8 +214,8 @@ namespace ResortEmpire.Gameplay.Tests
         public void VisitCompletesWithAllRequestsSatisfied()
         {
             var vip = ActiveVisit(out var id);
-            foreach (var request in new[] { "first", "second", "third", "bonus" })
-                Assert.That(vip.TryRecordRequestCompleted(id, request, 0.9), Is.True, vip.LastError);
+            Assert.That(vip.StartReadyRequests(id, VipTestFixtures.FullResort()), Is.EqualTo(4), vip.LastError);
+            vip.Advance(10);
 
             Assert.That(vip.TryFinish(id), Is.True);
 
@@ -208,16 +225,18 @@ namespace ResortEmpire.Gameplay.Tests
             Assert.That(result.CompletedMainRequests, Is.EqualTo(3));
             Assert.That(result.BonusCompleted, Is.True);
             Assert.That(result.AllRequestsCompleted, Is.True);
-            Assert.That(result.Requests.All(request => request.Quality == 0.9), Is.True);
+            Assert.That(result.Requests.All(request => request.Quality == 1), Is.True, "A fully prepared resort reaches full quality.");
         }
 
         [Test]
         public void VisitCompletesWithUnmetRequests()
         {
             var vip = ActiveVisit(out var id);
-            Assert.That(vip.TryRecordRequestCompleted(id, "second", 0.5), Is.True);
+            VipTestFixtures.Serve(vip, id, "second");
+            Assert.That(vip.TryStartRequest(id, "third", VipTestFixtures.FullResort()), Is.True);
 
             Assert.That(vip.TryFinish(id), Is.True, "Unfinished requests never block completion.");
+            Assert.That(vip.Current.Requests.Any(request => request.InProgress), Is.False, "Processing stops with the visit.");
 
             var result = vip.Result;
             Assert.That(result.CompletedMainRequests, Is.EqualTo(1));
@@ -240,15 +259,16 @@ namespace ResortEmpire.Gameplay.Tests
         }
 
         [Test]
-        public void RequestProgressRejectsDuplicatesUnknownRequestsAndBadQuality()
+        public void RequestsCannotStartTwiceOrAfterCompletion()
         {
             var vip = ActiveVisit(out var id);
+            var resort = VipTestFixtures.FullResort();
 
-            Assert.That(vip.TryRecordRequestCompleted(id, "first", 1), Is.True);
-            Assert.That(vip.TryRecordRequestCompleted(id, "first", 1), Is.False);
-            Assert.That(vip.TryRecordRequestCompleted(id, "missing", 1), Is.False);
-            Assert.That(vip.TryRecordRequestCompleted(id, "second", 1.5), Is.False);
-            Assert.That(vip.TryRecordRequestCompleted(id, "second", double.NaN), Is.False);
+            Assert.That(vip.TryStartRequest(id, "first", resort), Is.True);
+            Assert.That(vip.TryStartRequest(id, "first", resort), Is.False, "An in-progress request cannot start again.");
+            Assert.That(vip.TryStartRequest(id, "unknown", resort), Is.False);
+            vip.Advance(10);
+            Assert.That(vip.TryStartRequest(id, "first", resort), Is.False, "A completed request cannot start again.");
         }
 
         [Test]
@@ -268,8 +288,8 @@ namespace ResortEmpire.Gameplay.Tests
         public void ActiveVisitRestoresWithoutDuplication()
         {
             var vip = ActiveVisit(out var id);
-            Assert.That(vip.TryRecordRequestCompleted(id, "third", 0.75), Is.True);
-            vip.Advance(30);
+            VipTestFixtures.Serve(vip, id, "third");
+            vip.Advance(20);
 
             var restored = VipTestFixtures.Manager(VipTestFixtures.Content(arrivalNotice: 0), saved: vip.Capture());
 
@@ -457,7 +477,7 @@ namespace ResortEmpire.Gameplay.Tests
                 game.VipVisitCompleted += _ => completions++;
                 id = OfferAfterFirstWave(game);
                 Assert.That(game.TryAcceptVipVisit(id), Is.True, game.LastCommandError);
-                Assert.That(game.TryRecordVipRequestCompleted(id, "first", 1), Is.True, game.LastCommandError);
+                VipTestFixtures.Serve(game, id, "first");
 
                 game.AdvanceVip(500);
                 game.AdvanceVip(500);
@@ -492,14 +512,14 @@ namespace ResortEmpire.Gameplay.Tests
             {
                 id = OfferAfterFirstWave(game);
                 Assert.That(game.TryAcceptVipVisit(id), Is.True);
-                Assert.That(game.TryRecordVipRequestCompleted(id, "bonus", 0.8), Is.True);
+                VipTestFixtures.Serve(game, id, "bonus");
             }
 
             using var restored = Game(disk);
 
             Assert.That(restored.CurrentVipVisit.VisitId, Is.EqualTo(id));
             Assert.That(restored.CurrentVipVisit.Status, Is.EqualTo(VipVisitStatus.Active));
-            Assert.That(restored.CurrentVipVisit.Requests.Single(request => request.Completed).Quality, Is.EqualTo(0.8));
+            Assert.That(restored.CurrentVipVisit.Requests.Single(request => request.Completed).Quality, Is.EqualTo(1), "Beach Bar is owned, so no limit.");
             Assert.That(restored.TryAcceptVipVisit(id), Is.False);
             Assert.That(disk.Data.Vip.VisitsCreated, Is.EqualTo(1));
         }
@@ -556,7 +576,7 @@ namespace ResortEmpire.Gameplay.Tests
                 {
                     id = OfferAfterFirstWave(game);
                     Assert.That(game.TryAcceptVipVisit(id), Is.True, game.LastCommandError);
-                    Assert.That(game.TryRecordVipRequestCompleted(id, "second", 0.6), Is.True);
+                    VipTestFixtures.Serve(game, id, "second");
                 }
 
                 using (var restored = new ResortProgressionRuntime(EconomyTestFixtures.Config(), new JsonFileProgressionPersistence(path),

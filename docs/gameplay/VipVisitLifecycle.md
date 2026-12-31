@@ -15,7 +15,7 @@ None ──offer──▶ Available ──Accept──▶ Arriving ──notice 
 
 - **Offers:** an offer appears only from the claimed-wave count, never from wave demand. It never starts by itself.
 - **Accept:** prepares one progress entry per configured request. Accepting twice is rejected, so only one active visit can exist.
-- **Requests:** they can be recorded only while the visit is **Active**, using `TryRecordVipRequestCompleted(visitId, requestId, quality)`. Unfinished requests never block completion.
+- **Requests:** they run only while the visit is **Active** (see [VipRequestProcessing.md](VipRequestProcessing.md)). Unfinished requests never block completion.
 - **Completion:** happens once. `VipVisitCompleted` fires on the transition only, never when a completed visit is restored.
 - **Closed visits:** each closed visit (declined, expired, completed, or content changed) goes into the history. Its id is never reused.
 
@@ -56,5 +56,5 @@ None ──offer──▶ Available ──Accept──▶ Arriving ──notice 
 ## Open points
 
 - **SCRUM-20:** cloud save conflict handling for VIP state. The cloud fingerprint does not include VIP state yet.
-- **Request processing:** this ticket only defines its input (`TryRecordVipRequestCompleted`).
+- **Request processing:** implemented in SCRUM-66, see [VipRequestProcessing.md](VipRequestProcessing.md).
 - **Rewards and rating:** they read `CurrentVipResult` before `TryCloseVipResult` is called.

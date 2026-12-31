@@ -6,10 +6,10 @@ using System.Linq;
 namespace ResortEmpire.Gameplay.Vip
 {
     /// <summary>
-    /// Runs the lifecycle of optional VIP visits. It is kept apart from the regular wave state machine
-    /// and from aggregate guest needs. Request processing reports finished requests through
-    /// <see cref="TryRecordRequestCompleted"/>. The manager changes only its own state. The owner
-    /// persists <see cref="Capture"/> and rolls back with <see cref="Restore"/> when saving fails.
+    /// Runs the lifecycle of optional VIP visits and the processing of their requests. Both are kept
+    /// apart from the regular wave state machine, its service queues and Worker allocation. The manager
+    /// changes only its own state and never spends resources. The owner charges Materials or Energy,
+    /// persists <see cref="Capture"/>, and rolls back with <see cref="Restore"/> when saving fails.
     /// </summary>
     public sealed class VipVisitManager
     {
@@ -119,8 +119,9 @@ namespace ResortEmpire.Gameplay.Vip
         }
 
         /// <summary>
-        /// Moves the arrival notice and visit timers forward. When the visit time runs out, the visit
-        /// completes with whatever requests are done. Returns true when the status changed.
+        /// Moves the arrival notice, request processing and visit timers forward. A request completes when
+        /// its processing time runs out. When the visit time runs out, the visit completes with whatever
+        /// requests are done. Returns true when the visit or any request changed state.
         /// </summary>
         public bool Advance(double seconds)
         {
@@ -143,6 +144,18 @@ namespace ResortEmpire.Gameplay.Vip
             }
             if (current.Status == VipVisitStatus.Active && seconds > 0)
             {
+                // Requests only run while the VIP is still on the board.
+                var step = Math.Min(seconds, guest.VisitDurationSeconds - current.VisitElapsed);
+                foreach (var request in current.Requests.Where(request => request.InProgress))
+                {
+                    request.RemainingSeconds -= step;
+                    if (request.RemainingSeconds > 1e-9) continue;
+                    request.InProgress = false;
+                    request.RemainingSeconds = 0;
+                    request.Completed = true;
+                    request.Quality = request.QualityCap;
+                    changed = true;
+                }
                 current.VisitElapsed = Math.Min(guest.VisitDurationSeconds, current.VisitElapsed + seconds);
                 if (current.VisitElapsed >= guest.VisitDurationSeconds)
                 {
@@ -153,17 +166,99 @@ namespace ResortEmpire.Gameplay.Vip
             return changed;
         }
 
-        /// <summary>Records a finished request from request processing. Each request can finish only once.</summary>
-        public bool TryRecordRequestCompleted(string visitId, string requestId, double quality)
+        /// <summary>State, shortages and quality limits of the current visit's requests, or null without a visit.</summary>
+        public VipVisitReadiness EvaluateReadiness(VipResortState resort) => Status == VipVisitStatus.None
+            ? null
+            : VipReadinessEvaluator.Evaluate(content.Get(data.Current.GuestType), resort, data.Current.Requests);
+
+        /// <summary>
+        /// Starts a Ready request: Ready to In progress. It locks the current quality cap. Missing roster
+        /// requirements lower that cap but never block the start. Starting twice is rejected.
+        /// </summary>
+        public bool TryStartRequest(string visitId, string requestId, VipResortState resort)
         {
-            if (!IsCurrent(visitId, VipVisitStatus.Active, "VIP requests can only be completed during an active visit.")) return false;
-            if (double.IsNaN(quality) || quality < 0 || quality > 1) return Fail("VIP request quality must be between 0 and 1.");
-            var request = data.Current.Requests.FirstOrDefault(progress => string.Equals(progress.RequestId, requestId, StringComparison.Ordinal));
-            if (request == null) return Fail($"This VIP visit has no request '{requestId}'.");
-            if (request.Completed) return Fail($"VIP request '{requestId}' is already completed.");
-            request.Completed = true;
-            request.Quality = quality;
+            if (!IsCurrent(visitId, VipVisitStatus.Active, "VIP requests can only start while the VIP is on the board.")) return false;
+            var readiness = FindReadiness(requestId, resort);
+            if (readiness == null) return false;
+            switch (readiness.State)
+            {
+                case VipRequestReadinessState.InProgress: return Fail($"VIP request '{requestId}' is already in progress.");
+                case VipRequestReadinessState.Completed: return Fail($"VIP request '{requestId}' is already completed.");
+                case VipRequestReadinessState.Missing: return Fail($"VIP request '{requestId}' is missing: {readiness.ShortageSummary}.");
+            }
+            Start(Progress(requestId), readiness);
             return Succeed();
+        }
+
+        /// <summary>Serve All: starts every Ready request. Returns the number started. Missing requests are skipped.</summary>
+        public int StartReadyRequests(string visitId, VipResortState resort)
+        {
+            if (!IsCurrent(visitId, VipVisitStatus.Active, "VIP requests can only start while the VIP is on the board.")) return 0;
+            var ready = EvaluateReadiness(resort).Requests.Where(request => request.IsReady).ToArray();
+            if (ready.Length == 0)
+            {
+                Fail("No VIP request is ready to start.");
+                return 0;
+            }
+            foreach (var request in ready) Start(Progress(request.RequestId), request);
+            Succeed();
+            return ready.Length;
+        }
+
+        /// <summary>
+        /// Fix: marks a request's Materials as provided. Returns the Materials the owner must charge in
+        /// the same save. Only Materials can be fixed. Decor, buildings and staff cannot.
+        /// </summary>
+        public bool TryFixRequest(string visitId, string requestId, VipResortState resort, out int materialsCost)
+        {
+            materialsCost = 0;
+            if (data.Current.Status == VipVisitStatus.None || !string.Equals(data.Current.VisitId, visitId, StringComparison.Ordinal))
+                return Fail("This VIP visit is no longer current.");
+            // Fix is preparation, so it is also allowed while the VIP is still arriving.
+            if (data.Current.Status != VipVisitStatus.Arriving && data.Current.Status != VipVisitStatus.Active)
+                return Fail("VIP requests can only be fixed for an accepted visit.");
+            var readiness = FindReadiness(requestId, resort);
+            if (readiness == null) return false;
+            if (readiness.State != VipRequestReadinessState.Missing || readiness.FixMaterialsCost == 0)
+                return Fail($"VIP request '{requestId}' has nothing that Materials can fix.");
+            if (!readiness.CanFix)
+                return Fail($"Fix needs {readiness.FixMaterialsCost} Materials. You have {resort.Materials}.");
+            Progress(requestId).Fixed = true;
+            materialsCost = readiness.FixMaterialsCost;
+            return Succeed();
+        }
+
+        /// <summary>Speed Up: cuts the remaining processing time of an in-progress request by <paramref name="reduction"/> (0 to 1). Once per request.</summary>
+        public bool TrySpeedUpRequest(string visitId, string requestId, double reduction)
+        {
+            if (!IsCurrent(visitId, VipVisitStatus.Active, "VIP requests can only be sped up during the visit.")) return false;
+            if (double.IsNaN(reduction) || reduction <= 0 || reduction >= 1) return Fail("Invalid Speed Up effect.");
+            var request = Progress(requestId);
+            if (request == null) return Fail($"This VIP visit has no request '{requestId}'.");
+            if (!request.InProgress) return Fail($"Only an in-progress VIP request can be sped up.");
+            if (request.SpedUp) return Fail($"VIP request '{requestId}' has already been sped up.");
+            request.RemainingSeconds *= 1 - reduction;
+            request.SpedUp = true;
+            return Succeed();
+        }
+
+        private VipRequestReadiness FindReadiness(string requestId, VipResortState resort)
+        {
+            if (resort == null) throw new ArgumentNullException(nameof(resort));
+            var readiness = EvaluateReadiness(resort).Requests
+                .FirstOrDefault(request => string.Equals(request.RequestId, requestId, StringComparison.Ordinal));
+            if (readiness == null) Fail($"This VIP visit has no request '{requestId}'.");
+            return readiness;
+        }
+
+        private VipRequestProgressData Progress(string requestId) => data.Current.Requests
+            .FirstOrDefault(progress => string.Equals(progress.RequestId, requestId, StringComparison.Ordinal));
+
+        private static void Start(VipRequestProgressData progress, VipRequestReadiness readiness)
+        {
+            progress.InProgress = true;
+            progress.RemainingSeconds = readiness.Definition.ProcessingSeconds;
+            progress.QualityCap = readiness.QualityCap;
         }
 
         /// <summary>Ends an active visit. Unfinished requests do not prevent this.</summary>
@@ -184,6 +279,12 @@ namespace ResortEmpire.Gameplay.Vip
 
         private void Complete(VipVisitEndReason reason)
         {
+            // Unfinished processing stops with the visit. Those requests stay incomplete.
+            foreach (var request in data.Current.Requests.Where(request => request.InProgress))
+            {
+                request.InProgress = false;
+                request.RemainingSeconds = 0;
+            }
             data.Current.Status = VipVisitStatus.Completed;
             data.Current.EndReason = reason;
         }
@@ -251,7 +352,13 @@ namespace ResortEmpire.Gameplay.Vip
             }
 
             Check(current.Requests.All(request => request != null && Finite(request.Quality) && request.Quality >= 0 && request.Quality <= 1
-                && (request.Completed || request.Quality == 0)), "Invalid VIP request progress.");
+                && (request.Completed || request.Quality == 0)
+                && Finite(request.QualityCap) && request.QualityCap >= 0 && request.QualityCap <= 1
+                && Finite(request.RemainingSeconds) && request.RemainingSeconds >= 0
+                && !(request.InProgress && request.Completed)
+                && (request.InProgress || request.RemainingSeconds == 0)
+                && (request.InProgress || request.Completed || !request.SpedUp)
+                && (!request.InProgress || current.Status == VipVisitStatus.Active)), "Invalid VIP request progress.");
             var expected = guestDefinition.Requests.Select(request => request.Id);
             if (!current.Requests.Select(request => request.RequestId).SequenceEqual(expected, StringComparer.Ordinal))
             {
@@ -261,6 +368,8 @@ namespace ResortEmpire.Gameplay.Vip
             }
 
             // A content update may shorten the timers, so clamp them instead of rejecting the save.
+            foreach (var request in current.Requests.Where(request => request.InProgress))
+                request.RemainingSeconds = Math.Min(request.RemainingSeconds, guestDefinition.GetRequest(request.RequestId).ProcessingSeconds);
             current.ArrivalElapsed = Math.Min(current.ArrivalElapsed, guestDefinition.ArrivalNoticeSeconds);
             current.VisitElapsed = Math.Min(current.VisitElapsed, guestDefinition.VisitDurationSeconds);
             switch (current.Status)
