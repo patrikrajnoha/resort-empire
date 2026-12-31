@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using ResortEmpire.Gameplay.Vip;
 
 namespace ResortEmpire.Gameplay.Progression
@@ -19,6 +20,37 @@ namespace ResortEmpire.Gameplay.Progression
         public VipVisitSnapshot CurrentVipVisit => vip?.Current;
         /// <summary>The final data of a completed visit, for VIP evaluation, or null.</summary>
         public VipVisitResult CurrentVipResult => vip?.Result;
+
+        /// <summary>The Materials balance. Materials are the only consumable that VIP requests use.</summary>
+        public int Materials => (pendingCompletion ?? checkpoint).Materials;
+
+        /// <summary>
+        /// What the resort can offer a VIP right now:
+        /// owned buildings come from the building system and Materials from the economy.
+        /// The game has no Spa ownership, Manager/Specialist roster or decor yet, so those count as missing.
+        /// </summary>
+        public VipResortState CaptureVipResortState()
+        {
+            var venues = new List<VipVenue>();
+            foreach (var building in Buildings.States)
+                if (building.IsOwned) venues.Add(VipVenues.FromWaveBuilding(building.BuildingId));
+            // Fill these in when Spa ownership (SCRUM-136), the roster (SCRUM-16) and decor exist.
+            return new VipResortState(venues, Array.Empty<VipStaffRole>(), Materials, Array.Empty<string>());
+        }
+
+        /// <summary>
+        /// Readiness of the current visit for both S6 (before Accept) and S7 (during the visit), or null
+        /// when no visit exists. Completed requests no longer need consumables.
+        /// </summary>
+        public VipVisitReadiness EvaluateVipReadiness()
+        {
+            var visit = vip?.Current;
+            if (visit == null) return null;
+            var completed = new List<string>();
+            foreach (var request in visit.Requests)
+                if (request.Completed) completed.Add(request.Definition.Id);
+            return VipReadinessEvaluator.Evaluate(visit.Guest, CaptureVipResortState(), completed);
+        }
 
         /// <summary>Raised after the VIP visit status changes. The value is null when no visit remains.</summary>
         public event Action<VipVisitSnapshot> VipVisitChanged;

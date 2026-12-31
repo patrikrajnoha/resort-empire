@@ -18,6 +18,8 @@ namespace ResortEmpire.Gameplay.Integration
         /// <summary>The offered, postponed, arriving, active or completed visit, or null.</summary>
         public VipVisitSnapshot CurrentVipVisit => progression?.CurrentVipVisit;
         public VipVisitResult CurrentVipResult => progression?.CurrentVipResult;
+        /// <summary>Readiness and quality limits of the current visit for S6 and S7, or null. Re-read it after resources or buildings change.</summary>
+        public VipVisitReadiness CurrentVipReadiness => progression?.EvaluateVipReadiness();
 
         public event Action<VipVisitSnapshot> VipVisitChanged;
         public event Action<VipVisitResult> VipVisitCompleted;

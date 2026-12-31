@@ -74,6 +74,17 @@ namespace ResortEmpire.Gameplay.Vip
     {
         public static bool IsSpa(VipVenue venue) => venue == VipVenue.Spa;
 
+        /// <summary>The VIP venue served by an ordinary wave building.</summary>
+        public static VipVenue FromWaveBuilding(BuildingId building) => building switch
+        {
+            BuildingId.Reception => VipVenue.Reception,
+            BuildingId.Restaurant => VipVenue.Restaurant,
+            BuildingId.BeachBar => VipVenue.BeachBar,
+            BuildingId.Pool => VipVenue.Pool,
+            BuildingId.Bungalows => VipVenue.Bungalows,
+            _ => VipVenue.Unset
+        };
+
         /// <summary>Maps an ordinary venue to its wave building. Returns false for Spa and Unset.</summary>
         public static bool TryGetWaveBuilding(VipVenue venue, out BuildingId building)
         {
